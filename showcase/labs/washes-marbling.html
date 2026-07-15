@@ -9,8 +9,8 @@
   *{ box-sizing:border-box; }
   html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
     font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
-  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1100px; margin:0 auto; }
-  #side{ width:308px; flex:0 0 308px; background:var(--panel); border:1px solid var(--line);
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1120px; margin:0 auto; }
+  #side{ width:312px; flex:0 0 312px; background:var(--panel); border:1px solid var(--line);
     border-radius:14px; padding:16px; }
   h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
   .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
@@ -29,7 +29,7 @@
   .val{ color:var(--ink); }
   .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
   #main{ flex:1; min-width:0; }
-  #stage{ width:100%; aspect-ratio:1/1; max-width:620px; background:#f7efe4; border:1px solid var(--line);
+  #stage{ width:100%; aspect-ratio:1/1; max-width:640px; background:#f7efe4; border:1px solid var(--line);
     border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; cursor:crosshair; }
   #status{ margin-top:10px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
     min-height:18px; word-break:break-word; }
@@ -39,7 +39,7 @@
 <div id="app">
   <aside id="side">
     <h1>Watercolor marbling</h1>
-    <p class="sub">A never-drying bath. Drop ink, then rake it — every gesture drives the real fluid solver through <code class="api">stir()</code>. Each control is labelled with the API it calls.</p>
+    <p class="sub">A bath on the real fluid solver. Drop ink, rake it with a comb, then let it dry to bring out the texture. Each control is labelled with the API it calls.</p>
 
     <div class="grp">
       <div class="lab">Tool — pointer on the bath</div>
@@ -48,12 +48,21 @@
         <button class="pill" data-tool="stylus">Stylus</button>
         <button class="pill" data-tool="comb">Comb</button>
       </div>
-      <div class="mini">Drop = tap → <code class="api">paint()</code> + radial <code class="api">stir()</code> burst. Stylus = drag → single <code class="api">stir()</code>. Comb = drag a row of tines → many <code class="api">stir()</code>.</div>
+      <div class="mini">Drop = tap → <code class="api">paint()</code> + radial <code class="api">stir()</code>. Stylus &amp; Comb = drag → <code class="api">stirLine()</code> (v2.4).</div>
     </div>
 
     <div class="grp">
       <div class="lab">Ink — <code class="api">paint(.. , index)</code></div>
       <div class="row" id="pigs"></div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Bath — <code class="api">drying(false)·evaporation()</code></div>
+      <div class="row">
+        <button class="pill" data-dry="wet">Wet bath</button>
+        <button class="pill" data-dry="develop">Slow-dry</button>
+      </div>
+      <div class="mini">Texture (granulation + dark edge rims) develops as the bath dries. <b>Wet</b> stays mobile &amp; flat; <b>Slow-dry</b> lets texture emerge while you work; <b>Freeze</b> fully develops it.</div>
     </div>
 
     <div class="grp">
@@ -75,6 +84,14 @@
       <div class="lab">Flow — <code class="api">stir(.. , vx, vy)</code> gain</div>
       <label class="slider">strength <span class="val" id="strVal">0.09</span>
         <input type="range" id="strength" min="0.02" max="0.20" step="0.005" value="0.09"></label>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Patterns — scripted <code class="api">stirLine()</code></div>
+      <div class="row">
+        <button class="pill" id="chevron">Chevron</button>
+        <button class="pill" id="bouquet">Bouquet</button>
+      </div>
     </div>
 
     <div class="grp">
@@ -104,12 +121,14 @@ const $ = id => document.getElementById(id);
 const statusEl = $('status');
 const status = m => { statusEl.textContent = m; };
 const clamp = (v,a,b)=> v<a?a:v>b?b:v;
+// wait n animation frames — lets the sim advance between scripted moves
+const nextFrames = n => new Promise(res => { let c=0; const t=()=>{ if(++c>=n) res(); else requestAnimationFrame(t); }; requestAnimationFrame(t); });
 
-// --- The bath: three marbling inks, a closed tray, clean sweeps, never dries. ---
+// --- The bath: three marbling inks, a closed tray, clean sweeps. ---
 const INKS = [
-  { name:'indigo',  color:'#2d3a63', staining:0.85, granulation:0.25 },
-  { name:'crimson', color:'#9d2b3a', staining:0.7,  granulation:0.35 },
-  { name:'ochre',   color:'#c98a2e', staining:0.55, granulation:0.5  },
+  { name:'indigo',  color:'#2d3a63', staining:0.85, granulation:0.35 },
+  { name:'crimson', color:'#9d2b3a', staining:0.7,  granulation:0.4  },
+  { name:'ochre',   color:'#c98a2e', staining:0.55, granulation:0.55 },
 ];
 
 const wc = window.Washes.create(host, {
@@ -119,12 +138,10 @@ const wc = window.Washes.create(host, {
 });
 wc.edgeMode('closed')      // tray walls — nothing drains out
   .advectionMode('semilag') // clean strong sweeps, no cardinal-cross artifact
-  .drying(false);          // a bath that never evaporates (v2 name; reset re-enables it)
+  .edgeDarkening(true);    // let dark rims form when the bath dries
 
-let tool = 'stylus', pig = 0, drag = false, last = null;
-const P = {
-  dropSize: 0.05, tines: 10, spacing: 0.055, strength: 0.09,
-};
+let tool = 'stylus', pig = 0, drag = false, last = null, dryMode = 'wet', busy = false;
+const P = { dropSize: 0.05, tines: 10, spacing: 0.055, strength: 0.09 };
 
 function dims(){ const s = wc.state(); return { GW:s.gridWidth, GH:s.gridHeight }; }
 function locate(e){
@@ -135,7 +152,16 @@ function locate(e){
   return { nx, ny, gx: nx*d.GW, gy: ny*d.GH };
 }
 
-// Soak the whole tray, then float three bands of ink so there's something to comb.
+// Wet vs Slow-dry: the whole point of the texture question — texture lives in
+// the deposited layer, which only fills in as water evaporates.
+function applyDryMode(m){
+  dryMode = m;
+  if (m === 'wet'){ wc.drying(false); status('drying(false) — wet bath, pigment stays mobile & flat'); }
+  else { wc.drying(true).evaporation(0.12); status('drying(true).evaporation(0.12) — texture develops as you work'); }
+  document.querySelectorAll('[data-dry]').forEach(x=>x.classList.toggle('on', x.dataset.dry===m));
+}
+
+// Soak the whole tray, then float bands of ink so there's something to comb.
 function layStripes(){
   wc.paintLoad(0.55).waterLoad(1.2);
   const bands = 9;
@@ -150,58 +176,77 @@ function freshBath(){
   wc.reset();
   wc.paperColor('#f7efe4');
   wc.rewet();              // soak the entire canvas → velocity can transport everywhere
-  wc.drying(false);        // reset() re-enables drying — pause it again to keep the bath live
+  applyDryMode(dryMode);   // reset() re-enables drying — restore the chosen bath mode
 }
 freshBath();
 layStripes();
 
-// --- Drop: place ink, then push a ring of outward velocity so it opens a bloom. ---
+// --- Drop: place ink, then push a ring of outward velocity so it blooms. ---
 function dropAt(nx, ny){
   wc.paint(nx, ny, P.dropSize, pig, 0.95);
-  const push = P.strength * 5;
-  const N = 18, R = P.dropSize;
+  const push = P.strength * 5, N = 18, R = P.dropSize;
   for (let k=0; k<N; k++){
-    const a = (k / N) * Math.PI * 2;
-    const ox = Math.cos(a), oy = Math.sin(a);
+    const a = (k / N) * Math.PI * 2, ox = Math.cos(a), oy = Math.sin(a);
     wc.stir(nx + ox*R, ny + oy*R, ox*push, oy*push, R*0.7);
   }
   status('drop → paint('+nx.toFixed(2)+', '+ny.toFixed(2)+', '+R.toFixed(2)+', '+pig+') + '+N+'× outward stir()');
 }
 
-// --- Stylus: a single velocity injection along the drag. ---
+// --- Stylus: one stirLine along the drag (v2.4 — was a single stir dab). ---
 function stylusMove(p){
   const vx = clamp((p.gx-last.gx)*P.strength, -0.9, 0.9);
   const vy = clamp((p.gy-last.gy)*P.strength, -0.9, 0.9);
-  wc.stir(p.nx, p.ny, vx, vy, 0.045);
-  status('stir('+p.nx.toFixed(2)+', '+p.ny.toFixed(2)+', '+vx.toFixed(2)+', '+vy.toFixed(2)+')');
+  wc.stirLine(last.nx, last.ny, p.nx, p.ny, vx, vy, 0.045);
+  status('stirLine('+last.nx.toFixed(2)+','+last.ny.toFixed(2)+' → '+p.nx.toFixed(2)+','+p.ny.toFixed(2)+')');
 }
 
-// --- Comb: a row of tines perpendicular to the drag, each a localized stir. ---
-// Discrete tines with undisturbed gaps between them are what make the marbling waves.
+// --- Comb: a row of tines perpendicular to the drag, each its own stirLine. ---
+// Discrete tines with undisturbed gaps between them make the marbling waves.
 function combMove(p){
   const dnx = p.nx-last.nx, dny = p.ny-last.ny;
   const len = Math.hypot(dnx, dny);
   if (len < 1e-4) return;
-  const dirx = dnx/len, diry = dny/len;
-  const perpx = -diry, perpy = dirx;       // across the drag
+  const perpx = -dny/len, perpy = dnx/len;   // across the drag
   const vx = clamp((p.gx-last.gx)*P.strength, -0.9, 0.9);
   const vy = clamp((p.gy-last.gy)*P.strength, -0.9, 0.9);
-  const n = P.tines, half = (n-1)/2;
-  const tineR = Math.max(0.006, P.spacing*0.35);
-  const steps = Math.max(1, Math.ceil(len / 0.02));  // interpolate fast drags into a continuous finger
-  let calls = 0;
-  for (let s=1; s<=steps; s++){
-    const t = s/steps;
-    const cx = last.nx + dnx*t, cy = last.ny + dny*t;
-    for (let k=0; k<n; k++){
-      const off = (k - half) * P.spacing;
-      const tx = cx + perpx*off, ty = cy + perpy*off;
-      if (tx<-0.05||tx>1.05||ty<-0.05||ty>1.05) continue;
-      wc.stir(tx, ty, vx, vy, tineR);
-      calls++;
-    }
+  const n = P.tines, half = (n-1)/2, tineR = Math.max(0.006, P.spacing*0.35);
+  for (let k=0; k<n; k++){
+    const off = (k - half) * P.spacing;
+    wc.stirLine(last.nx+perpx*off, last.ny+perpy*off, p.nx+perpx*off, p.ny+perpy*off, vx, vy, tineR);
   }
-  status('comb → '+calls+'× stir(vx='+vx.toFixed(2)+', vy='+vy.toFixed(2)+', r='+tineR.toFixed(3)+')  ['+n+' tines]');
+  status('comb → '+n+'× stirLine (tines), r='+tineR.toFixed(3)+', v=('+vx.toFixed(2)+', '+vy.toFixed(2)+')');
+}
+
+// --- Scripted patterns (paced across frames so the fluid can respond) ---
+async function chevron(){
+  if (busy) return; busy = true;
+  status('chevron — alternating stirLine passes…');
+  const rows = 12, amp = 0.028;
+  for (let r=0; r<rows; r++){
+    const y = (r + 0.5) / rows, dir = (r % 2 ? -1 : 1);
+    for (let x=0.05; x<=0.95; x+=0.05) wc.stirLine(x, y-amp, x, y+amp, 0, dir*0.5, 0.018);
+    await nextFrames(2);
+  }
+  status('chevron → 12 rows × alternating vertical stirLine tines');
+  busy = false;
+}
+async function bouquet(){
+  if (busy) return; busy = true;
+  const cx = 0.5, cy = 0.54;
+  const seq = [0,1,2,0,1,2,0];
+  for (const ink of seq){ wc.paint(cx, cy, 0.03, ink, 0.95); await nextFrames(7); }  // stacked drops → rings
+  const petals = 8;
+  for (let k=0; k<petals; k++){
+    const a = k/petals*Math.PI*2;
+    wc.stirLine(cx, cy, cx+Math.cos(a)*0.33, cy+Math.sin(a)*0.33, Math.cos(a)*0.5, Math.sin(a)*0.5, 0.03);
+  }
+  await nextFrames(3);
+  for (let k=0; k<petals; k++){                         // a swirl curls the petals
+    const a = k/petals*Math.PI*2;
+    wc.stir(cx+Math.cos(a)*0.2, cy+Math.sin(a)*0.2, -Math.sin(a)*0.25, Math.cos(a)*0.25, 0.05);
+  }
+  status('bouquet → rings + '+petals+' petal stirLines + swirl');
+  busy = false;
 }
 
 // --- Pointer wiring ---
@@ -244,6 +289,9 @@ document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click'
   status('tool: '+tool);
 }));
 
+// --- Bath (dry) pills ---
+document.querySelectorAll('[data-dry]').forEach(b => b.addEventListener('click', ()=> applyDryMode(b.dataset.dry)));
+
 // --- Sliders ---
 function bindSlider(id, key, valId, fmt){
   $(id).addEventListener('input', e => {
@@ -257,9 +305,11 @@ bindSlider('spacing','spacing','spaceVal', v=>v.toFixed(3));
 bindSlider('strength','strength','strVal', v=>v.toFixed(3));
 
 // --- Buttons ---
+$('chevron').addEventListener('click', chevron);
+$('bouquet').addEventListener('click', bouquet);
 $('stripes').addEventListener('click', layStripes);
 $('reset').addEventListener('click', ()=>{ freshBath(); layStripes(); status('reset bath — reset().rewet() then fresh stripes'); });
-$('freeze').addEventListener('click', ()=>{ wc.dry(); status('dry() — pattern settled & granulated'); });
+$('freeze').addEventListener('click', ()=>{ wc.dry(); status('dry() — pattern settled, granulated & edge-darkened'); });
 $('save').addEventListener('click', ()=>{
   const canvas = host.querySelector('canvas');
   if (!canvas){ status('no canvas to save'); return; }
@@ -274,6 +324,7 @@ $('save').addEventListener('click', ()=>{
 
 // --- Defaults ---
 document.querySelector('[data-tool="stylus"]').classList.add('on');
+document.querySelector('[data-dry="wet"]').classList.add('on');
 pigsRow.querySelector('[data-pig="0"]').classList.add('on');
 status('ready — Lay stripes, pick Comb, and rake the bath');
 </script>

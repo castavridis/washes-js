@@ -665,6 +665,8 @@ export interface WashesInstance {
     paint(gx: number, gy: number, gridRadius: number, pigment?: PigmentOption, strength?: number): WashesInstance;
     /** v2.1.0 — the verb family for cell-thinking pieces (v1's grid-space stir/rewet/dry/sample, exactly). */
     stir(gx: number, gy: number, vx: number, vy: number, gridRadius?: number): WashesInstance;
+    /** v2.4.0 — grid-space stirLine: inject velocity along a segment (see the normalized {@link WashesInstance.stirLine}). */
+    stirLine(gx0: number, gy0: number, gx1: number, gy1: number, vx: number, vy: number, gridRadius?: number): WashesInstance;
     /** v2.1.0 */
     rewet(gx: number, gy: number, gridRadius?: number): WashesInstance;
     /** v2.1.0 */
@@ -728,6 +730,17 @@ export interface WashesInstance {
    * the smaller side (default 0.03); `vx`/`vy` pass through unchanged.
    */
   stir(nx: number, ny: number, vx: number, vy: number, nradius?: number): WashesInstance;
+
+  /**
+   * v2.4.0 — inject velocity `(vx, vy)` at points interpolated along the
+   * segment `(nx0,ny0)`→`(nx1,ny1)`, laying a whole stroke or comb-tine of
+   * velocity in one call instead of many {@link WashesInstance.stir} dabs.
+   * Dabs are spaced about one radius apart so the line is continuous.
+   * Normalized coords; `nradius` a fraction of the smaller side (default
+   * 0.03); `vx`/`vy` pass through unchanged. Built for marbling rakes and
+   * scripted flow fields. Chains.
+   */
+  stirLine(nx0: number, ny0: number, nx1: number, ny1: number, vx: number, vy: number, nradius?: number): WashesInstance;
 
   /**
    * Continuous stroke: lays overlapping dabs from the previous point to

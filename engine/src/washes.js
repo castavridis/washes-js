@@ -14212,6 +14212,22 @@ function _ensureTextureNoise(mode) {
     v2.paint  = _wrapV2(api.paintNorm, "paint");
     v2.stroke = _wrapV2(api.strokeToNorm, "stroke");
     v2.stir   = _wrapV2(api.stirNorm, "stir");
+    // v2.4 — stirLine: one call lays velocity along a segment (a stroke or a
+    //   comb tine) instead of many stir() dabs. Normalized coords; nradius a
+    //   fraction of the smaller side; dabs spaced ~one radius so it's
+    //   continuous. Returns api → the wrapper chains it like any v2 setter.
+    v2.stirLine = _wrapV2(function (nx0, ny0, nx1, ny1, vx, vy, nradius) {
+      const gr = (nradius == null ? 0.03 : nradius) * Math.min(GW, GH);
+      const gx0 = nx0 * GW, gy0 = ny0 * GH, gx1 = nx1 * GW, gy1 = ny1 * GH;
+      const dist = Math.hypot(gx1 - gx0, gy1 - gy0);
+      const steps = Math.max(1, Math.ceil(dist / Math.max(0.5, gr)));
+      const evx = +vx || 0, evy = +vy || 0;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        injectVelocity(gx0 + (gx1 - gx0) * t, gy0 + (gy1 - gy0) * t, evx, evy, gr);
+      }
+      return api;
+    }, "stirLine");
     v2.rewet  = _wrapV2(api.rewetNorm, "rewet"); // no-args = full soak, as v1
     v2.dry    = _wrapV2(api.dryNorm, "dry");     // no-args = full dry, as v1
     v2.lift   = _wrapV2(api.liftNorm, "lift");
@@ -14316,6 +14332,17 @@ function _ensureTextureNoise(mode) {
         },
         stir(gx, gy, vx, vy, gridRadius) {
           api.stir(gx, gy, vx, vy, gridRadius);
+          return v2;
+        },
+        stirLine(gx0, gy0, gx1, gy1, vx, vy, gridRadius) {
+          const gr = gridRadius == null ? 6 : gridRadius;
+          const dist = Math.hypot(gx1 - gx0, gy1 - gy0);
+          const steps = Math.max(1, Math.ceil(dist / Math.max(0.5, gr)));
+          const evx = +vx || 0, evy = +vy || 0;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            api.stir(gx0 + (gx1 - gx0) * t, gy0 + (gy1 - gy0) * t, evx, evy, gr);
+          }
           return v2;
         },
         rewet(gx, gy, gridRadius) {
@@ -14477,7 +14504,7 @@ function _ensureTextureNoise(mode) {
     // of debug (they're core lifecycle, not diagnostics).
     tiers: {
       core: ["target", "canvas", "grid", "paint", "stroke", "line", "penUp",
-        "stir", "rewet", "dry", "lift", "blot", "flood", "pour", "endPour",
+        "stir", "stirLine", "rewet", "dry", "lift", "blot", "flood", "pour", "endPour",
         "splash", "splashPresets", "pigment", "pigments", "palette",
         "brushMode", "brushSize", "pressure", "paperColor",
         "mask", "unmask", "maskPath", "maskImage", "maskInvert", "maskTint",
@@ -14564,6 +14591,7 @@ function _ensureTextureNoise(mode) {
         brushSize: "brushSize(fraction of the smaller side) — v2 units",
         splash: "splash(coords, preset, opts) — normalized epicenters",
         stir: "stir(nx, ny, vx, vy, nr) — normalized",
+        stirLine: "stirLine(nx0, ny0, nx1, ny1, vx, vy, nr) — normalized",
         lift: "lift(nx, ny, nr, fraction) — normalized",
         blot: "blot(nx, ny, nr, strength) — normalized",
         sample: "sample(nx, ny) — normalized",
@@ -14627,7 +14655,7 @@ function _ensureTextureNoise(mode) {
     // declared but never implemented — undefined at runtime through all
     // of v1; the api-surface test only reflects the instance, so statics
     // could lie.) Bump alongside package.json.
-    version: '2.3.0',
+    version: '2.4.0',
   };
   // v0.53 — Brand alias. `Washes` is the user-facing brand for the
   // library; `Watercolor` is preserved as the long-standing internal /

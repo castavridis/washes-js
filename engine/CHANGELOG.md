@@ -2,6 +2,30 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
+## [2.4.0] — 2026-07-15
+
+**`stirLine()` — velocity along a segment.** Velocity injection was
+per-region only (`stir()` one dab at a time); a stroke or a marbling comb
+meant interpolating dabs by hand in host code. `stirLine()` does the
+interpolation in the engine.
+
+### Added
+- **`stirLine(nx0, ny0, nx1, ny1, vx, vy, nradius?)`** — inject velocity
+  `(vx, vy)` at points interpolated along the segment `(nx0,ny0)`→`(nx1,ny1)`,
+  spaced about one radius apart so the line is continuous. Normalized
+  coords; `nradius` a fraction of the smaller side (default 0.03); `vx`/`vy`
+  pass through unchanged. Chains like any v2 setter. The building block for
+  marbling rakes, combs, and scripted flow fields (a one-tine rake is a
+  stylus; a row of them is a comb).
+- **`grid.stirLine(gx0, gy0, gx1, gy1, vx, vy, gridRadius?)`** — the
+  cell-space twin, for pieces that think in grid units.
+- `tests/api-v2-additive.test.mjs` covers both: existence, chaining, the
+  velocity actually landing along the segment, and no `stirLineNorm` leak.
+
+### Notes
+- Strong sweeps (high `|vx,vy|`) still want `advectionMode('semilag')` to
+  avoid the cardinal-cross artifact, exactly as with `stir()`.
+
 ## [2.3.0] — 2026-07-14
 
 **Opaque canvas mode.** The display context has always been created with
