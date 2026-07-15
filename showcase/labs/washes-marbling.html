@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — watercolor marbling</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1100px; margin:0 auto; }
+  #side{ width:308px; flex:0 0 308px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  .swatch{ width:12px; height:12px; border-radius:3px; display:inline-block; margin-right:6px; vertical-align:-1px; border:1px solid rgba(255,255,255,.25); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  label.slider{ display:block; margin-top:8px; }
+  .val{ color:var(--ink); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #stage{ width:100%; aspect-ratio:1/1; max-width:620px; background:#f7efe4; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; cursor:crosshair; }
+  #status{ margin-top:10px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Watercolor marbling</h1>
+    <p class="sub">A never-drying bath. Drop ink, then rake it — every gesture drives the real fluid solver through <code class="api">stir()</code>. Each control is labelled with the API it calls.</p>
+
+    <div class="grp">
+      <div class="lab">Tool — pointer on the bath</div>
+      <div class="row">
+        <button class="pill" data-tool="drop">Drop</button>
+        <button class="pill" data-tool="stylus">Stylus</button>
+        <button class="pill" data-tool="comb">Comb</button>
+      </div>
+      <div class="mini">Drop = tap → <code class="api">paint()</code> + radial <code class="api">stir()</code> burst. Stylus = drag → single <code class="api">stir()</code>. Comb = drag a row of tines → many <code class="api">stir()</code>.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Ink — <code class="api">paint(.. , index)</code></div>
+      <div class="row" id="pigs"></div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Drop — <code class="api">paint(nx,ny,r)</code> + burst</div>
+      <label class="slider">size <span class="val" id="dropVal">0.05</span>
+        <input type="range" id="dropSize" min="0.02" max="0.14" step="0.005" value="0.05"></label>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Comb — tines &amp; spacing</div>
+      <label class="slider">tines <span class="val" id="tineVal">10</span>
+        <input type="range" id="tines" min="1" max="24" step="1" value="10"></label>
+      <label class="slider">spacing <span class="val" id="spaceVal">0.055</span>
+        <input type="range" id="spacing" min="0.02" max="0.14" step="0.005" value="0.055"></label>
+      <div class="mini">1 tine = a stylus. Fine spacing = <em>nonpareil</em>; wide = <em>get-gel</em>.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Flow — <code class="api">stir(.. , vx, vy)</code> gain</div>
+      <label class="slider">strength <span class="val" id="strVal">0.09</span>
+        <input type="range" id="strength" min="0.02" max="0.20" step="0.005" value="0.09"></label>
+    </div>
+
+    <div class="grp">
+      <div class="row">
+        <button class="pill" id="stripes">Lay stripes</button>
+        <button class="pill" id="reset">Reset bath</button>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <button class="pill" id="freeze">Freeze <span class="mini" style="margin:0;">dry()</span></button>
+        <button class="pill" id="save">Save PNG</button>
+      </div>
+      <div class="mini">Freeze settles the pattern with <code class="api">dry()</code>; Save pulls the sheet as a PNG.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="stage"></div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../../engine/dist/washes.standalone.js"></script>
+
+<script type="module">
+const host = document.getElementById('stage');
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const status = m => { statusEl.textContent = m; };
+const clamp = (v,a,b)=> v<a?a:v>b?b:v;
+
+// --- The bath: three marbling inks, a closed tray, clean sweeps, never dries. ---
+const INKS = [
+  { name:'indigo',  color:'#2d3a63', staining:0.85, granulation:0.25 },
+  { name:'crimson', color:'#9d2b3a', staining:0.7,  granulation:0.35 },
+  { name:'ochre',   color:'#c98a2e', staining:0.55, granulation:0.5  },
+];
+
+const wc = window.Washes.create(host, {
+  pointer: false,          // we drive the engine ourselves
+  pigments: INKS,          // exactly three custom K-M inks
+  paperColor: '#f7efe4',
+});
+wc.edgeMode('closed')      // tray walls — nothing drains out
+  .advectionMode('semilag') // clean strong sweeps, no cardinal-cross artifact
+  .drying(false);          // a bath that never evaporates (v2 name; reset re-enables it)
+
+let tool = 'stylus', pig = 0, drag = false, last = null;
+const P = {
+  dropSize: 0.05, tines: 10, spacing: 0.055, strength: 0.09,
+};
+
+function dims(){ const s = wc.state(); return { GW:s.gridWidth, GH:s.gridHeight }; }
+function locate(e){
+  const r = wc.displayRect();
+  const nx = (e.clientX - r.x) / r.width;
+  const ny = (e.clientY - r.y) / r.height;
+  const d = dims();
+  return { nx, ny, gx: nx*d.GW, gy: ny*d.GH };
+}
+
+// Soak the whole tray, then float three bands of ink so there's something to comb.
+function layStripes(){
+  wc.paintLoad(0.55).waterLoad(1.2);
+  const bands = 9;
+  for (let b=0; b<bands; b++){
+    const ny = (b + 0.5) / bands;
+    const ink = b % INKS.length;
+    for (let nx=0.04; nx<=0.96; nx+=0.045) wc.paint(nx, ny, 0.032, ink, 0.85);
+  }
+  status('layStripes() — paint() bands floated on the bath');
+}
+function freshBath(){
+  wc.reset();
+  wc.paperColor('#f7efe4');
+  wc.rewet();              // soak the entire canvas → velocity can transport everywhere
+  wc.drying(false);        // reset() re-enables drying — pause it again to keep the bath live
+}
+freshBath();
+layStripes();
+
+// --- Drop: place ink, then push a ring of outward velocity so it opens a bloom. ---
+function dropAt(nx, ny){
+  wc.paint(nx, ny, P.dropSize, pig, 0.95);
+  const push = P.strength * 5;
+  const N = 18, R = P.dropSize;
+  for (let k=0; k<N; k++){
+    const a = (k / N) * Math.PI * 2;
+    const ox = Math.cos(a), oy = Math.sin(a);
+    wc.stir(nx + ox*R, ny + oy*R, ox*push, oy*push, R*0.7);
+  }
+  status('drop → paint('+nx.toFixed(2)+', '+ny.toFixed(2)+', '+R.toFixed(2)+', '+pig+') + '+N+'× outward stir()');
+}
+
+// --- Stylus: a single velocity injection along the drag. ---
+function stylusMove(p){
+  const vx = clamp((p.gx-last.gx)*P.strength, -0.9, 0.9);
+  const vy = clamp((p.gy-last.gy)*P.strength, -0.9, 0.9);
+  wc.stir(p.nx, p.ny, vx, vy, 0.045);
+  status('stir('+p.nx.toFixed(2)+', '+p.ny.toFixed(2)+', '+vx.toFixed(2)+', '+vy.toFixed(2)+')');
+}
+
+// --- Comb: a row of tines perpendicular to the drag, each a localized stir. ---
+// Discrete tines with undisturbed gaps between them are what make the marbling waves.
+function combMove(p){
+  const dnx = p.nx-last.nx, dny = p.ny-last.ny;
+  const len = Math.hypot(dnx, dny);
+  if (len < 1e-4) return;
+  const dirx = dnx/len, diry = dny/len;
+  const perpx = -diry, perpy = dirx;       // across the drag
+  const vx = clamp((p.gx-last.gx)*P.strength, -0.9, 0.9);
+  const vy = clamp((p.gy-last.gy)*P.strength, -0.9, 0.9);
+  const n = P.tines, half = (n-1)/2;
+  const tineR = Math.max(0.006, P.spacing*0.35);
+  const steps = Math.max(1, Math.ceil(len / 0.02));  // interpolate fast drags into a continuous finger
+  let calls = 0;
+  for (let s=1; s<=steps; s++){
+    const t = s/steps;
+    const cx = last.nx + dnx*t, cy = last.ny + dny*t;
+    for (let k=0; k<n; k++){
+      const off = (k - half) * P.spacing;
+      const tx = cx + perpx*off, ty = cy + perpy*off;
+      if (tx<-0.05||tx>1.05||ty<-0.05||ty>1.05) continue;
+      wc.stir(tx, ty, vx, vy, tineR);
+      calls++;
+    }
+  }
+  status('comb → '+calls+'× stir(vx='+vx.toFixed(2)+', vy='+vy.toFixed(2)+', r='+tineR.toFixed(3)+')  ['+n+' tines]');
+}
+
+// --- Pointer wiring ---
+host.addEventListener('pointerdown', e => {
+  drag = true; last = locate(e);
+  if (host.setPointerCapture) try{ host.setPointerCapture(e.pointerId); }catch(_){}
+  if (tool === 'drop') dropAt(last.nx, last.ny);
+  else status(tool+' — drag to rake the bath');
+});
+host.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const p = locate(e);
+  if (tool === 'stylus') stylusMove(p);
+  else if (tool === 'comb') combMove(p);
+  last = p;
+});
+const end = ()=>{ drag = false; };
+host.addEventListener('pointerup', end);
+host.addEventListener('pointerleave', end);
+host.addEventListener('pointercancel', end);
+
+// --- Ink pills (labelled by name, selected by index) ---
+const pigsRow = $('pigs');
+INKS.forEach((ink, i) => {
+  const b = document.createElement('button');
+  b.className = 'pill'; b.dataset.pig = i;
+  b.innerHTML = '<span class="swatch" style="background:'+ink.color+'"></span>'+ink.name;
+  b.addEventListener('click', ()=>{
+    pig = i;
+    pigsRow.querySelectorAll('.pill').forEach(x=>x.classList.toggle('on', x===b));
+    status('ink: '+ink.name+' (index '+i+')');
+  });
+  pigsRow.appendChild(b);
+});
+
+// --- Tool pills ---
+document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', ()=>{
+  tool = b.dataset.tool;
+  document.querySelectorAll('[data-tool]').forEach(x=>x.classList.toggle('on', x===b));
+  status('tool: '+tool);
+}));
+
+// --- Sliders ---
+function bindSlider(id, key, valId, fmt){
+  $(id).addEventListener('input', e => {
+    P[key] = Number(e.target.value);
+    $(valId).textContent = fmt ? fmt(P[key]) : P[key];
+  });
+}
+bindSlider('dropSize','dropSize','dropVal', v=>v.toFixed(3));
+bindSlider('tines','tines','tineVal');
+bindSlider('spacing','spacing','spaceVal', v=>v.toFixed(3));
+bindSlider('strength','strength','strVal', v=>v.toFixed(3));
+
+// --- Buttons ---
+$('stripes').addEventListener('click', layStripes);
+$('reset').addEventListener('click', ()=>{ freshBath(); layStripes(); status('reset bath — reset().rewet() then fresh stripes'); });
+$('freeze').addEventListener('click', ()=>{ wc.dry(); status('dry() — pattern settled & granulated'); });
+$('save').addEventListener('click', ()=>{
+  const canvas = host.querySelector('canvas');
+  if (!canvas){ status('no canvas to save'); return; }
+  canvas.toBlob(blob => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'washes-marble.png';
+    a.click(); URL.revokeObjectURL(url);
+    status('saved washes-marble.png');
+  });
+});
+
+// --- Defaults ---
+document.querySelector('[data-tool="stylus"]').classList.add('on');
+pigsRow.querySelector('[data-pig="0"]').classList.add('on');
+status('ready — Lay stripes, pick Comb, and rake the bath');
+</script>
+</body>
+</html>
