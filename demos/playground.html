@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Washes v1.0.22 — live engine, after Curtis et al. 1997</title>
+<title>Washes v1.0.23 — live engine, after Curtis et al. 1997</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -74,10 +74,19 @@
      absolute` inside an `position: relative` container. Same visual
      effect when at the top of the page, correct scrolling everywhere
      else. */
+  /* v1.0.23 — the painting stage is now 72vh tall instead of a full
+     100vh. Two wins at once: the canvas host is ~28% shorter, so the
+     lib allocates ~28% fewer grid cells (the sim cost scales with
+     canvas area) — cheaper every frame on modest hardware — and the
+     documentation section below now peeks above the fold, so the page
+     reads as "paint + docs" rather than "paint, then scroll to find
+     docs." Width still reclaims the panel gap via the rule below.
+     Embedded iframes override this back to full height (see
+     body.wc-embedded .app-section). */
   .app-section {
     position: relative;
     width: 100%;
-    height: 100vh;
+    height: 72vh;
     overflow: hidden;
   }
 
@@ -2229,7 +2238,7 @@
     <div class="docs-grid">
       <aside class="docs-nav" aria-label="Documentation table of contents">
         <div class="docs-nav-title">Washes</div>
-        <div class="docs-nav-subtitle">v1.0.22</div>
+        <div class="docs-nav-subtitle">v1.0.23</div>
         <nav>
           <!-- v0.21 — accordion sections. Each .docs-nav-group has a
                button-styled header (.docs-nav-section) plus a list of
@@ -2411,6 +2420,7 @@
             </button>
             <div class="docs-nav-items">
               <a href="#changelog" class="docs-nav-item">All versions</a>
+              <a href="#cl-1-0-23" class="docs-nav-item">v1.0.23 — stage above the fold</a>
               <a href="#cl-1-0-22" class="docs-nav-item">v1.0.22 — the docs speak v2</a>
               <a href="#cl-1-0-21" class="docs-nav-item">v1.0.21 — native v2</a>
               <a href="#cl-1-0-20" class="docs-nav-item">v1.0.20 — engine 2.0 ready</a>
@@ -6053,6 +6063,44 @@ node washes-test-harness.js ./watercolor-lib.js all</pre>
           standalone <code>.html</code> file kept in <code>/mnt/user-data/outputs/</code>
           so you can always go back to a previous version's exact behavior.
         </p>
+
+        <!-- ===== v1.0.23 ===== -->
+        <h2 id="cl-1-0-23">v1.0.23 &mdash; stage above the fold</h2>
+        <p>
+          The painting stage was a full <code>100vh</code> &mdash; an
+          immersive surface, but every visitor had to guess there was
+          documentation below and scroll blind to find it, and the sim
+          was paying for a canvas taller than most people paint on. This
+          release trims the stage to <code>72vh</code>. Nothing about the
+          brush, the panel, or the API changes; the canvas is simply a
+          little shorter.
+        </p>
+        <h3>Changed</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-perf">perf</span>
+            <strong>Stage trimmed to 72vh &mdash; ~28% fewer grid
+            cells.</strong> The lib sizes its simulation grid from the
+            canvas host, and sim cost scales with canvas area, so a
+            shorter stage is cheaper on every frame &mdash; a free win on
+            modest and battery-bound hardware, on top of the resolution
+            governor that was already shifting quality under load.
+            Embedded iframes still fill their full height.</li>
+          <li><span class="cl-tag cl-feature">feature</span>
+            <strong>Documentation peeks above the fold.</strong> With the
+            stage at 72vh, the top of the docs (the section rule and the
+            first heading) is visible at rest, so the page reads as
+            &ldquo;paint <em>and</em> read&rdquo; rather than hiding half
+            of itself below the scroll line.</li>
+          <li><span class="cl-tag cl-fix">fix</span>
+            <strong>Painting chrome now clears over the docs.</strong>
+            The <code>body.docs-visible</code> rules that hide the panel,
+            toggles, perf overlay, and cursor over the documentation were
+            defined but never wired. A scroll listener now flips the
+            class once the stage is mostly scrolled past (half its
+            height), so reading is uninterrupted by the fixed panel &mdash;
+            while the at-rest peek keeps the controls in place for
+            painting.</li>
+        </ul>
 
         <!-- ===== v1.0.22 ===== -->
         <h2 id="cl-1-0-22">v1.0.22 &mdash; the docs speak v2</h2>
@@ -11800,6 +11848,29 @@ const headingObserver = new IntersectionObserver((entries) => {
   threshold: 0,
 });
 headings.forEach((h) => headingObserver.observe(h));
+
+// v1.0.23 — dismiss the painting chrome once the reader scrolls the
+// stage mostly out of view. The stage is now 72vh, so ~28vh of docs
+// peeks above the fold at rest and the fixed panel/toggles/overlays
+// stay put there; but as soon as the canvas is mostly behind you, the
+// documentation should read clean. This flips the `body.docs-visible`
+// class that the CSS near the top of <style> already targets (it hides
+// the controls, toggles, perf overlay, indicators, and cursor). The
+// threshold is half the stage height scrolled — comfortably past the
+// at-rest peek, so painting is never interrupted.
+const _appStage = document.querySelector('.app-section');
+if (_appStage) {
+  let _chromeHidden = false;
+  const syncDocsChrome = () => {
+    const hide = window.scrollY > _appStage.offsetHeight * 0.5;
+    if (hide === _chromeHidden) return;
+    _chromeHidden = hide;
+    document.body.classList.toggle('docs-visible', hide);
+  };
+  window.addEventListener('scroll', syncDocsChrome, { passive: true });
+  window.addEventListener('resize', syncDocsChrome, { passive: true });
+  syncDocsChrome();
+}
 
 // ============================================================
 // v0.52 — Preset save/load
