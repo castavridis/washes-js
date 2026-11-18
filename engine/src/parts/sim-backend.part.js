@@ -39,6 +39,17 @@
           if (y > my1) my1 = y;
         }
       }
+      // v2.4 — dried glaze bands, when the state carries them and this
+      // instance is glazing (loadState switches the mode before unpacking).
+      const fbp = state.fixedBase, ftp = state.fixedTop;
+      if (fbp && ftp && fBase !== null && _layering === "glaze") {
+        for (let i = 0; i < N; i++) {
+          const i4 = i * 4;
+          fBase[0][i] = fbp[i4]; fBase[1][i] = fbp[i4 + 1]; fBase[2][i] = fbp[i4 + 2];
+          fTop[0][i] = ftp[i4]; fTop[1][i] = ftp[i4 + 1]; fTop[2][i] = ftp[i4 + 2];
+          fArm[i] = ftp[i4 + 3] > 0.5 ? 1 : 0;
+        }
+      }
       maskActive = anyMask;
       if (anyMask) {
         maskRectMinX = mx0;
@@ -93,6 +104,9 @@
           out.pigment.set(s.pigment);
           out.deposit.set(s.deposit);
           out.paper.set(s.paper);
+          // v2.4 — optional dried glaze bands
+          if (s.fixedBase && out.fixedBase) out.fixedBase.set(s.fixedBase);
+          if (s.fixedTop && out.fixedTop) out.fixedTop.set(s.fixedTop);
         },
         getTextures() {
           return null;

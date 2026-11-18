@@ -8,6 +8,9 @@
 //   3. sample().fixed, state(), perfMetrics(), presets (reactivation only)
 //   4. pigment liftability: normalized, clamped, and safe at staining 0
 //   5. the GPU paths refuse glaze (CPU sim + CPU render for now)
+//   6. saveState()/loadState(): mixed stays "washes-state@1" exactly; glaze
+//      writes "@2" (+ layering, fixedBase, fixedTop) and round-trips
+//      bit-exactly; a load restores the snapshot's mode
 //
 // Run: node tests/glaze.test.mjs
 
@@ -193,4 +196,59 @@ function gridSum(wc, field) {
   assert.equal(wc.gpuSim(), false);
 }
 
-console.log('glaze: OK — options, folds, read-outs, presets, liftability, GPU refusal');
+// ---------- 6. saveState / loadState ----------
+{
+  const PLANES1 = ['fluid', 'pigment', 'deposit', 'paper'];
+  const PLANES2 = [...PLANES1, 'fixedBase', 'fixedTop'];
+  const same = (a, b, planes) => planes.every((k) =>
+    Buffer.compare(Buffer.from(a[k].buffer), Buffer.from(b[k].buffer)) === 0);
+
+  // mixed: exactly the @1 shape, unchanged
+  const m = headless();
+  m.grid.paint(70, 60, 10, 0, 0.8);
+  m.dry();
+  const s1 = m.saveState();
+  assert.equal(s1.format, 'washes-state@1', 'mixed saves @1');
+  assert.deepEqual(Object.keys(s1).sort(), ['GW', 'GH', 'deposit', 'fluid', 'format', 'paper', 'pigment'].sort(),
+    'mixed @1 carries exactly the 1.22 keys');
+
+  // glaze: @2, bit-exact round trip into another glaze instance
+  const g = headless({ layering: 'glaze' });
+  g.grid.paint(70, 60, 10, 1, 0.8);
+  g.dry();
+  g.grid.paint(80, 64, 10, 2, 0.8); // a fresh wash over the dried band
+  const s2 = g.saveState();
+  assert.equal(s2.format, 'washes-state@2', 'glaze saves @2');
+  assert.equal(s2.layering, 'glaze');
+  const n4 = s2.GW * s2.GH * 4;
+  assert.ok(s2.fixedBase instanceof Float32Array && s2.fixedBase.length === n4, 'fixedBase plane');
+  assert.ok(s2.fixedTop instanceof Float32Array && s2.fixedTop.length === n4, 'fixedTop plane');
+  assert.ok(s2.fixedTop.some((v, i) => i % 4 !== 3 && v > 0), 'the dried band is in the snapshot');
+
+  const g2 = headless({ layering: 'glaze' });
+  g2.loadState(s2);
+  assert.ok(same(s2, g2.saveState(), PLANES2), '@2 round-trips bit-exactly (glaze → glaze)');
+
+  // a @2 snapshot switches a mixed instance to glaze — no fold, exact
+  const m2 = headless();
+  m2.loadState(s2);
+  assert.equal(m2.layering(), 'glaze', 'loading @2 restores the glaze mode');
+  assert.ok(same(s2, m2.saveState(), PLANES2), '@2 round-trips bit-exactly (into a mixed instance)');
+
+  // a @1 snapshot switches a glaze instance to mixed — exact, bands cleared
+  const g3 = headless({ layering: 'glaze' });
+  g3.grid.paint(40, 40, 8, 0, 0.9);
+  g3.dry();
+  g3.loadState(s1);
+  assert.equal(g3.layering(), 'mixed', 'loading @1 restores mixed mode');
+  const back1 = g3.saveState();
+  assert.equal(back1.format, 'washes-state@1');
+  assert.ok(same(s1, back1, PLANES1), '@1 round-trips bit-exactly (into a glaze instance)');
+  assert.equal(g3.perfMetrics().pigmentFixed, 0, 'no dried bands left behind');
+
+  // malformed @2 and unknown formats fail loud (the @1 literal stays in the message)
+  assert.throws(() => g2.loadState({ ...s2, fixedTop: undefined }), /fixedBase and fixedTop/);
+  assert.throws(() => g2.loadState({ ...s2, format: 'washes-state@9' }), /washes-state@1/);
+}
+
+console.log('glaze: OK — options, folds, read-outs, presets, liftability, GPU refusal, @1/@2 state');

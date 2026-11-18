@@ -19,8 +19,8 @@
 /** Glaze layering mode (v2.4). See {@link CreateOptions.layering}. */
 export type LayeringMode = 'mixed' | 'glaze';
 
-/** A painting snapshot from saveState() (v1.22). */
-export interface WashesStateSnapshot {
+/** A mixed-layering painting snapshot from saveState() (v1.22). */
+export interface WashesStateSnapshotMixed {
   format: 'washes-state@1';
   GW: number;
   GH: number;
@@ -33,6 +33,33 @@ export interface WashesStateSnapshot {
   /** (paperHeight, 0, 0, 0) interleaved */
   paper: Float32Array;
 }
+
+/**
+ * v2.4 — a glaze-layering painting snapshot: the @1 planes plus the two
+ * dried bands. Loading it switches the instance to `layering: 'glaze'`.
+ */
+export interface WashesStateSnapshotGlaze {
+  format: 'washes-state@2';
+  layering: 'glaze';
+  GW: number;
+  GH: number;
+  fluid: Float32Array;
+  pigment: Float32Array;
+  deposit: Float32Array;
+  paper: Float32Array;
+  /** (base0, base1, base2, 0) interleaved — every older dried glaze */
+  fixedBase: Float32Array;
+  /** (top0, top1, top2, rewetArmed) interleaved — the last glaze to dry */
+  fixedTop: Float32Array;
+}
+
+/**
+ * A painting snapshot from saveState(). Mixed paintings are
+ * "washes-state@1" (unchanged since v1.22); glaze paintings (v2.4) are
+ * "washes-state@2". loadState() accepts both and restores the snapshot's
+ * layering mode.
+ */
+export type WashesStateSnapshot = WashesStateSnapshotMixed | WashesStateSnapshotGlaze;
 
 /** Pigment slot index. 0 = quinacridone rose, 1 = hansa yellow, 2 = cerulean blue. */
 export type PigmentIndex = 0 | 1 | 2;
@@ -1437,6 +1464,8 @@ export interface WashesInstance {
    * v1.22 — restore a saveState() snapshot. Grid dims must match the live
    * instance (throws otherwise — resample-on-load is future work). Rebuilds
    * mask bookkeeping, wakes the sim, resyncs the GPU path when active.
+   * v2.4 — also restores the snapshot's layering mode ("@1" → 'mixed',
+   * "@2" → 'glaze') without folding: the snapshot is the painting.
    */
   loadState(snapshot: WashesStateSnapshot): WashesInstance;
 

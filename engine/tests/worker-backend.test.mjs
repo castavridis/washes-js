@@ -168,3 +168,78 @@ await new Promise((res) => worker.on('exit', res));
 console.log(`worker-backend: OK — ${STEPS} steps on a ${GW}×${GH} grid are BIT-EXACT ` +
   `between the in-process core and the worker-hosted core ` +
   `(deposited ${sum(workerEnd.deposit).toFixed(3)})`);
+
+// ---- v2.4 glaze layering: same parity, with the dried bands ----
+// A wash dries (settles into the bands), is re-wetted by a water stamp and
+// glazed by a pigment stamp (re-wet release + scrub + band shift), then
+// dries again. The worker starts MIXED and is switched to glaze through a
+// step's live update — the only live channel the backend has — so this
+// also proves the worker allocates its bands lazily.
+{
+  const LIVE_G = { ...structuredClone(LIVE_INITIAL), evaporationRate: 0.97,
+    gravityStrength: 0, gravityBiasY: 0, edgeMode: 'closed',
+    layering: 'glaze', reactivation: 0.05 };
+  const gf = {
+    wet: F(), wet_tmp: F(), u: F(), v: F(), u_new: F(), v_new: F(),
+    pressure: F(), paperH: F(), mask: F(),
+    wetBlur: F(), wetBlurTmp: F(), wetBinary: F(), wetBlurLarge: F(),
+    g: [F(), F(), F()], d: [F(), F(), F()], g_tmp: [F(), F(), F()],
+    fb: [F(), F(), F()], ft: [F(), F(), F()], fArm: new Uint8Array(N),
+  };
+  const gl = createSimCore({
+    bindings: () => ({ GW, GH, N, ...BINDINGS, ...gf }),
+    live: () => LIVE_G,
+    markCanvasActive: () => {},
+  });
+  gl.generatePaper();
+  for (let dy = -6; dy <= 6; dy++) {
+    for (let dx = -10; dx <= 10; dx++) {
+      const i = (36 + dy) * GW + (48 + dx);
+      gf.wet[i] = 0.8;
+      gf.g[1][i] = 0.5;
+    }
+  }
+  const gStart = packState(gf, allocState(N, { glaze: true }));
+  const GSTAMPS = [
+    { kind: 'water', cx: 44, cy: 36, radius: 9, strength: 0.7,
+      wetGain: 0.55, presGain: 0.18, liftGain: 0.18 },
+    { kind: 'pigment', cx: 52, cy: 36, radius: 9, strength: 0.9, channel: 2,
+      depositMult: 1, wetGain: 0.45, presGain: 0.18, texture: null },
+  ];
+  gl.setActiveRectFull();
+  for (let s = 0; s < 400; s++) gl.simStep();
+  for (const st of GSTAMPS) { gl.expandActiveRect(st.cx, st.cy, st.radius); gl.applyStamp(st); }
+  for (let s = 0; s < 400; s++) gl.simStep();
+  const gLocalEnd = packState(gf, allocState(N, { glaze: true }));
+
+  const w2 = new Worker(new URL('../src/washes-sim-worker.js', import.meta.url));
+  const b2 = createWorkerBackend(wrapWorkerPort(w2), {
+    GW, GH, bindings: BINDINGS, live: { ...structuredClone(LIVE_INITIAL), evaporationRate: 0.97,
+      gravityStrength: 0, gravityBiasY: 0, edgeMode: 'closed' },
+  });
+  await b2.ready;
+  await b2.stepN(0, undefined, { layering: 'glaze', reactivation: 0.05 }); // mixed → glaze
+  await b2.uploadState(gStart);
+  await b2.stepN(400);
+  b2.stampBrush(GSTAMPS);
+  await b2.stepN(400);
+  const gWorkerEnd = allocState(N, { glaze: true });
+  await b2.downloadState(gWorkerEnd);
+  b2.destroy();
+  await new Promise((res) => w2.on('exit', res));
+
+  let diverged = null;
+  for (const plane of ['fluid', 'pigment', 'deposit', 'paper', 'fixedBase', 'fixedTop']) {
+    if (Buffer.compare(Buffer.from(gLocalEnd[plane].buffer), Buffer.from(gWorkerEnd[plane].buffer)) !== 0) {
+      let i = 0;
+      while (gLocalEnd[plane][i] === gWorkerEnd[plane][i]) i++;
+      diverged = `${plane}[${i}]: local ${gLocalEnd[plane][i]} vs worker ${gWorkerEnd[plane][i]}`;
+      break;
+    }
+  }
+  assert.equal(diverged, null, `glaze worker state diverged at ${diverged}`);
+  const base = sum(gWorkerEnd.fixedBase), top = sum(gWorkerEnd.fixedTop);
+  assert.ok(base > 1 && top > 1, `both dried bands populated (base ${base.toFixed(2)}, top ${top.toFixed(2)})`);
+  console.log(`worker-backend: glaze OK — dried bands BIT-EXACT through the worker ` +
+    `(base ${base.toFixed(2)}, top+flags ${top.toFixed(2)})`);
+}

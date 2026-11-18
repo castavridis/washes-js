@@ -4354,6 +4354,17 @@ function createSimCore(env) {
           if (y > my1) my1 = y;
         }
       }
+      // v2.4 — dried glaze bands, when the state carries them and this
+      // instance is glazing (loadState switches the mode before unpacking).
+      const fbp = state.fixedBase, ftp = state.fixedTop;
+      if (fbp && ftp && fBase !== null && _layering === "glaze") {
+        for (let i = 0; i < N; i++) {
+          const i4 = i * 4;
+          fBase[0][i] = fbp[i4]; fBase[1][i] = fbp[i4 + 1]; fBase[2][i] = fbp[i4 + 2];
+          fTop[0][i] = ftp[i4]; fTop[1][i] = ftp[i4 + 1]; fTop[2][i] = ftp[i4 + 2];
+          fArm[i] = ftp[i4 + 3] > 0.5 ? 1 : 0;
+        }
+      }
       maskActive = anyMask;
       if (anyMask) {
         maskRectMinX = mx0;
@@ -4408,6 +4419,9 @@ function createSimCore(env) {
           out.pigment.set(s.pigment);
           out.deposit.set(s.deposit);
           out.paper.set(s.paper);
+          // v2.4 — optional dried glaze bands
+          if (s.fixedBase && out.fixedBase) out.fixedBase.set(s.fixedBase);
+          if (s.fixedTop && out.fixedTop) out.fixedTop.set(s.fixedTop);
         },
         getTextures() {
           return null;
@@ -8887,12 +8901,31 @@ function _ensureTextureNoise(mode) {
         paperBuf[i4 + 2] = 0;
         paperBuf[i4 + 3] = 0;
       }
-      return {
+      const out = {
         fluid: fluidBuf,
         pigment: pigBuf,
         deposit: depBuf,
         paper: paperBuf,
       };
+      // v2.4 — glaze: the dried bands ride along as two more planes,
+      // fixedBase (fb0,fb1,fb2,0) and fixedTop (ft0,ft1,ft2,arm).
+      if (_layering === "glaze" && fBase !== null) {
+        const fbBuf = new Float32Array(GW * GH * 4);
+        const ftBuf = new Float32Array(GW * GH * 4);
+        for (let i = 0; i < N; i++) {
+          const i4 = i * 4;
+          fbBuf[i4] = fBase[0][i];
+          fbBuf[i4 + 1] = fBase[1][i];
+          fbBuf[i4 + 2] = fBase[2][i];
+          ftBuf[i4] = fTop[0][i];
+          ftBuf[i4 + 1] = fTop[1][i];
+          ftBuf[i4 + 2] = fTop[2][i];
+          ftBuf[i4 + 3] = fArm[i];
+        }
+        out.fixedBase = fbBuf;
+        out.fixedTop = ftBuf;
+      }
+      return out;
     }
 
     // Display the GPU canvas — separately from the CPU render path's
@@ -14652,8 +14685,29 @@ function _ensureTextureNoise(mode) {
       // returned arrays are plain Float32Arrays: IndexedDB stores them
       // natively and postMessage transfers them; string encodings are the
       // host's business.
+      //
+      // v2.4 — glaze paintings save as "washes-state@2": the @1 planes plus
+      // `layering: 'glaze'` and the two dried-band planes (fixedBase,
+      // fixedTop — see washes-state-codec.js). Mixed paintings keep writing
+      // "washes-state@1" byte-for-byte. Also fetches GPU-sim state first —
+      // it used to pack the (stale) CPU arrays while the GPU sim ran.
       saveState() {
+        _gpuFetchToCpu();
         const s = _packGpuState();
+        if (_layering === "glaze" && s.fixedBase) {
+          return {
+            format: "washes-state@2",
+            layering: "glaze",
+            GW: GW,
+            GH: GH,
+            fluid: s.fluid,
+            pigment: s.pigment,
+            deposit: s.deposit,
+            paper: s.paper,
+            fixedBase: s.fixedBase,
+            fixedTop: s.fixedTop,
+          };
+        }
         return {
           format: "washes-state@1",
           GW: GW,
@@ -14669,17 +14723,36 @@ function _ensureTextureNoise(mode) {
       // future work and silently distorting a painting is worse than
       // asking. Rebuilds mask bookkeeping, wakes the sim, and resyncs the
       // GPU path when active.
+      // v2.4 — accepts "washes-state@1" (mixed) and "@2" (glaze), and
+      // restores the snapshot's layering mode WITHOUT folding: the
+      // snapshot is the painting, bands and all.
       loadState(snap) {
-        if (!snap || snap.format !== "washes-state@1")
+        const fmt = snap && snap.format;
+        if (fmt !== "washes-state@1" && fmt !== "washes-state@2")
           throw new Error(
-            'loadState: expected a saveState() snapshot (format "washes-state@1")'
+            'loadState: expected a saveState() snapshot (format "washes-state@1" or "washes-state@2")'
           );
+        const snapGlaze = fmt === "washes-state@2" && snap.layering === "glaze";
         if (snap.GW !== GW || snap.GH !== GH)
           throw new Error(
             `loadState: snapshot grid ${snap.GW}×${snap.GH} does not match ` +
             `the live grid ${GW}×${GH} — create the instance with a matching ` +
             "size (or resample externally); resample-on-load is future work"
           );
+        if (snapGlaze) {
+          const n4 = GW * GH * 4;
+          if (!snap.fixedBase || !snap.fixedTop ||
+              snap.fixedBase.length !== n4 || snap.fixedTop.length !== n4)
+            throw new Error(
+              'loadState: a "washes-state@2" glaze snapshot needs fixedBase and fixedTop planes of GW×GH×4'
+            );
+          _ensureGlazeBuffers();
+          _layering = "glaze";
+          _glazeGpuFallback("loadState(glaze snapshot)");
+        } else if (_layering === "glaze") {
+          _zeroGlazeBuffers();
+          _layering = "mixed";
+        }
         _unpackSimState(snap);
         if (useGpuSim && gpuSimHandle) _gpuResync();
         return api;

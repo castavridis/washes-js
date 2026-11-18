@@ -54,6 +54,25 @@ assert.throws(() => wc.loadState({ format: 'nope' }), /washes-state@1/, 'bad sna
 const wc3 = Washes.createHeadless({ width: 200, height: 150 });
 assert.throws(() => wc3.loadState(snap), /does not match/, 'dims mismatch fails loud');
 
-wc.destroy(); wc2.destroy(); wc3.destroy();
+// v2.4 — a glaze painting saves as "washes-state@2" (dried bands as two
+// more planes) and restores bit-exactly, into any instance of the size.
+const wg = Washes.createHeadless({ width: 320, height: 240, layering: 'glaze' });
+wg.paint(0.4, 0.5, 0.06, 1, 0.8);
+wg.dry();
+wg.paint(0.45, 0.5, 0.06, 2, 0.8);
+const snapG = wg.saveState();
+assert.equal(snapG.format, 'washes-state@2');
+const covG = wg.coverage(0.001);
+const wg2 = Washes.createHeadless({ width: 320, height: 240 });
+wg2.loadState(snapG);
+assert.equal(wg2.coverage(0.001), covG, 'glaze painting (dried bands included) restored');
+const snapG2 = wg2.saveState();
+for (const plane of ['fluid', 'pigment', 'deposit', 'paper', 'fixedBase', 'fixedTop']) {
+  assert.equal(Buffer.compare(Buffer.from(snapG[plane].buffer), Buffer.from(snapG2[plane].buffer)), 0,
+    `glaze ${plane} round-trips bit-exactly`);
+}
+
+wc.destroy(); wc2.destroy(); wc3.destroy(); wg.destroy(); wg2.destroy();
 console.log(`save-load: OK — painting round-trips bit-exactly ` +
-  `(coverage ${covAtSave.toFixed(5)}, ${snap.GW}×${snap.GH}, cross-instance restore verified)`);
+  `(coverage ${covAtSave.toFixed(5)}, ${snap.GW}×${snap.GH}, cross-instance restore verified; ` +
+  `glaze @2 too)`);

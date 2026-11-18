@@ -63,6 +63,13 @@ export function createWorkerBackend(port, opts) {
       p.out.pigment.set(msg.state.pigment);
       p.out.deposit.set(msg.state.deposit);
       p.out.paper.set(msg.state.paper);
+      // v2.4 — optional dried glaze bands: copy into the caller's planes,
+      // or hand over the transferred arrays when it has none.
+      for (const k of ['fixedBase', 'fixedTop']) {
+        if (!msg.state[k]) continue;
+        if (p.out[k]) p.out[k].set(msg.state[k]);
+        else p.out[k] = msg.state[k];
+      }
     }
     p.resolve(msg);
   });
@@ -167,7 +174,10 @@ export function createWorkerBackend(port, opts) {
 
     downloadState(out) {
       if (destroyed) return Promise.resolve(out);
-      return request({ t: 'download' }, out || allocState(N)).then(() => out);
+      // (v2.4 — resolve with the filled target even when none was passed;
+      // it used to resolve undefined in that case.)
+      const target = out || allocState(N);
+      return request({ t: 'download' }, target).then(() => target);
     },
 
     getTextures() { return null; },

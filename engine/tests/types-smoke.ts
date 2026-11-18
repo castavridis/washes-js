@@ -252,6 +252,12 @@ wcGlaze.palette([
   { color: '#2f7fd1' },
 ]);
 const fixedMass: number = wcGlaze.perfMetrics().pigmentFixed;
+const glazeSnap = wcGlaze.saveState();
+if (glazeSnap.format === 'washes-state@2') {
+  const top: Float32Array = glazeSnap.fixedTop; // narrowed to the glaze shape
+  void top;
+}
+wcGlaze.loadState(glazeSnap);
 void layerMode; void react; void fixedR; void stLayer; void fixedMass;
 // @ts-expect-error — not a layering mode
 wcGlaze.layering('wet-on-dry');
