@@ -13,7 +13,7 @@ links to everything below. The flagship demo is the
 | Path | What it is |
 |---|---|
 | `index.html` | Landing page (GitHub Pages entry) — a live, paintable engine hero plus navigation |
-| `demos/` | `playground.html` (the full instrument, with built-in docs + changelog) · `snake.html` ("Serpentine") · `mask-reveal.html` ("Develop") · `washes-lab.html` (the sim as live texture on a 3D sheet, react-three-fiber) · `washes-physics.html` (rigid bodies painting wet paper, matter.js) · `glaze.html` ("Glazing" — mixed vs `layering: 'glaze'`, side by side) |
+| `demos/` | `playground.html` (the full instrument, with built-in docs + changelog) · `snake.html` ("Serpentine") · `mask-reveal.html` ("Develop") · `washes-lab.html` (the sim as live texture on a 3D sheet, react-three-fiber) · `washes-physics.html` (rigid bodies painting wet paper, matter.js) · `glaze.html` ("Glazing" — mixed vs `layering: 'glaze'`, side by side) · `glaze-gravity.html` (the same pair hung upright, gravity down; both share `glaze-demo.js`) |
 | `engine/` | The `washes` npm-shaped package, v2.4.0 — `src/` (core, GPU sim, timeline sidecar, typings, shader), `tests/`, `dist/washes.standalone.js` for classic script tags |
 | `presets/` | Saved brush/palette modules (`rainbow-spray`, `reveal-blue`) |
 | `showcase/` | Finished pieces: `pages/` (GRAIN, Surfacing, VANTAGE) · `studio/` (six brand studies) · `personality/` (ten temperament studies) · `labs/` (physics + experiments) |

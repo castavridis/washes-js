@@ -80,6 +80,9 @@ Measured headless (the harness `glaze` pattern, natural drying):
   stroke, in the lab format (every control labelled with its call). An
   Auto demo paints three yellow glazes and then a blue stroke across,
   with live middle/rim read-outs from `sample()`.
+  **`demos/glaze-gravity.html`** is the same pair hung upright
+  (`edgeMode('closed-gravity')`, `gravityDirection('down')`, with a
+  `gravityStrength` slider). Both pages share `demos/glaze-demo.js`.
 
 Measured (harness `glaze` pattern, 192×144 grid, natural drying):
 
@@ -140,6 +143,19 @@ The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
 - A glaze thinner than the shift ratio (about 8% of the top band at the
   default reactivation) merges into the top band, so its colour can
   shift slightly when it dries from layered to mixed.
+- **Gravity on dry paper pools; it doesn't run.** The engine moves
+  pigment only through wet cells, and water itself isn't advected, so a
+  wet stroke on a tilted dry sheet can't run past its own footprint. Its
+  paint slides to the stroke's lower edge instead. There, pre-existing
+  behaviour in BOTH modes, suspended pigment piling into the edge cells
+  is clipped at 1.0 by the advection copy-back, so paint is lost. At
+  gravityStrength 0.025, three yellow glazes end with 610 units of
+  pigment on the sheet vs 2,608 for the same strokes laid flat (mixed),
+  and 1,510 vs 3,425 (glaze). Not changed here: it alters
+  mixed-mode output, so it needs its own golden-regenerating fix and
+  browser QA. The gravity demo uses a gentle 0.004, where after three
+  glazes: mixed upper half 0.155 → 0.259 with the lower edge stuck at
+  0.994 (the cap), vs glaze 0.155 → 0.456 and 0.553 → 1.659.
 - At realistic glaze thickness (about 0.1–0.2 per cell), order shows as
   a subtle shift; with body it is strong (synthetic cells: blue over
   yellow rgb(84,172,74), yellow over blue rgb(101,175,57), wet mix

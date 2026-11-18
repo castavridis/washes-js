@@ -1,0 +1,220 @@
+// glaze-demo.js — shared script for demos/glaze.html and
+// demos/glaze-gravity.html: two sheets, 'mixed' vs layering: 'glaze',
+// one mirrored stroke. A classic script (not a module) so the pages also
+// open straight from disk.
+//
+// Page config, read from <body data-*>:
+//   data-gravity="0.12"  — downward pull on both sheets
+//                          (edgeMode('closed-gravity') · gravityDirection('down')
+//                          · gravityStrength(x)); absent/0 = flat table.
+// Optional controls: #grav (gravityStrength slider) + #gravReadout.
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const statusEl = $('status');
+  const status = (m) => { statusEl.textContent = m; };
+  const PAPER = '#fdf3ee';
+  const GRAVITY = Number(document.body.dataset.gravity || 0);
+
+  // Two sheets, identical but for layering. Same seed → identical paper.
+  // canvasScale: 1 — brush radii mean exactly the fraction of the side the
+  // controls say, at any sheet size (the engine otherwise shrinks brushes
+  // on sheets narrower than its 1080 px reference).
+  const make = (host, layering) => window.Washes.create($(host), {
+    layering, seed: 7, pointer: false, gpu: false, canvasScale: 1,
+  });
+  const mixed = make('stageMixed', 'mixed');
+  const glaze = make('stageGlaze', 'glaze');
+  const both = [mixed, glaze];
+  const reads = new Map([[mixed, $('readMixed')], [glaze, $('readGlaze')]]);
+  const history = new Map([[mixed, []], [glaze, []]]); // [{ mid, edge }] per glaze
+
+  function setGravity(wc, s) {
+    if (s > 0) wc.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(s);
+    else wc.gravityStrength(0).edgeMode('closed');
+  }
+  function setup(wc) {
+    wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03);
+    wc.evaporation(Number($('evap').value));
+    setGravity(wc, GRAVITY);
+  }
+  both.forEach(setup);
+
+  let pig = 'yellow', drag = false, busy = false;
+
+  // ---- mirrored pointer strokes: one gesture paints both sheets ----
+  function locate(e, host) {
+    const r = host.getBoundingClientRect();
+    return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+  }
+  function dab(p) {
+    for (const wc of both) wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
+  }
+  for (const id of ['stageMixed', 'stageGlaze']) {
+    const host = $(id);
+    host.addEventListener('pointerdown', (e) => {
+      if (busy) return;
+      drag = true;
+      if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
+      for (const wc of both) wc.penUp();
+      const p = locate(e, host);
+      dab(p);
+      status(`stroke(${p.nx.toFixed(2)}, ${p.ny.toFixed(2)}, { pigment: '${pig}' }) → both sheets`);
+    });
+    host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e, host)); });
+    const end = () => { if (drag) for (const wc of both) wc.penUp(); drag = false; };
+    host.addEventListener('pointerup', end);
+    host.addEventListener('pointerleave', end);
+    host.addEventListener('pointercancel', end);
+  }
+
+  // ---- read-outs: where the band's yellow sits after each glaze ----
+  // sample(nx, ny).pigment.g = Hansa Yellow (channel 1): suspended +
+  // deposited + (glaze) the dried layers.
+  // Flat table: MIDDLE vs RIM — re-dissolved paint piles up at the rim as
+  // each new wash carries it outward.
+  // Gravity: UPPER HALF vs LOWER EDGE. The engine moves pigment only
+  // through wet paper (water itself doesn't flow), so on a dry sheet a
+  // wet stroke can't run down past itself: its paint slides to the
+  // stroke's lower edge and pools there — and in mixed mode, so does the
+  // dried paint each new glaze re-dissolves.
+  const BAND_R = 0.05;
+  function yellowAt(wc, ny) {
+    let s = 0;
+    for (const nx of [0.4, 0.45, 0.5, 0.55, 0.6]) s += wc.sample(nx, ny).pigment.g;
+    return s / 5;
+  }
+  function measure(wc) {
+    if (GRAVITY > 0) {
+      const upper = (yellowAt(wc, 0.5 - BAND_R * 0.6) + yellowAt(wc, 0.5 - BAND_R * 0.2)) / 2;
+      const lower = (yellowAt(wc, 0.5 + BAND_R * 0.6) + yellowAt(wc, 0.5 + BAND_R * 0.9)) / 2;
+      return { mid: upper, edge: lower };
+    }
+    const mid = yellowAt(wc, 0.5);
+    return { mid, edge: (yellowAt(wc, 0.5 - BAND_R * 0.95) + yellowAt(wc, 0.5 + BAND_R * 0.95)) / 2 };
+  }
+  const MID_LABEL = GRAVITY > 0 ? 'upper half' : 'middle    ';
+  const EDGE_LABEL = GRAVITY > 0 ? 'lower edge' : 'rim       ';
+  function showReadouts() {
+    for (const wc of both) {
+      const h = history.get(wc);
+      reads.get(wc).textContent = h.length
+        ? MID_LABEL + ' ' + h.map((v) => v.mid.toFixed(3)).join(' → ') +
+          '\n' + EDGE_LABEL + ' ' + h.map((v) => v.edge.toFixed(3)).join(' → ')
+        : '';
+    }
+  }
+
+  // ---- side panel ----
+  function selectPig(name) {
+    pig = name;
+    document.querySelectorAll('[data-pig]').forEach((x) => x.classList.toggle('on', x.dataset.pig === name));
+  }
+  document.querySelectorAll('[data-pig]').forEach((b) => b.addEventListener('click', () => {
+    selectPig(b.dataset.pig);
+    status(`pigment: '${pig}'`);
+  }));
+
+  $('react').addEventListener('input', (e) => {
+    const x = Number(e.target.value);
+    glaze.reactivation(x);
+    $('reactReadout').textContent = `reactivation(${x.toFixed(2)})`;
+    status(`glaze.reactivation(${x.toFixed(2)}) — reads back ${glaze.reactivation().toFixed(2)}`);
+  });
+  $('evap').addEventListener('input', (e) => {
+    const m = Number(e.target.value);
+    for (const wc of both) wc.evaporation(m);
+    $('evapReadout').textContent = `evaporation(${m})`;
+    status(`evaporation(${m}) → both sheets`);
+  });
+  if ($('grav')) {
+    $('grav').value = String(GRAVITY);
+    $('grav').addEventListener('input', (e) => {
+      const s = Number(e.target.value);
+      for (const wc of both) setGravity(wc, s);
+      $('gravReadout').textContent = `gravityStrength(${s.toFixed(2)})`;
+      status(s > 0
+        ? `edgeMode('closed-gravity').gravityDirection('down').gravityStrength(${s.toFixed(2)}) → both sheets`
+        : 'gravityStrength(0) → both sheets lie flat');
+    });
+    $('gravReadout').textContent = `gravityStrength(${GRAVITY.toFixed(2)})`;
+  }
+  $('dryNow').addEventListener('click', () => {
+    for (const wc of both) wc.dry();
+    showReadouts();
+    status('dry() → both sheets: everything wet settles now (on the glaze sheet, into the dried layers)');
+  });
+  $('clear').addEventListener('click', () => {
+    for (const wc of both) wc.clearPaint();
+    for (const h of history.values()) h.length = 0;
+    showReadouts();
+    status('clearPaint() → both sheets');
+  });
+
+  let snapshot = null;
+  $('snap').addEventListener('click', () => {
+    snapshot = glaze.saveState();
+    const planes = ['fluid', 'pigment', 'deposit', 'paper', 'fixedBase', 'fixedTop'].filter((k) => snapshot[k]);
+    status(`glaze.saveState() → format "${snapshot.format}", planes: ${planes.join(', ')}`);
+  });
+  $('restore').addEventListener('click', () => {
+    if (!snapshot) { status('no snapshot yet — click Snapshot first'); return; }
+    glaze.loadState(snapshot);
+    showReadouts();
+    status(`glaze.loadState(snapshot) — layering() reads back '${glaze.layering()}'`);
+  });
+
+  // ---- the auto demo: three yellow glazes, each dried naturally, then blue ----
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function dryNaturally() {
+    // run('until-dry') keeps both sheets stepping until they settle; 'dry'
+    // fires once the wetness is essentially gone, then dry() settles the
+    // last damp cells so the next glaze lands on fully dried paint.
+    await Promise.all(both.map((wc) => { wc.run('until-dry'); return wc.once('dry'); }));
+    for (const wc of both) wc.dry();
+    await sleep(120);
+  }
+  function band(wc, pigment, y) {
+    wc.penUp();
+    wc.line(0.12, y, 0.88, y, { pigment, strength: 0.7, nradius: BAND_R });
+    wc.penUp();
+  }
+  $('auto').addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    $('auto').disabled = true;
+    try {
+      for (const wc of both) wc.clearPaint();
+      for (const h of history.values()) h.length = 0;
+      showReadouts();
+      await dryNaturally();
+      for (let k = 1; k <= 3; k++) {
+        for (const wc of both) band(wc, 'yellow', 0.5);
+        status(`glaze ${k}/3: line(0.12, 0.5, 0.88, 0.5, { pigment: 'yellow' }) → drying naturally…`);
+        await dryNaturally();
+        for (const wc of both) history.get(wc).push(measure(wc));
+        showReadouts();
+      }
+      for (const wc of both) {
+        wc.penUp();
+        wc.line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue', strength: 0.7, nradius: BAND_R });
+        wc.penUp();
+      }
+      status("line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue' }) across the bands → drying…");
+      await dryNaturally();
+      showReadouts();
+      const [m, g] = both.map((wc) => history.get(wc).at(-1));
+      const [mid, edge] = GRAVITY > 0 ? ['upper half', 'lower edge'] : ['middle', 'rim'];
+      status(`done — after three glazes: ${mid} ${m.mid.toFixed(3)} / ${edge} ${m.edge.toFixed(3)} yellow on 'mixed', ` +
+        `${g.mid.toFixed(3)} / ${g.edge.toFixed(3)} on 'glaze'. Where the blue crosses, the glaze sheet layers it over the dried yellow.`);
+    } finally {
+      busy = false;
+      $('auto').disabled = false;
+    }
+  });
+
+  selectPig('yellow');
+  showReadouts();
+  status(`ready — engine ${window.Washes.version} · two sheets, one stroke` +
+    (GRAVITY > 0 ? ` · gravity down ${GRAVITY}` : ''));
+})();

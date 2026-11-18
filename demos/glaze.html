@@ -23,6 +23,7 @@
   .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
   .pill:active{ transform:translateY(1px); }
   .pill:disabled{ opacity:.5; cursor:default; }
+  a.pill{ text-decoration:none; display:inline-block; }
   code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
   input[type=range]{ width:100%; accent-color:var(--accent); }
   .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
@@ -83,6 +84,14 @@
     </div>
 
     <div class="grp">
+      <div class="lab">Variations</div>
+      <div class="row">
+        <a class="pill" href="glaze-gravity.html">Hang the sheets — gravity down →</a>
+      </div>
+      <div class="mini">The same pair, tilted upright: <code class="api">edgeMode('closed-gravity') · gravityDirection('down')</code>. Fresh paint runs down; on the glaze sheet, paint that has dried stays where it dried.</div>
+    </div>
+
+    <div class="grp">
       <div class="lab">The glaze sheet's painting — <code class="api">saveState()</code></div>
       <div class="row">
         <button class="pill" id="snap">Snapshot</button>
@@ -111,183 +120,6 @@
 
 <script src="../engine/dist/washes.standalone.js"></script>
 
-<script type="module">
-const $ = (id) => document.getElementById(id);
-const statusEl = $('status');
-const status = (m) => { statusEl.textContent = m; };
-const PAPER = '#fdf3ee';
-
-// Two sheets, identical but for layering. Same seed → identical paper.
-// canvasScale: 1 — brush radii mean exactly the fraction of the side the
-// controls say, at any sheet size (the engine otherwise shrinks brushes on
-// sheets narrower than its 1080 px reference).
-const make = (host, layering) => window.Washes.create($(host), {
-  layering, seed: 7, pointer: false, gpu: false, canvasScale: 1,
-});
-const mixed = make('stageMixed', 'mixed');
-const glaze = make('stageGlaze', 'glaze');
-const both = [mixed, glaze];
-const reads = new Map([[mixed, $('readMixed')], [glaze, $('readGlaze')]]);
-const history = new Map([[mixed, []], [glaze, []]]);   // [{ mid, rim }] per glaze
-
-function setup(wc) {
-  wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03);
-  wc.evaporation(Number($('evap').value));
-}
-both.forEach(setup);
-
-let pig = 'yellow', drag = false, busy = false;
-
-// ---- mirrored pointer strokes: one gesture paints both sheets ----
-function locate(e, host) {
-  const r = host.getBoundingClientRect();
-  return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
-}
-function dab(p) {
-  for (const wc of both) wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
-}
-for (const id of ['stageMixed', 'stageGlaze']) {
-  const host = $(id);
-  host.addEventListener('pointerdown', (e) => {
-    if (busy) return;
-    drag = true;
-    if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
-    for (const wc of both) wc.penUp();
-    const p = locate(e, host);
-    dab(p);
-    status(`stroke(${p.nx.toFixed(2)}, ${p.ny.toFixed(2)}, { pigment: '${pig}' }) → both sheets`);
-  });
-  host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e, host)); });
-  const end = () => { if (drag) for (const wc of both) wc.penUp(); drag = false; };
-  host.addEventListener('pointerup', end);
-  host.addEventListener('pointerleave', end);
-  host.addEventListener('pointercancel', end);
-}
-
-// ---- read-outs: yellow at the band's middle and at its rim ----
-// sample(nx, ny).pigment.g = Hansa Yellow (channel 1): suspended +
-// deposited + (glaze) the dried layers. The rim is where re-dissolved
-// paint piles up when a new wash carries it outward.
-const BAND_R = 0.05;
-function yellowAt(wc, ny) {
-  let s = 0;
-  for (const nx of [0.4, 0.45, 0.5, 0.55, 0.6]) s += wc.sample(nx, ny).pigment.g;
-  return s / 5;
-}
-function measure(wc) {
-  return {
-    mid: yellowAt(wc, 0.5),
-    rim: (yellowAt(wc, 0.5 - BAND_R * 0.95) + yellowAt(wc, 0.5 + BAND_R * 0.95)) / 2,
-  };
-}
-function showReadouts() {
-  for (const wc of both) {
-    const h = history.get(wc);
-    reads.get(wc).textContent = h.length
-      ? 'middle ' + h.map((v) => v.mid.toFixed(3)).join(' → ') +
-        '\nrim    ' + h.map((v) => v.rim.toFixed(3)).join(' → ')
-      : '';
-  }
-}
-
-// ---- side panel ----
-function selectPig(name) {
-  pig = name;
-  document.querySelectorAll('[data-pig]').forEach((x) => x.classList.toggle('on', x.dataset.pig === name));
-}
-document.querySelectorAll('[data-pig]').forEach((b) => b.addEventListener('click', () => {
-  selectPig(b.dataset.pig);
-  status(`pigment: '${pig}'`);
-}));
-
-$('react').addEventListener('input', (e) => {
-  const x = Number(e.target.value);
-  glaze.reactivation(x);
-  $('reactReadout').textContent = `reactivation(${x.toFixed(2)})`;
-  status(`glaze.reactivation(${x.toFixed(2)}) — reads back ${glaze.reactivation().toFixed(2)}`);
-});
-$('evap').addEventListener('input', (e) => {
-  const m = Number(e.target.value);
-  for (const wc of both) wc.evaporation(m);
-  $('evapReadout').textContent = `evaporation(${m})`;
-  status(`evaporation(${m}) → both sheets`);
-});
-$('dryNow').addEventListener('click', () => {
-  for (const wc of both) wc.dry();
-  showReadouts();
-  status('dry() → both sheets: everything wet settles now (on the glaze sheet, into the dried layers)');
-});
-$('clear').addEventListener('click', () => {
-  for (const wc of both) wc.clearPaint();
-  for (const h of history.values()) h.length = 0;
-  showReadouts();
-  status('clearPaint() → both sheets');
-});
-
-let snapshot = null;
-$('snap').addEventListener('click', () => {
-  snapshot = glaze.saveState();
-  const planes = ['fluid', 'pigment', 'deposit', 'paper', 'fixedBase', 'fixedTop'].filter((k) => snapshot[k]);
-  status(`glaze.saveState() → format "${snapshot.format}", planes: ${planes.join(', ')}`);
-});
-$('restore').addEventListener('click', () => {
-  if (!snapshot) { status('no snapshot yet — click Snapshot first'); return; }
-  glaze.loadState(snapshot);
-  showReadouts();
-  status(`glaze.loadState(snapshot) — layering() reads back '${glaze.layering()}'`);
-});
-
-// ---- the auto demo: three yellow glazes, each dried naturally, then blue ----
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function dryNaturally() {
-  // run('until-dry') keeps both sheets stepping until they settle; 'dry'
-  // fires once the wetness is essentially gone, then dry() settles the
-  // last damp cells so the next glaze lands on fully dried paint.
-  await Promise.all(both.map((wc) => { wc.run('until-dry'); return wc.once('dry'); }));
-  for (const wc of both) wc.dry();
-  await sleep(120);
-}
-function band(wc, pigment, y) {
-  wc.penUp();
-  wc.line(0.12, y, 0.88, y, { pigment, strength: 0.7, nradius: 0.05 });
-  wc.penUp();
-}
-$('auto').addEventListener('click', async () => {
-  if (busy) return;
-  busy = true;
-  $('auto').disabled = true;
-  try {
-    for (const wc of both) wc.clearPaint();
-    for (const h of history.values()) h.length = 0;
-    showReadouts();
-    await dryNaturally();
-    for (let k = 1; k <= 3; k++) {
-      for (const wc of both) band(wc, 'yellow', 0.5);
-      status(`glaze ${k}/3: line(0.12, 0.5, 0.88, 0.5, { pigment: 'yellow' }) → drying naturally…`);
-      await dryNaturally();
-      for (const wc of both) history.get(wc).push(measure(wc));
-      showReadouts();
-    }
-    for (const wc of both) {
-      wc.penUp();
-      wc.line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue', strength: 0.7, nradius: 0.05 });
-      wc.penUp();
-    }
-    status("line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue' }) across the bands → drying…");
-    await dryNaturally();
-    showReadouts();
-    const [m, g] = both.map((wc) => history.get(wc).at(-1));
-    status(`done — after three glazes: middle ${m.mid.toFixed(3)} / rim ${m.rim.toFixed(3)} yellow on 'mixed', ` +
-      `${g.mid.toFixed(3)} / ${g.rim.toFixed(3)} on 'glaze'. Where the blue crosses, the glaze sheet layers it over the dried yellow.`);
-  } finally {
-    busy = false;
-    $('auto').disabled = false;
-  }
-});
-
-selectPig('yellow');
-showReadouts();
-status(`ready — engine ${window.Washes.version} · two sheets, one stroke`);
-</script>
+<script src="glaze-demo.js"></script>
 </body>
 </html>
