@@ -5,6 +5,23 @@ map, hot-loop performance, API surface) plus direct inspection of the tests,
 packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 `washes.d.ts` at v1.12.1.*
 
+> **Status (2026-11-18, branch `engine-review-glaze` → engine 2.4.0):**
+> **Glaze layering shipped, opt-in** — `create({ layering: 'glaze' })` /
+> `layering()` / `reactivation()` / `PigmentSpec.liftability`. Dried paint
+> moves into two dried bands (top = last glaze, base = older), re-wetting
+> releases `reactivation × liftability` of the top band ONCE (independent of
+> drying speed), settling never clips (cap 4.0/band), and render stacks the
+> bands as KM layers. Mixed mode bit-exact (all 252 pre-existing harness
+> checks unchanged; 275 total with the new `glaze` pattern). Saved state
+> "washes-state@2" for glaze paintings; worker carries the bands bit-exactly;
+> GPU sim + WebGL render ported (settle + band-scrub shaders) — proven by a
+> GLSL-transliteration ≡ CPU parity test, **unvalidated in a browser**
+> (advisory `tests/browser/glaze-gpu.spec.mjs` is the first real run).
+> Found en route + fixed: `dry()` never redrew (render-dirty box), fade NaN
+> after rescale, GPU `saveState()` stale, four verbs pushing to the GPU
+> without fetching. Demo: `demos/glaze.html`. **Next:** browser QA of the
+> demo + the GPU glaze run; tune `FIXED_LIFT` (scrub strength) by eye.
+>
 > **Status (2026-07-12, branch `engine-review-p0` → engine 1.13.0):**
 > **P0 executed.** ✅ #1 shrinkActiveRect wired (criterion refined: wet-aware,
 > boundary-pressure-blind — see CHANGELOG 1.13.0; headless local-paint

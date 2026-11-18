@@ -2,6 +2,149 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
+## [2.4.0] — 2026-11-18
+
+**Glaze layering: `layering: 'glaze'`.** Painting over dried paint now
+behaves like glazing. Opt-in: the default stays `'mixed'`, bit-exact, so
+every existing page, test and saved state is unchanged.
+
+Why. Mixed mode keeps one deposit buffer per pigment, so paint that dried
+an hour ago is indistinguishable from paint that settled a moment ago.
+Measured headless (the harness `glaze` pattern, natural drying):
+
+- **Dried paint re-dissolved.** Pick-up depends only on staining, and
+  Hansa Yellow's is 1.0. Under a new Rose wash, a dried yellow band kept
+  only 18–26% of its yellow; the rest flowed out and dried into a rim.
+- **Each pigment clipped at 1.0 when a cell dried.** A saturated wash
+  (d + g = 1.7) lost 38.8% at the fold, so build-up flattened out after
+  about three glazes.
+- **Colour was mixed, not layered.** Render ran one KM mixture of
+  everything, so blue over dried yellow looked like blue and yellow mixed
+  wet.
+
+### Added
+- **`create({ layering: 'glaze' })`** and **`layering(mode?)`**
+  (getter / chainable setter). In glaze mode:
+  - When a cell dries, its pigment moves into **two dried bands**: *top*
+    (the last glaze to dry) and *base* (every older glaze), unclipped up
+    to 4.0 per pigment per band. A wash heavy enough relative to the top
+    band shifts the bands; a thin one, or a clear-water re-wet, merges
+    into the top, so the layer order survives.
+  - **Re-wetting releases `reactivation` × liftability of the top band
+    once**, as fresh paint; the rest stays put for the whole wet period.
+    The result doesn't depend on how long the new wash stays wet (a
+    per-step rate would re-dissolve 70–100% of a dried layer within one
+    glaze at default drying).
+  - **Render composites the bands as KM layers**: paper → base → top →
+    the fresh wash. Blue over yellow now differs from yellow over blue,
+    and neither matches the wet mix. A cell with one layer renders
+    byte-identically to mixed mode.
+  - Scrubbing still works. The water brush, `rewet()`, `flood()`, `lift()`
+    and the splash lift move dried paint at half the fresh rate ×
+    liftability; the lift brush blots it; the paper brush erases it.
+  - Switching modes folds the painting. → 'glaze' turns already-dry
+    deposit into the top band, and wet cells keep theirs as fresh paint.
+    → 'mixed' merges the bands back under the 1.0 cap, with a console
+    warning stating the amount clipped.
+- **`reactivation(x?)`** and **`create({ reactivation })`**: 0..1,
+  default 0.05.
+- **`PigmentSpec.liftability`** (0..1, optional): how readily *dried*
+  paint re-dissolves. It defaults to `min(1, 1/staining)`. Setting it
+  decouples "flows while wet" from "stays put once dry", which was the
+  trade-off of the staining-only workaround.
+- **`"washes-state@2"`**: `saveState()` of a glaze painting adds
+  `layering: 'glaze'` and two band planes, `fixedBase` and `fixedTop`
+  (the top plane's alpha is the re-wet flag). Mixed paintings keep
+  writing `"washes-state@1"` byte-for-byte. `loadState()` accepts both
+  and restores the snapshot's mode **without folding**.
+- `sample().fixed`, `state().layering` / `.reactivation`,
+  `perfMetrics().pigmentFixed` (included in `pigmentTotal`), and the
+  preset field `reactivation`. `layering` is deliberately not a preset
+  field: the mode belongs to the painting, so applying a preset after
+  `loadState()` can never fold a glaze painting's bands.
+- **GPU sim port.** New `glazeSettleFrag` (runs after transfer/evaporate,
+  MRT deposit + both bands) and `glazeBrushFrag` (after the brush when
+  water/lift/paper stamps are present, MRT pigment + both bands).
+  `handle.setLayering(mode)` creates the band textures and programs
+  lazily, so mixed mode never compiles them. `getFixedBaseTexture()` /
+  `getFixedTopTexture()`. GPU module 0.98.0 → **0.99.0**. The lib
+  feature-detects: a glaze painting refuses a handle without
+  `setLayering` (or whose glaze programs fail to build) and stays on the
+  CPU sim.
+- **WebGL render path** composites the bands too: `uGlaze`, a `kmLayer()`
+  helper, and CPU bands uploaded per frame when the CPU sim runs.
+- **The worker backend carries glaze.** The codec gains the optional
+  band planes, and the worker allocates bands lazily when a step's live
+  update asks for 'glaze' or an upload carries them.
+- **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
+  stroke, in the lab format (every control labelled with its call). An
+  Auto demo paints three yellow glazes and then a blue stroke across,
+  with live middle/rim read-outs from `sample()`.
+
+Measured (harness `glaze` pattern, 192×144 grid, natural drying):
+
+| | mixed | glaze |
+|---|---|---|
+| dried yellow band kept under a Rose glaze — 1× / 7.5× / 20× evaporation | 17.8% / 19.0% / 25.9% | 95.9% / 96.0% / 96.3% |
+| four yellow glazes, band middle per cell | 0.109 → 0.179 → 0.225 → 0.254 (×2.34) | 0.109 → 0.215 → 0.322 → 0.428 (×3.95) |
+| loss when a d + g = 1.7 wash settles | 38.8% | ~1e-8 (float32 rounding) |
+| one water-brush pass over dried yellow | — | suspends 4.9% (scrub works) |
+| kept after that scrub + re-dry | 50.6% | 95.2% |
+
+The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
+0.421 with the rim growing 0.029 → 0.185 in mixed mode, versus
+0.252 → 0.497 → 0.742 with the rim at 0.092 in glaze mode.
+
+### Fixed
+- **`dry()` never redrew.** `dryPaper()` emptied the active rect and
+  then called `render()`, which returns early on an empty rect, so stale
+  "damp paper" pixels lingered until something forced a full redraw.
+  `dryRegion()` only redrew the active rect. Both now mark a render-dirty
+  box (`_markRenderDirty`), which `render()` draws with the active rect;
+  regional dries stay local.
+- **Fade plus rescale produced NaN.** `rebuildScale` reallocated every
+  field except the fade spring's velocities, so after refining the grid,
+  pigmented cells past the old N read undefined velocity. The velocities
+  now follow the grid.
+- **`saveState()` on the GPU sim** packed stale CPU arrays; it now
+  fetches GPU state first.
+- **`lift()`, `flood()`, `blot()` and `stir()`** pushed CPU state to the
+  GPU without fetching it first, wiping GPU-sim paint. They now fetch
+  first.
+- The worker backend's `downloadState()` with no target resolved
+  `undefined`; it now resolves the filled state.
+- CI: `opaque-canvas.test.mjs` (2.3.0) was never wired in, and the tsc
+  step failed under tsc's ES5 default on the existing async examples. It
+  now runs with `--target es2020`.
+
+### Notes
+- **GPU glaze is unvalidated in a real browser** (none in the dev
+  container). What is in place:
+  - `tests/glaze-gpu-parity.test.mjs` (in CI) proves the GLSL math —
+    transliterated, with shader anchor lines so an edit to the shader
+    math fails until the transliteration is updated — equals the CPU
+    core on 400 settles, 60 releases and 6,912 brush cells.
+  - Every shader parses with a GLSL ES 3.0 parser.
+  - `tests/browser/glaze-gpu.spec.mjs` is the first run that compiles
+    and executes the glaze shaders (advisory, SwiftShader).
+- The GPU sim inherits the pre-existing status of its render path: with
+  `{ gpu: true }`, `_tryAutoGpu` creates its own GL context, separate
+  from `initWebGL`'s, so the composite path's texture binding has never
+  been validated (CHANGELOG 1.0.1).
+- The GPU releases one step later than the CPU (in the settle pass,
+  after evaporation, rather than before the exchange). Its scrub of the
+  bands follows the CPU's fractional semantics, while the GPU brush's
+  existing absolute g/d lift is unchanged.
+- In glaze mode, fade decays the bands with the legacy exponential
+  (`fadeFactor`) rather than the spring.
+- A glaze thinner than the shift ratio (about 8% of the top band at the
+  default reactivation) merges into the top band, so its colour can
+  shift slightly when it dries from layered to mixed.
+- At realistic glaze thickness (about 0.1–0.2 per cell), order shows as
+  a subtle shift; with body it is strong (synthetic cells: blue over
+  yellow rgb(84,172,74), yellow over blue rgb(101,175,57), wet mix
+  rgb(90,173,63)).
+
 ## [2.3.0] — 2026-07-14
 
 **Opaque canvas mode.** The display context has always been created with
