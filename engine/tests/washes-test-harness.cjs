@@ -985,6 +985,14 @@ const GLAZE_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
       render(true);
       const j = (y * GW + x) * 4;
       return [imgData.data[j], imgData.data[j + 1], imgData.data[j + 2]];
+    },
+    _debug_setBands(x, y, base, top) {
+      const i = y * GW + x;
+      for (let k = 0; k < 3; k++) {
+        g[k][i] = 0; d[k][i] = 0;
+        fBase[k][i] = base[k]; fTop[k][i] = top[k];
+      }
+      wet[i] = 0;
     },`;
 
 function runGlaze(libPath) {
@@ -1142,6 +1150,47 @@ function runGlaze(libPath) {
     }
     console.log(`  identity: render hash mixed ${hashes.mixed.toString(16)} · glaze ${hashes.glaze.toString(16)}`);
     check(hashes.mixed === hashes.glaze, 'glaze identity: a single dried wash renders identically to mixed mode');
+  }
+
+  // --- layered render: identical band CONTENTS in swapped ORDER render
+  // differently (KM layering is order-dependent with scattering pigment);
+  // neither equals the wet mix of the same pigment.
+  {
+    const wc = make('glaze', 7.5);
+    dryNaturally(wc);
+    const Y = [0, 0.35, 0], Bl = [0, 0, 0.35], Z = [0, 0, 0];
+    const ax = 20, bx = 40, mx = 60, y = 20;
+    wc._debug_setBands(ax, y, Y, Bl);                    // blue over yellow
+    wc._debug_setBands(bx, y, Bl, Y);                    // yellow over blue
+    wc._debug_setBands(mx, y, [0, 0.35, 0.35], Z);       // one mixed layer
+    const pa = wc._debug_renderPixel(ax, y);
+    const pb = wc._debug_renderPixel(bx, y);
+    const pm = wc._debug_renderPixel(mx, y);
+    const dist = (p, q) => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]);
+    console.log(`  layers: blue/yellow rgb(${pa}) · yellow/blue rgb(${pb}) · mixed rgb(${pm})`);
+    check(dist(pa, pb) >= 6, 'glaze render: band order changes the colour');
+    check(dist(pa, pm) >= 6 && dist(pb, pm) >= 6, 'glaze render: layered differs from the wet mix');
+
+    // and naturally: dried blue glazed over dried yellow vs the reverse.
+    // Order only shows with body — thin KM films are nearly multiplicative
+    // — so each glaze is three passes with a loaded brush (paintLoad 4).
+    const px = {};
+    for (const order of ['yb', 'by']) {
+      const w = make('glaze', 7.5);
+      w.paintLoad(4);
+      dryNaturally(w);
+      for (let p = 0; p < 3; p++) band(w, order === 'yb' ? YELLOW : BLUE, R, 1.0);
+      dryNaturally(w);
+      for (let p = 0; p < 3; p++) band(w, order === 'yb' ? BLUE : YELLOW, R, 1.0);
+      dryNaturally(w);
+      px[order] = w._debug_renderPixel(GW >> 1, CY);
+    }
+    // Painted glazes dry to ~0.1–0.2 per cell here, where order shows as a
+    // subtle (few-level) shift; the synthetic cells above prove the full
+    // effect at body. (The two paintings' per-cell sums agree within a
+    // few percent; the synthetic cells above isolate order exactly.)
+    console.log(`  painted: blue over yellow rgb(${px.yb}) · yellow over blue rgb(${px.by})`);
+    check(dist(px.yb, px.by) >= 4, 'glaze render: painted glaze order shows after drying');
   }
 }
 

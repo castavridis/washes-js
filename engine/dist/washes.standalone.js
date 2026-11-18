@@ -4455,6 +4455,30 @@ function createSimCore(env) {
       return R;
     }
 
+    // v2.4 — one Kubelka–Munk LAYER over a background, all three channels:
+    // the pigment mix (x0,x1,x2; sum xs > 0) as its own film of thickness
+    // min(xs, 4) over reflectance (bgR,bgG,bgB). Results land in the
+    // _kmR/_kmG/_kmB scratch (no allocation in the render loop). The
+    // arithmetic is exactly render()'s single-mixture block, so a glaze
+    // cell with ONE non-empty layer renders bit-identically to mixed mode.
+    let _kmR = 0, _kmG = 0, _kmB = 0;
+    function _kmLayer(P0, P1, P2, x0, x1, x2, xs, bgR, bgG, bgB) {
+      const inv = 1 / xs;
+      const w0 = x0 * inv,
+        w1 = x1 * inv,
+        w2 = x2 * inv;
+      const Kr = P0.K[0] * w0 + P1.K[0] * w1 + P2.K[0] * w2;
+      const Kg = P0.K[1] * w0 + P1.K[1] * w1 + P2.K[1] * w2;
+      const Kb = P0.K[2] * w0 + P1.K[2] * w1 + P2.K[2] * w2;
+      const Sr = P0.S[0] * w0 + P1.S[0] * w1 + P2.S[0] * w2;
+      const Sg = P0.S[1] * w0 + P1.S[1] * w1 + P2.S[1] * w2;
+      const Sb = P0.S[2] * w0 + P1.S[2] * w1 + P2.S[2] * w2;
+      const thickness = xs < 4 ? xs : 4;
+      _kmR = kmReflect(Kr, Sr, thickness, bgR);
+      _kmG = kmReflect(Kg, Sg, thickness, bgG);
+      _kmB = kmReflect(Kb, Sb, thickness, bgB);
+    }
+
     // ============================================================
     // RENDER — KM compositing per cell, then upscale to display canvas
     // ============================================================
@@ -4725,7 +4749,8 @@ function createSimCore(env) {
       const d0 = d[0],
         d1 = d[1],
         d2 = d[2];
-      // v2.4 — glaze: dried bands join the composite.
+      // v2.4 — glaze: dried bands are composited as KM layers beneath the
+      // fresh wash (see the per-cell glaze branch).
       const glazeOn = _layering === "glaze" && fBase !== null;
       const fb0 = glazeOn ? fBase[0] : null,
         fb1 = glazeOn ? fBase[1] : null,
@@ -4757,15 +4782,24 @@ function createSimCore(env) {
         for (let x = xStart; x <= xEnd; x++) {
           const i = yo + x;
 
-          let x0 = g0[i] + d0[i];
-          let x1 = g1[i] + d1[i];
-          let x2 = g2[i] + d2[i];
+          const x0 = g0[i] + d0[i];
+          const x1 = g1[i] + d1[i];
+          const x2 = g2[i] + d2[i];
+          let xt = x0 + x1 + x2;
+          // v2.4 — glaze: the dried bands are layers of their own beneath
+          // the fresh (g+d) wash. xt becomes the all-layer total (it drives
+          // the bare-paper threshold and alpha); for a cell with one
+          // non-empty layer it equals that layer's sum exactly.
+          let bx0 = 0, bx1 = 0, bx2 = 0, bxt = 0;
+          let tx0 = 0, tx1 = 0, tx2 = 0, txt = 0, fxt = 0;
           if (glazeOn) {
-            x0 += fb0[i] + ft0[i];
-            x1 += fb1[i] + ft1[i];
-            x2 += fb2[i] + ft2[i];
+            bx0 = fb0[i]; bx1 = fb1[i]; bx2 = fb2[i];
+            bxt = bx0 + bx1 + bx2;
+            tx0 = ft0[i]; tx1 = ft1[i]; tx2 = ft2[i];
+            txt = tx0 + tx1 + tx2;
+            fxt = xt;
+            xt = bxt + txt + fxt;
           }
-          const xt = x0 + x1 + x2;
           const ph = paperH[i];
 
           // Paper texture: subtle warm variation
@@ -4782,6 +4816,24 @@ function createSimCore(env) {
             R = PR + dampSheen;
             G = PG + dampSheen;
             B = PB + dampSheen * 1.2;
+          } else if (glazeOn) {
+            // v2.4 — KM layering: paper → base band → top band → fresh
+            // wash, each film composited over the reflectance beneath it.
+            // Order matters with scattering pigments: blue over yellow is
+            // not yellow over blue (and neither is the wet mix).
+            R = PR; G = PG; B = PB;
+            if (bxt > 1e-6) {
+              _kmLayer(P0, P1, P2, bx0, bx1, bx2, bxt, R, G, B);
+              R = _kmR; G = _kmG; B = _kmB;
+            }
+            if (txt > 1e-6) {
+              _kmLayer(P0, P1, P2, tx0, tx1, tx2, txt, R, G, B);
+              R = _kmR; G = _kmG; B = _kmB;
+            }
+            if (fxt > 1e-6) {
+              _kmLayer(P0, P1, P2, x0, x1, x2, fxt, R, G, B);
+              R = _kmR; G = _kmG; B = _kmB;
+            }
           } else {
             const inv = 1 / xt;
             const w0 = x0 * inv,
