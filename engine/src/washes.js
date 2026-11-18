@@ -52,6 +52,8 @@ const updateVelocityFrag = "#version 300 es\nprecision highp float;\n\n// Veloci
 const advectSemilagFrag = "#version 300 es\nprecision highp float;\n\n// Semi-Lagrangian advection with mass-conserving divergence correction.\n// Backward-traces each cell along velocity, bilinear-samples pigment.\n// Also applies isotropic pigment diffusion (Laplacian).\n\nuniform sampler2D u_fluid;      // (u, v, pressure, wet) \u2014 velocity source\nuniform sampler2D u_pigment;    // (g0, g1, g2, 0) \u2014 pigment to advect (LINEAR filtering)\nuniform sampler2D u_deposit;    // (.a = mask)\nuniform vec2 u_texelSize;       // (1/GW, 1/GH)\nuniform float u_adt;            // DT * 0.7 = advection timestep\nuniform float u_pigmentDiffusion; // PIGMENT_DIFFUSION coefficient\nuniform int u_maskActive;\n\n// Open boundary flags\nuniform int u_edgeOpenLeft;\nuniform int u_edgeOpenRight;\nuniform int u_edgeOpenTop;\nuniform int u_edgeOpenBottom;\n\nout vec4 fragColor;\n\n// v7 \u2014 Manual bilinear sample for portability. Hardware LINEAR filtering\n// on RGBA32F textures requires OES_texture_float_linear, which is not\n// universally available. Without it, texture() snaps to NEAREST and\n// produces stair-step artifacts in advection (sharp horizontal shelves\n// in gravity flow, etc.). Four texel-center NEAREST samples plus a\n// fract()-driven bilinear blend gives identical results everywhere.\n//\n// `p` is in grid-cell coordinates (e.g. (12.7, 8.3)) \u2014 same space as\n// gl_FragCoord.xy. Converts to UV internally.\nvec4 sampleBilinear(sampler2D tex, vec2 p, vec2 texel) {\n  // Move to texel-corner coordinates: subtract 0.5 because texel centers\n  // are at integer + 0.5 in pixel coords, and we want fract() relative\n  // to the corner so the weights are clean.\n  vec2 q = p - 0.5;\n  vec2 base = floor(q);\n  vec2 f = q - base;\n  // Four texel centers: (base, base+(1,0), base+(0,1), base+(1,1))\n  // Each in UV is (texel_center + integer_offset) * texelSize, but\n  // since texel_center = (base + 0.5) and we want a NEAREST sample\n  // at that center, the UV is exactly (base + 0.5) * texelSize.\n  vec2 c00 = (base + vec2(0.5, 0.5)) * texel;\n  vec2 c10 = (base + vec2(1.5, 0.5)) * texel;\n  vec2 c01 = (base + vec2(0.5, 1.5)) * texel;\n  vec2 c11 = (base + vec2(1.5, 1.5)) * texel;\n  vec4 s00 = texture(tex, c00);\n  vec4 s10 = texture(tex, c10);\n  vec4 s01 = texture(tex, c01);\n  vec4 s11 = texture(tex, c11);\n  vec4 sx0 = mix(s00, s10, f.x);\n  vec4 sx1 = mix(s01, s11, f.x);\n  return mix(sx0, sx1, f.y);\n}\n\nvoid main() {\n  vec2 uv = gl_FragCoord.xy * u_texelSize;\n  vec2 pos = gl_FragCoord.xy;\n  vec2 gridSize = 1.0 / u_texelSize;\n\n  // Boundary cells pass through\n  if (pos.x < 1.5 || pos.x > gridSize.x - 1.5 ||\n      pos.y < 1.5 || pos.y > gridSize.y - 1.5) {\n    fragColor = texture(u_pigment, uv);\n    return;\n  }\n\n  // Mask check\n  if (u_maskActive != 0) {\n    float maskVal = texture(u_deposit, uv).a;\n    if (maskVal > 0.1) {\n      fragColor = texture(u_pigment, uv);\n      return;\n    }\n  }\n\n  vec4 fluid = texture(u_fluid, uv);\n  float wet = fluid.w;\n\n  // Dry cells: no advection\n  if (wet < 0.04) {\n    fragColor = texture(u_pigment, uv);\n    return;\n  }\n\n  float ux = fluid.x;\n  float vy = fluid.y;\n\n  // Divergence for mass conservation (central difference)\n  vec2 dx = vec2(u_texelSize.x, 0.0);\n  vec2 dy = vec2(0.0, u_texelSize.y);\n  float uR = texture(u_fluid, uv + dx).x;\n  float uL = texture(u_fluid, uv - dx).x;\n  float vU = texture(u_fluid, uv + dy).y;\n  float vD = texture(u_fluid, uv - dy).y;\n  float div = (uR - uL) * 0.5 + (vU - vD) * 0.5;\n  float areaRatio = exp(-div * u_adt);\n\n  // Backward trace in grid coordinates (matches CPU: sy = y - vy * adt)\n  float sx = pos.x - ux * u_adt;\n  float sy = pos.y - vy * u_adt;\n\n  // Open boundary check: if trace goes off an open edge, zero pigment\n  bool offCanvas = false;\n  if (sx < 0.0) {\n    if (u_edgeOpenLeft != 0) offCanvas = true;\n    else sx = 0.0;\n  } else if (sx > gridSize.x - 1.001) {\n    if (u_edgeOpenRight != 0) offCanvas = true;\n    else sx = gridSize.x - 1.001;\n  }\n  if (sy < 0.0) {\n    if (u_edgeOpenTop != 0) offCanvas = true;\n    else sy = 0.0;\n  } else if (sy > gridSize.y - 1.001) {\n    if (u_edgeOpenBottom != 0) offCanvas = true;\n    else sy = gridSize.y - 1.001;\n  }\n\n  if (offCanvas) {\n    fragColor = vec4(0.0);\n    return;\n  }\n\n  // v7 \u2014 Manual bilinear (see sampleBilinear above). The previous code\n  // used hardware LINEAR filtering via texture(u_pigment, srcUV), which\n  // silently degraded to NEAREST on GPUs without OES_texture_float_linear,\n  // producing stair-step advection artifacts under gravity. Manual\n  // bilinear is deterministic across all platforms.\n  vec4 advected = sampleBilinear(u_pigment, vec2(sx, sy), u_texelSize) * areaRatio;\n\n  // Isotropic pigment diffusion (Laplacian)\n  vec4 pC = texture(u_pigment, uv);\n  vec4 pL = texture(u_pigment, uv - dx);\n  vec4 pR = texture(u_pigment, uv + dx);\n  vec4 pU = texture(u_pigment, uv + dy);\n  vec4 pD = texture(u_pigment, uv - dy);\n  vec4 laplacian = pL + pR + pU + pD - 4.0 * pC;\n  vec4 diffused = advected + u_pigmentDiffusion * laplacian;\n\n  fragColor = max(diffused, vec4(0.0));\n}\n";
 const transferEvaporateFrag = "#version 300 es\nprecision highp float;\n\n// Fused pass: transferPigment + evaporate + drainBoundaries.\n// Per-cell (no neighbor reads except for drain boundary detection).\n// MRT output: 3 color attachments.\n\nuniform sampler2D u_fluid;      // (u, v, pressure, wet)\nuniform sampler2D u_pigment;    // (g0, g1, g2, 0)\nuniform sampler2D u_deposit;    // (d0, d1, d2, mask)\nuniform sampler2D u_paper;      // (paperH, 0, 0, 0)\nuniform vec2 u_texelSize;       // (1/GW, 1/GH)\nuniform int u_maskActive;\nuniform float u_evaporationRate;  // 0.9988\nuniform float u_maxPigment;       // 1.0\nuniform float u_drainAdt;         // DT * 0.7\n\n// Per-pigment constants (3 pigments)\nuniform vec3 u_density;         // (den0, den1, den2)\nuniform vec3 u_staining;        // (sta0, sta1, sta2)\nuniform vec3 u_granulation;     // (gra0, gra1, gra2)\n\n// Edge drain flags\nuniform int u_edgeOpenLeft;\nuniform int u_edgeOpenRight;\nuniform int u_edgeOpenTop;\nuniform int u_edgeOpenBottom;\n\nlayout(location = 0) out vec4 out_pigment;   // (g0', g1', g2', 0)\nlayout(location = 1) out vec4 out_deposit;   // (d0', d1', d2', mask)\nlayout(location = 2) out vec4 out_fluid;     // (u, v, pressure, wet')\n\nvoid main() {\n  vec2 uv = gl_FragCoord.xy * u_texelSize;\n  vec2 pos = gl_FragCoord.xy;\n  vec2 gridSize = 1.0 / u_texelSize;\n\n  vec4 fluid = texture(u_fluid, uv);\n  vec4 pig = texture(u_pigment, uv);\n  vec4 dep = texture(u_deposit, uv);\n  float paperH = texture(u_paper, uv).r;\n\n  float wet = fluid.w;\n  float pressure = fluid.z;\n  float vel_u = fluid.x;\n  float vel_v = fluid.y;\n  vec3 g_val = pig.rgb;\n  vec3 d_val = dep.rgb;\n  float maskVal = dep.a;\n\n  // Mask check \u2014 frozen cells pass through unchanged\n  if (u_maskActive != 0 && maskVal > 0.1) {\n    out_pigment = pig;\n    out_deposit = dep;\n    out_fluid = fluid;\n    return;\n  }\n\n  // --- Drain Boundaries ---\n  // Detect if this cell is on an open boundary edge and apply drain\n  float flux = 0.0;\n  bool isBoundary = false;\n\n  // Bottom edge (y == 1 in grid, pos.y ~1.5 in frag coords)\n  if (u_edgeOpenBottom != 0 && pos.y < 2.5 && pos.y >= 1.5) {\n    float outVel = -vel_v; // bottom edge: -v is outward (y=0 is bottom)\n    if (outVel > 0.0) {\n      flux = min(outVel * u_drainAdt, 1.0);\n      isBoundary = true;\n    }\n  }\n  // Top edge\n  if (u_edgeOpenTop != 0 && pos.y > gridSize.y - 2.5 && pos.y <= gridSize.y - 1.5) {\n    float outVel = vel_v; // top edge: +v is outward\n    if (outVel > 0.0) {\n      flux = min(outVel * u_drainAdt, 1.0);\n      isBoundary = true;\n    }\n  }\n  // Left edge\n  if (u_edgeOpenLeft != 0 && pos.x < 2.5 && pos.x >= 1.5) {\n    float outVel = -vel_u;\n    if (outVel > 0.0) {\n      flux = min(outVel * u_drainAdt, 1.0);\n      isBoundary = true;\n    }\n  }\n  // Right edge\n  if (u_edgeOpenRight != 0 && pos.x > gridSize.x - 2.5 && pos.x <= gridSize.x - 1.5) {\n    float outVel = vel_u;\n    if (outVel > 0.0) {\n      flux = min(outVel * u_drainAdt, 1.0);\n      isBoundary = true;\n    }\n  }\n\n  if (isBoundary) {\n    float retain = 1.0 - flux;\n    g_val *= retain;\n    d_val *= retain;\n    wet *= retain;\n    pressure *= retain;\n  }\n\n  // --- Transfer Pigment (only in wet cells) ---\n  if (wet >= 0.04) {\n    for (int k = 0; k < 3; k++) {\n      float gi = g_val[k];\n      float di = d_val[k];\n      float den = u_density[k];\n      float sta = u_staining[k];\n      float gra = u_granulation[k];\n\n      float hg = 1.0 - paperH * gra;\n      float hu = 1.0 + (paperH - 1.0) * gra;\n\n      float down = gi * hg * den;\n      float up = di * hu * den / sta;\n\n      down = max(down, 0.0);\n      up = max(up, 0.0);\n\n      // Cap so d doesn't exceed 1\n      if (di + down > 1.0) down = max(1.0 - di, 0.0);\n      if (gi + up > 1.0) up = max(1.0 - gi, 0.0);\n\n      d_val[k] = di + down - up;\n      g_val[k] = gi + up - down;\n    }\n  }\n\n  // --- Evaporate ---\n  wet *= u_evaporationRate;\n\n  // When cell goes dry, dump suspended pigment to deposited\n  if (wet < 0.025) {\n    for (int k = 0; k < 3; k++) {\n      float nd = d_val[k] + g_val[k];\n      d_val[k] = min(nd, u_maxPigment);\n      g_val[k] = 0.0;\n    }\n    wet = 0.0;\n    vel_u = 0.0;\n    vel_v = 0.0;\n  }\n\n  out_pigment = vec4(g_val, 0.0);\n  out_deposit = vec4(d_val, maskVal);\n  out_fluid = vec4(vel_u, vel_v, pressure, wet);\n}\n";
 const brushStampFrag = "#version 300 es\nprecision highp float;\n\n// brush_stamp.frag \u2014 TEXTURE-PARITY build (matches lib v1.0).\n//\n// Samples the SAME precomputed noise field the CPU uses (u_brushTexture) and\n// the real paper field (u_paper), and applies the v1.0 deposit-multiplier math.\n// The per-cell math is a transliteration of brush-texture-deposit.js, which\n// texture-parity.test.mjs proves matches the v1.0 CPU lib to < 1e-4 per cell.\n//\n// NEEDS A GPU TO VALIDATE compile/run; the math itself is verified in JS.\n\nuniform sampler2D u_fluid;\nuniform sampler2D u_pigment;\nuniform sampler2D u_deposit;\nuniform vec2 u_texelSize;       // (1/GW, 1/GH)\nuniform float u_maxPigment;\n\nuniform sampler2D u_brushTexture;  // active mode's noise field (R), grid-res\nuniform sampler2D u_paper;         // paper height (R) \u2014 already on the GPU\n\nconst int MAX_STAMPS = 32;\nuniform int u_stampCount;\nuniform vec4 u_stampPosRad[MAX_STAMPS];\nuniform vec4 u_stampParams[MAX_STAMPS];\nuniform vec3 u_rainbowWeights;\n\nuniform int   u_brushMode;     // 0=wet,1=crayon,2=dryBrush,3=salt,4=splatter\nuniform float u_dryness;\nuniform float u_paperReject;\nuniform float u_anisotropy;\nuniform float u_bristleSkip;\nuniform vec2  u_motionDir;\n\nlayout(location = 0) out vec4 out_pigment;\nlayout(location = 1) out vec4 out_deposit;\nlayout(location = 2) out vec4 out_fluid;\n\nvoid main() {\n  vec2 uv = gl_FragCoord.xy * u_texelSize;\n  vec2 pos = gl_FragCoord.xy;\n\n  vec4 fluid = texture(u_fluid, uv);\n  vec4 pig = texture(u_pigment, uv);\n  vec4 dep = texture(u_deposit, uv);\n  vec3 g_val = pig.rgb;\n  vec3 d_val = dep.rgb;\n  float maskVal = dep.a;\n  float wet = fluid.w;\n  float pressure = fluid.z;\n  float vel_u = fluid.x;\n  float vel_v = fluid.y;\n\n  // \u2500\u2500 v1.0 per-mode constants (identical to modeConstants) \u2500\u2500\n  float baseThresh = 0.5, bandHalf = 0.05, paperWeight = 0.0, anisoMul = 0.0, waterMult = 1.0;\n  if (u_brushMode == 1) {        baseThresh = 0.4 + 0.25 * u_paperReject; bandHalf = 0.10; paperWeight = 0.55; anisoMul = 6.0;  waterMult = 1.0 - u_dryness * 0.85; }\n  else if (u_brushMode == 2) {   baseThresh = 0.4 + 0.25 * u_paperReject; bandHalf = 0.06; paperWeight = 0.25; anisoMul = 12.0; waterMult = 1.0 - u_dryness * 0.85; }\n  else if (u_brushMode == 3) {   baseThresh = 0.75; bandHalf = 0.12; paperWeight = 0.0; anisoMul = 0.0; waterMult = 1.0 - u_dryness * 0.3; }\n  else if (u_brushMode == 4) {   baseThresh = 0.70; bandHalf = 0.03; paperWeight = 0.0; anisoMul = 0.0; waterMult = 1.0 - u_dryness * 0.5; }\n  float anisoK   = u_dryness * u_anisotropy * anisoMul;\n  float bristleK = u_dryness * u_bristleSkip;\n  // Cell index for the per-index bristle hash (matches CPU i = py*GW + px).\n  int gw = int(0.5 + 1.0 / u_texelSize.x);\n  uint cellIdx = uint(int(gl_FragCoord.y) * gw + int(gl_FragCoord.x));\n\n  for (int s = 0; s < MAX_STAMPS; s++) {\n    if (s >= u_stampCount) break;\n    vec4 posRad = u_stampPosRad[s];\n    vec4 params = u_stampParams[s];\n    float cx = posRad.x, cy = posRad.y, radius = posRad.z, strength = posRad.w;\n    int brushType = int(params.w);\n    float wetAmount = params.y, pressureAmount = params.z;\n\n    float dx = pos.x - cx, dy = pos.y - cy;\n    float d2 = dx * dx + dy * dy;\n    if (d2 >= radius * radius) continue;\n    float dist = sqrt(d2);\n    float falloff = 1.0 - dist / radius;\n    float f2 = falloff * falloff;\n\n    if (maskVal > 0.1 && brushType != 3) continue;\n\n    if (brushType == 0) {\n      int pigIdx = int(params.x);\n      vec3 weights = vec3(0.0);\n      if (pigIdx == 0) weights.x = 1.0;\n      else if (pigIdx == 1) weights.y = 1.0;\n      else if (pigIdx == 2) weights.z = 1.0;\n      else if (pigIdx == 3) weights = u_rainbowWeights;\n\n      // \u2500\u2500 v1.0 textureMul \u2014 transliteration of textureMul() (verified) \u2500\u2500\n      float textureMul = 1.0;\n      if (u_brushMode > 0) {\n        float nval = texture(u_brushTexture, uv).r;            // SAME field as CPU\n        if (paperWeight > 0.0) nval = nval * (1.0 - paperWeight) + texture(u_paper, uv).r * paperWeight;\n        if (anisoK != 0.0 && (u_motionDir.x != 0.0 || u_motionDir.y != 0.0)) {\n          float rInv = 1.0 / radius;\n          float align = (dx * rInv) * u_motionDir.x + (dy * rInv) * u_motionDir.y;\n          nval += anisoK * align * 0.05;\n        }\n        float lo = baseThresh - bandHalf;\n        float hi = baseThresh + bandHalf;\n        float t = (nval - lo) / max(1e-6, hi - lo);\n        textureMul = t <= 0.0 ? 0.0 : t >= 1.0 ? 1.0 : t * t * (3.0 - 2.0 * t);\n        if (bristleK > 0.0) {\n          float r1 = float((cellIdx * 2654435761u) & 0xFFFFu) / 65535.0;  // matches CPU\n          if (r1 < bristleK) textureMul = 0.0;\n        }\n        if (textureMul <= 0.0) continue;\n      }\n\n      vec3 deposit = weights * falloff * strength * textureMul;\n      g_val = min(g_val + deposit, vec3(u_maxPigment));\n      d_val = min(d_val + deposit * 0.5, vec3(u_maxPigment));\n      float wMul = (u_brushMode > 0) ? waterMult : 1.0;\n      float gate = (u_brushMode > 0) ? textureMul : 1.0;\n      wet = max(wet, f2 * wetAmount * wMul * gate);\n      pressure += f2 * pressureAmount * wMul * gate;\n\n    } else if (brushType == 1) {\n      wet = max(wet, f2 * wetAmount); pressure += f2 * pressureAmount;\n      float liftStr = f2 * strength * 0.18;\n      vec3 lifted = min(d_val, vec3(liftStr));\n      d_val -= lifted; g_val += lifted;\n    } else if (brushType == 2) {\n      float sub = f2 * strength; g_val *= (1.0 - sub); d_val *= (1.0 - sub);\n    } else if (brushType == 3) {\n      maskVal = min(maskVal + falloff * strength, 1.0);\n    } else if (brushType == 4) {\n      float clear = f2 * strength; g_val *= (1.0 - clear); d_val *= (1.0 - clear);\n      wet = max(wet, f2 * 0.3);\n    }\n  }\n\n  out_pigment = vec4(g_val, 0.0);\n  out_deposit = vec4(d_val, maskVal);\n  out_fluid = vec4(vel_u, vel_v, pressure, wet);\n}\n";
+const glazeSettleFrag = "#version 300 es\nprecision highp float;\n\n// glaze_settle.frag \u2014 v2.4 glaze layering, runs after transfer_evaporate.\n// The transfer pass already folded suspended pigment into d when a cell\n// dried (with u_maxPigment raised so the fold never clips); this pass\n// moves that settled deposit into the dried bands (shift/merge rule) and\n// arms the cell, or \u2014 on an armed cell's first wet step \u2014 releases\n// reactivation x liftability of the TOP band back as fresh deposit.\n// Mirrors settleGlazeCell / transferPigmentGlaze in washes-sim-core.js\n// (the GPU releases one step later: after evaporation, not before the\n// exchange). MRT output: 3 color attachments.\n\nuniform sampler2D u_fluid;      // (u, v, pressure, wet)\nuniform sampler2D u_deposit;    // (d0, d1, d2, mask)\nuniform sampler2D u_fixedBase;  // (fb0, fb1, fb2, 0)\nuniform sampler2D u_fixedTop;   // (ft0, ft1, ft2, arm)\nuniform vec2 u_texelSize;\nuniform int u_maskActive;\nuniform vec3 u_reactK;          // per-pigment release share r_k\nuniform float u_shiftRatio;\nuniform float u_minLayer;\nuniform float u_fixedMax;\n\nlayout(location = 0) out vec4 out_deposit;\nlayout(location = 1) out vec4 out_fixedBase;\nlayout(location = 2) out vec4 out_fixedTop;\n\nvoid main() {\n  vec2 uv = gl_FragCoord.xy * u_texelSize;\n  float wet = texture(u_fluid, uv).w;\n  vec4 dep = texture(u_deposit, uv);\n  vec4 fb = texture(u_fixedBase, uv);\n  vec4 ft = texture(u_fixedTop, uv);\n  out_deposit = dep;\n  out_fixedBase = fb;\n  out_fixedTop = ft;\n  if (u_maskActive != 0 && dep.a > 0.1) return;\n\n  vec3 d = dep.rgb;\n  vec3 base = fb.rgb;\n  vec3 top = ft.rgb;\n  float arm = ft.a;\n  if (wet == 0.0) {\n    float sNew = d.r + d.g + d.b;\n    if (sNew > 0.0) {\n      float sTop = top.r + top.g + top.b;\n      if (sNew >= u_minLayer && sNew >= u_shiftRatio * sTop) {\n        base = min(base + top, vec3(u_fixedMax));\n        top = min(d, vec3(u_fixedMax));\n      } else {\n        top = min(top + d, vec3(u_fixedMax));\n      }\n      d = vec3(0.0);\n    }\n    arm = 1.0;\n  } else if (arm > 0.5 && wet >= 0.04) {\n    vec3 want = top * u_reactK;\n    want = min(want, max(vec3(1.0) - d, vec3(0.0)));\n    top -= want;\n    d += want;\n    arm = 0.0;\n  }\n  out_deposit = vec4(d, dep.a);\n  out_fixedBase = vec4(base, 0.0);\n  out_fixedTop = vec4(top, arm);\n}\n";
+const glazeBrushFrag = "#version 300 es\nprecision highp float;\n\n// glaze_brush.frag \u2014 v2.4 glaze layering, runs after brush_stamp when the\n// batch holds water (1), lift (2) or paper (4) stamps. Applies those\n// stamps to the dried bands with the CPU core's FRACTIONAL semantics\n// (liftFixedCell / removeFixedCell / the paper keep), not the GPU brush's\n// absolute g/d lift: water scrubs frac = f2 * liftGain (liftGain\n// recovered from wetAmount = 0.55 * waterLoad, as paintAt derives it)\n// times u_fixedLiftK = FIXED_LIFT * liftability, top band first, into g\n// within its cap; lift blots 0.22 * f2 * u_fixedLiftK off the sheet;\n// paper erases with keep = 1 - strength * f2. MRT: 3 color attachments.\n\nuniform sampler2D u_pigment;    // (g0, g1, g2, 0) \u2014 post-brush\nuniform sampler2D u_deposit;    // mask in .a\nuniform sampler2D u_fixedBase;  // (fb0, fb1, fb2, 0)\nuniform sampler2D u_fixedTop;   // (ft0, ft1, ft2, arm)\nuniform vec2 u_texelSize;\nuniform float u_maxPigment;\nuniform vec3 u_fixedLiftK;\n\nconst int MAX_STAMPS = 32;\nuniform int u_stampCount;\nuniform vec4 u_stampPosRad[MAX_STAMPS];\nuniform vec4 u_stampParams[MAX_STAMPS];\n\nlayout(location = 0) out vec4 out_pigment;\nlayout(location = 1) out vec4 out_fixedBase;\nlayout(location = 2) out vec4 out_fixedTop;\n\nvoid main() {\n  vec2 uv = gl_FragCoord.xy * u_texelSize;\n  vec2 pos = gl_FragCoord.xy;\n  vec4 pig = texture(u_pigment, uv);\n  float maskVal = texture(u_deposit, uv).a;\n  vec4 fb = texture(u_fixedBase, uv);\n  vec4 ft = texture(u_fixedTop, uv);\n  vec3 g = pig.rgb;\n  vec3 base = fb.rgb;\n  vec3 top = ft.rgb;\n\n  for (int s = 0; s < MAX_STAMPS; s++) {\n    if (s >= u_stampCount) break;\n    if (maskVal > 0.1) break;\n    vec4 posRad = u_stampPosRad[s];\n    vec4 params = u_stampParams[s];\n    int brushType = int(params.w);\n    if (brushType != 1 && brushType != 2 && brushType != 4) continue;\n    float radius = posRad.z, strength = posRad.w;\n    float dx = pos.x - posRad.x, dy = pos.y - posRad.y;\n    float d2 = dx * dx + dy * dy;\n    if (d2 >= radius * radius) continue;\n    float falloff = 1.0 - sqrt(d2) / radius;\n    float f2 = falloff * falloff;\n\n    if (brushType == 1) {\n      float liftGain = min(1.0, 0.18 * params.y / 0.55);\n      vec3 fr = min(vec3(f2 * liftGain) * u_fixedLiftK, vec3(1.0));\n      vec3 amt = (top + base) * fr;\n      amt = min(amt, max(vec3(u_maxPigment) - g, vec3(0.0)));\n      vec3 fromTop = min(amt, top);\n      top -= fromTop;\n      base = max(base - (amt - fromTop), vec3(0.0));\n      g += amt;\n    } else if (brushType == 2) {\n      vec3 fr = min(vec3(0.22 * f2) * u_fixedLiftK, vec3(1.0));\n      vec3 amt = (top + base) * fr;\n      vec3 fromTop = min(amt, top);\n      top -= fromTop;\n      base = max(base - (amt - fromTop), vec3(0.0));\n    } else {\n      float keep = max(0.0, 1.0 - strength * f2);\n      top *= keep;\n      base *= keep;\n    }\n  }\n  out_pigment = vec4(g, 0.0);\n  out_fixedBase = vec4(base, 0.0);\n  out_fixedTop = vec4(top, ft.a);\n}\n";
 const copyTextureFrag = "#version 300 es\nprecision highp float;\n\nuniform sampler2D u_source;\nuniform vec2 u_texelSize;\n\nout vec4 fragColor;\n\nvoid main() {\n  vec2 uv = gl_FragCoord.xy * u_texelSize;\n  fragColor = texture(u_source, uv);\n}\n";
 // ─── Constants ────────────────────────────────────────────────────────────────
 const MAX_STAMPS_PER_FRAME = 32;
@@ -67,6 +69,12 @@ const TEX_BLUR_TMP = 7;
 const TEX_BLUR_TMP2 = 8;
 const TEX_BINARIZE = 9;
 const TEX_BRUSH = 10;        // v1.0.1 — active mode noise field
+// v2.4 — glaze layering dried bands (allocated by setLayering('glaze')).
+// Units 11–14 stay within WebGL2's guaranteed 16 fragment texture units.
+const TEX_FIXED_BASE_A = 11;
+const TEX_FIXED_BASE_B = 12;
+const TEX_FIXED_TOP_A = 13;
+const TEX_FIXED_TOP_B = 14;
 const GPU_SIM_DEBUG_LOGS = false;
 const GPU_SIM_DEBUG_READBACK = false;
 function gpuSimDebugLogs() {
@@ -149,6 +157,10 @@ function initGpuSim(gl, GW, GH) {
     const texelSize = [1.0 / GW, 1.0 / GH];
     // ─── Create textures ──────────────────────────────────────────────────
     const textures = [];
+    // v2.4 — glaze layering resources (see ensureGlazeResources below);
+    // declared up here because bindAllTextures reads them.
+    let glaze = null;
+    let glazeOn = false;
     function makeTex(filter = gl.NEAREST) {
         const tex = createFloat32Texture(gl, GW, GH, null, filter);
         textures.push(tex);
@@ -186,6 +198,12 @@ function initGpuSim(gl, GW, GH) {
         bindTextureUnit(TEX_BLUR_TMP, blurTmp);
         bindTextureUnit(TEX_BLUR_TMP2, blurTmp2);
         bindTextureUnit(TEX_BINARIZE, binarizeTex);
+        if (glaze) {
+            bindTextureUnit(TEX_FIXED_BASE_A, glaze.baseA);
+            bindTextureUnit(TEX_FIXED_BASE_B, glaze.baseB);
+            bindTextureUnit(TEX_FIXED_TOP_A, glaze.topA);
+            bindTextureUnit(TEX_FIXED_TOP_B, glaze.topB);
+        }
     }
     // ─── Create FBOs ──────────────────────────────────────────────────────
     const fboFluidB = createFBO(gl, [fluidB]);
@@ -262,6 +280,114 @@ function initGpuSim(gl, GW, GH) {
         gl.useProgram(prog);
         return getUniforms(prog);
     }
+    // ─── v2.4 glaze layering (lazy) ───────────────────────────────────────
+    // Created by setLayering('glaze') — the mixed-mode path never compiles
+    // these programs or allocates these textures, so a glaze-only problem
+    // can't break it. Band textures follow the "A authoritative after
+    // step()" rule: every glaze pass writes B, then copies back to A.
+    function ensureGlazeResources() {
+        if (glaze)
+            return;
+        const baseA = makeTex(), baseB = makeTex();
+        const topA = makeTex(), topB = makeTex();
+        const progSettle = createProgram(gl, fullscreenVert, glazeSettleFrag);
+        const progBrushF = createProgram(gl, fullscreenVert, glazeBrushFrag);
+        programs.push(progSettle, progBrushF);
+        glaze = {
+            baseA, baseB, topA, topB,
+            progSettle, progBrushF,
+            fboBaseA: createFBO(gl, [baseA]),
+            fboTopA: createFBO(gl, [topA]),
+            fboSettleB: createFBO(gl, [depositB, baseB, topB]),
+            fboBrushFB: createFBO(gl, [pigmentB, baseB, topB]),
+        };
+        bindAllTextures();
+    }
+    function setLayering(mode) {
+        if (mode === "glaze") {
+            ensureGlazeResources();
+            glazeOn = true;
+        }
+        else {
+            glazeOn = false;
+        }
+    }
+    // Copy the three B-side outputs of a glaze pass back to A.
+    function glazeCopyBack(firstUnitB, firstFboA) {
+        copyTexture(firstUnitB, firstFboA);
+        copyTexture(TEX_FIXED_BASE_B, glaze.fboBaseA);
+        copyTexture(TEX_FIXED_TOP_B, glaze.fboTopA);
+        bindAllTextures();
+    }
+    function passGlazeSettle(params) {
+        // Reads the A-side state transfer_evaporate just wrote.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, glaze.fboSettleB);
+        gl.viewport(0, 0, GW, GH);
+        const u = useProgram(glaze.progSettle);
+        gl.uniform1i(u["u_fluid"], TEX_FLUID_A);
+        gl.uniform1i(u["u_deposit"], TEX_DEPOSIT_A);
+        gl.uniform1i(u["u_fixedBase"], TEX_FIXED_BASE_A);
+        gl.uniform1i(u["u_fixedTop"], TEX_FIXED_TOP_A);
+        gl.uniform2f(u["u_texelSize"], texelSize[0], texelSize[1]);
+        gl.uniform1i(u["u_maskActive"], params.maskActive ? 1 : 0);
+        const r = params.pigReactK || [0, 0, 0];
+        gl.uniform3f(u["u_reactK"], r[0], r[1], r[2]);
+        gl.uniform1f(u["u_shiftRatio"], params.glazeShiftRatio != null ? params.glazeShiftRatio : 0.08);
+        gl.uniform1f(u["u_minLayer"], params.glazeMinLayer != null ? params.glazeMinLayer : 0.004);
+        gl.uniform1f(u["u_fixedMax"], params.glazeFixedMax != null ? params.glazeFixedMax : 4.0);
+        draw();
+        glazeCopyBack(TEX_DEPOSIT_B, fboDepositA);
+    }
+    function passGlazeBrush(stamps, params) {
+        let any = false;
+        for (let i = 0; i < stamps.length; i++) {
+            const t = stamps[i].brushType;
+            if (t === 1 || t === 2 || t === 4) {
+                any = true;
+                break;
+            }
+        }
+        if (!any)
+            return;
+        // passBrush leaves its output on A (it aligns reads to B first).
+        if (pigmentRead !== TEX_PIGMENT_A)
+            copyTexture(pigmentRead, fboPigmentA);
+        if (depositRead !== TEX_DEPOSIT_A)
+            copyTexture(depositRead, fboDepositA);
+        if (fluidRead !== TEX_FLUID_A)
+            copyTexture(fluidRead, fboFluidA);
+        fluidRead = TEX_FLUID_A;
+        pigmentRead = TEX_PIGMENT_A;
+        depositRead = TEX_DEPOSIT_A;
+        bindAllTextures();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, glaze.fboBrushFB);
+        gl.viewport(0, 0, GW, GH);
+        const u = useProgram(glaze.progBrushF);
+        gl.uniform1i(u["u_pigment"], TEX_PIGMENT_A);
+        gl.uniform1i(u["u_deposit"], TEX_DEPOSIT_A);
+        gl.uniform1i(u["u_fixedBase"], TEX_FIXED_BASE_A);
+        gl.uniform1i(u["u_fixedTop"], TEX_FIXED_TOP_A);
+        gl.uniform2f(u["u_texelSize"], texelSize[0], texelSize[1]);
+        gl.uniform1f(u["u_maxPigment"], 1.0);
+        const k = (params && params.pigFixedLiftK) || lastFixedLiftK;
+        gl.uniform3f(u["u_fixedLiftK"], k[0], k[1], k[2]);
+        const count = Math.min(stamps.length, MAX_STAMPS_PER_FRAME);
+        gl.uniform1i(u["u_stampCount"], count);
+        for (let i = 0; i < count; i++) {
+            const st = stamps[i];
+            const posRadLoc = u[`u_stampPosRad[${i}]`];
+            const paramsLoc = u[`u_stampParams[${i}]`];
+            if (posRadLoc)
+                gl.uniform4f(posRadLoc, st.cx, st.cy, st.radius, st.strength);
+            if (paramsLoc)
+                gl.uniform4f(paramsLoc, st.pigmentIdx, st.wetAmount, st.pressureAmount, st.brushType);
+        }
+        draw();
+        glazeCopyBack(TEX_PIGMENT_B, fboPigmentA);
+    }
+    // The paused-with-input path flushes stamps without a step(): remember
+    // the last params' scrub constants for it.
+    let lastFixedLiftK = [0.5, 0.5, 0.5];
     // ─── Ping-pong tracking ───────────────────────────────────────────────
     // After each full sim step, A textures hold the latest state.
     // During a step, passes alternate writing to B then back to A.
@@ -610,10 +736,15 @@ function initGpuSim(gl, GW, GH) {
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
         bindAllTextures();
+        if (params && params.pigFixedLiftK)
+            lastFixedLiftK = params.pigFixedLiftK;
         // Apply brush stamps first (before sim)
         if (pendingStamps.length > 0) {
             alignReadStateToB();
             passBrush(pendingStamps);
+            // v2.4 — glaze: water/lift/paper stamps reach the dried bands
+            if (glazeOn)
+                passGlazeBrush(pendingStamps, params);
             pendingStamps = [];
             // Re-bind after brush modified textures
             bindAllTextures();
@@ -723,6 +854,9 @@ function initGpuSim(gl, GW, GH) {
             pigmentRead = TEX_PIGMENT_A;
             depositRead = TEX_DEPOSIT_A;
         }
+        // 6. v2.4 — glaze: settle dried cells into the bands / release on re-wet
+        if (glazeOn)
+            passGlazeSettle(params);
         // Rebind for next step / render sampling
         bindAllTextures();
         // At end of step: fluidA, pigmentA, depositA hold authoritative state
@@ -758,6 +892,8 @@ function initGpuSim(gl, GW, GH) {
         bindAllTextures();
         alignReadStateToB();
         passBrush(pendingStamps);
+        if (glazeOn)
+            passGlazeBrush(pendingStamps, null);
         pendingStamps = [];
         bindAllTextures();
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -964,6 +1100,15 @@ function initGpuSim(gl, GW, GH) {
         gl.activeTexture(gl.TEXTURE0 + TEX_PAPER);
         gl.bindTexture(gl.TEXTURE_2D, paper);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.FLOAT, state.paper);
+        // v2.4 — dried glaze bands (optional planes)
+        if (glaze && glazeOn && state.fixedBase && state.fixedTop) {
+            gl.activeTexture(gl.TEXTURE0 + TEX_FIXED_BASE_A);
+            gl.bindTexture(gl.TEXTURE_2D, glaze.baseA);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.FLOAT, state.fixedBase);
+            gl.activeTexture(gl.TEXTURE0 + TEX_FIXED_TOP_A);
+            gl.bindTexture(gl.TEXTURE_2D, glaze.topA);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.FLOAT, state.fixedTop);
+        }
         // Reset ping-pong state
         fluidRead = TEX_FLUID_A;
         pigmentRead = TEX_PIGMENT_A;
@@ -985,6 +1130,13 @@ function initGpuSim(gl, GW, GH) {
         // Paper (static, always the same)
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, paper, 0);
         gl.readPixels(0, 0, GW, GH, gl.RGBA, gl.FLOAT, state.paper);
+        // v2.4 — dried glaze bands, when the caller asks for them
+        if (glaze && glazeOn && state.fixedBase && state.fixedTop) {
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glaze.baseA, 0);
+            gl.readPixels(0, 0, GW, GH, gl.RGBA, gl.FLOAT, state.fixedBase);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glaze.topA, 0);
+            gl.readPixels(0, 0, GW, GH, gl.RGBA, gl.FLOAT, state.fixedTop);
+        }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.deleteFramebuffer(readFBO);
     }
@@ -1034,6 +1186,12 @@ function initGpuSim(gl, GW, GH) {
         gl.deleteFramebuffer(fboTransferB);
         gl.deleteFramebuffer(fboBrushA);
         gl.deleteFramebuffer(fboBrushB);
+        if (glaze) {
+            gl.deleteFramebuffer(glaze.fboBaseA);
+            gl.deleteFramebuffer(glaze.fboTopA);
+            gl.deleteFramebuffer(glaze.fboSettleB);
+            gl.deleteFramebuffer(glaze.fboBrushFB);
+        }
     }
     return {
         step,
@@ -1043,6 +1201,10 @@ function initGpuSim(gl, GW, GH) {
         getFluidTexture,
         getPigmentTexture,
         getDepositTexture,
+        // v2.4 — glaze layering
+        setLayering,
+        getFixedBaseTexture: () => (glaze && glazeOn ? glaze.baseA : null),
+        getFixedTopTexture: () => (glaze && glazeOn ? glaze.topA : null),
         setRainbowWeights,
         setBrushMode,
         setBrushTexture,
@@ -4998,6 +5160,12 @@ function createSimCore(env) {
           paper:   new Float32Array(N * 4),
         };
       }
+      // v2.4 — glaze: fetch the dried bands too, or every fetch-then-push
+      // round-trip would send stale CPU bands back to the GPU.
+      if (_layering === "glaze" && !_gpuStateScratch.fixedBase) {
+        _gpuStateScratch.fixedBase = new Float32Array(N * 4);
+        _gpuStateScratch.fixedTop = new Float32Array(N * 4);
+      }
       return _gpuStateScratch;
     }
     function _gpuPush() {
@@ -5055,6 +5223,16 @@ function createSimCore(env) {
         maskRectMaxY = rMaxY;
       } else {
         clearMaskRect();
+      }
+      // v2.4 — dried glaze bands + re-wet flags
+      if (_layering === "glaze" && fBase !== null && s.fixedBase && s.fixedTop) {
+        const sb = s.fixedBase, st = s.fixedTop;
+        for (let i = 0; i < N; i++) {
+          const i4 = i * 4;
+          fBase[0][i] = sb[i4]; fBase[1][i] = sb[i4 + 1]; fBase[2][i] = sb[i4 + 2];
+          fTop[0][i] = st[i4]; fTop[1][i] = st[i4 + 1]; fTop[2][i] = st[i4 + 2];
+          fArm[i] = st[i4 + 3] > 0.5 ? 1 : 0;
+        }
       }
     }
     function _gpuRoundtrip(fn) {
@@ -5661,6 +5839,9 @@ function createSimCore(env) {
     // transports pigment. Lets motion/gesture input *stir* a wash directly
     // instead of being faked with water deposits + gravity.
     function injectVelocity(gx, gy, vx, vy, gridRadius) {
+      // v2.4 — fetch first: the trailing push used to overwrite GPU-sim
+      // state with stale CPU arrays.
+      _gpuFetchToCpu();
       const r = Math.max(0.5, +gridRadius || 6);
       const minWet = 0.4;
       const x0 = Math.max(1, Math.floor(gx - r)),
@@ -8550,6 +8731,15 @@ function _ensureTextureNoise(mode) {
         else if (_gravityDir === "radial-in") gravMode = 3;
         else gravMode = 1; // fixed compass direction
       }
+      // v2.4 — glaze: the transfer pass's dry fold must not clip (the
+      // glaze settle pass moves the folded deposit into the bands), and
+      // the glaze passes need the core's per-pigment constants.
+      const _glz = _layering === "glaze" && fBase !== null;
+      let _gp = null;
+      if (_glz) {
+        syncLive();
+        _gp = _simCore.glazeParams();
+      }
       return {
         DT: DT,
         viscosity: VISCOSITY,
@@ -8560,7 +8750,7 @@ function _ensureTextureNoise(mode) {
         wetDiffusion: WET_DIFFUSION,
         pigmentDiffusion: PIGMENT_DIFFUSION,
         evaporationRate: evaporationRate,
-        maxPigment: MAX_PIGMENT,
+        maxPigment: _glz ? 1e9 : MAX_PIGMENT,
         edgeEta: EDGE_ETA,
         edgeWetActive: EDGE_WET_ACTIVE,
         edgeWetOff: EDGE_WET_OFF,
@@ -8593,6 +8783,16 @@ function _ensureTextureNoise(mode) {
           PIGMENTS[1].granulation,
           PIGMENTS[2].granulation,
         ],
+        // v2.4 — glaze layering
+        layering: _layering,
+        pigReactK: _glz ? _gp.release : [0, 0, 0],
+        pigFixedLiftK: _glz
+          ? [FIXED_LIFT * _gp.liftability[0], FIXED_LIFT * _gp.liftability[1],
+             FIXED_LIFT * _gp.liftability[2]]
+          : [0, 0, 0],
+        glazeShiftRatio: _glz ? _gp.shiftRatio : 0,
+        glazeMinLayer: GLAZE_MIN_LAYER,
+        glazeFixedMax: FIXED_MAX,
       };
     }
 
@@ -8996,6 +9196,10 @@ function _ensureTextureNoise(mode) {
     uniform sampler2D uExtra;
     uniform sampler2D uFluid;
     uniform sampler2D uCpuExtra;
+    // v2.4 — glaze layering: dried bands composited beneath the fresh wash
+    uniform bool uGlaze;
+    uniform sampler2D uFixedBase;   // (fb0, fb1, fb2, 0)
+    uniform sampler2D uFixedTop;    // (ft0, ft1, ft2, arm)
     uniform vec3 uPaper;
     uniform bool uMaskActive;
     uniform bool uMaskTintVisible;   // v0.80 — false = mask still freezes, but no amber overlay
@@ -9039,6 +9243,20 @@ function _ensureTextureNoise(mode) {
       float Tlayer = b  / denom;
       float R = Rlayer + (Tlayer * Tlayer * Rbg) / (1.0 - Rlayer * Rbg);
       return clamp(R, 0.0, 1.0);
+    }
+
+    // v2.4 — one KM film (pigment mix x, total xs) over a background
+    // reflectance — the CPU's _kmLayer.
+    vec3 kmLayer(vec3 x, float xs, vec3 bg) {
+      vec3 w = x * (1.0 / xs);
+      vec3 K = uPigK0 * w.x + uPigK1 * w.y + uPigK2 * w.z;
+      vec3 S = uPigS0 * w.x + uPigS1 * w.y + uPigS2 * w.z;
+      float t = min(xs, 4.0);
+      return vec3(
+        kmReflect(K.r, S.r, t, bg.r),
+        kmReflect(K.g, S.g, t, bg.g),
+        kmReflect(K.b, S.b, t, bg.b)
+      );
     }
 
     void main() {
@@ -9091,6 +9309,16 @@ function _ensureTextureNoise(mode) {
       }
 
       float xt = paint.r + paint.g + paint.b;     // total pigment
+      // v2.4 — glaze: xt becomes the all-layer total (paper threshold and
+      // alpha); the bands are composited as layers below.
+      float fresh = xt;
+      vec3 fbv = vec3(0.0);
+      vec3 ftv = vec3(0.0);
+      if (uGlaze) {
+        fbv = texture(uFixedBase, uv).rgb;
+        ftv = texture(uFixedTop, uv).rgb;
+        xt = (fbv.r + fbv.g + fbv.b) + (ftv.r + ftv.g + ftv.b) + fresh;
+      }
       float wet = paint.a;
       float paperH = extra.r;
       float mask = extra.g;
@@ -9102,6 +9330,14 @@ function _ensureTextureNoise(mode) {
       if (xt < 0.004) {
         float dampSheen = wet * 0.018;
         rgb = paperColor + vec3(dampSheen, dampSheen, dampSheen * 1.2);
+      } else if (uGlaze) {
+        vec3 c = paperColor;
+        float bt = fbv.r + fbv.g + fbv.b;
+        float tt = ftv.r + ftv.g + ftv.b;
+        if (bt > 1e-6) c = kmLayer(fbv, bt, c);
+        if (tt > 1e-6) c = kmLayer(ftv, tt, c);
+        if (fresh > 1e-6) c = kmLayer(paint.rgb, fresh, c);
+        rgb = c;
       } else {
         float inv = 1.0 / xt;
         float w0 = paint.r * inv;
@@ -9189,6 +9425,9 @@ function _ensureTextureNoise(mode) {
         uExtra: gl.getUniformLocation(gpuProgram, "uExtra"),
         uFluid: gl.getUniformLocation(gpuProgram, "uFluid"),
         uCpuExtra: gl.getUniformLocation(gpuProgram, "uCpuExtra"),
+        uGlaze: gl.getUniformLocation(gpuProgram, "uGlaze"),
+        uFixedBase: gl.getUniformLocation(gpuProgram, "uFixedBase"),
+        uFixedTop: gl.getUniformLocation(gpuProgram, "uFixedTop"),
         uPaper: gl.getUniformLocation(gpuProgram, "uPaper"),
         uMaskActive: gl.getUniformLocation(gpuProgram, "uMaskActive"),
         uMaskTintVisible: gl.getUniformLocation(gpuProgram, "uMaskTintVisible"),
@@ -9284,6 +9523,44 @@ function _ensureTextureNoise(mode) {
       }
     }
 
+    // v2.4 — glaze: the CPU sim's dried bands, uploaded for the layered
+    // composite. Created on first glaze render so mixed mode never pays.
+    let gpuFixedBaseTex = null,
+      gpuFixedTopTex = null;
+    let gpuFixedBaseBuf = null,
+      gpuFixedTopBuf = null;
+    function _gpuNewFloatTex() {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, GW, GH, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    }
+    function _gpuUploadGlazeBands() {
+      if (!gpuFixedBaseTex) {
+        gpuFixedBaseTex = _gpuNewFloatTex();
+        gpuFixedTopTex = _gpuNewFloatTex();
+      }
+      if (!gpuFixedBaseBuf || gpuFixedBaseBuf.length !== N * 4) {
+        gpuFixedBaseBuf = new Float32Array(N * 4);
+        gpuFixedTopBuf = new Float32Array(N * 4);
+      }
+      const b = gpuFixedBaseBuf, t = gpuFixedTopBuf;
+      for (let i = 0; i < N; i++) {
+        const j = i * 4;
+        b[j] = fBase[0][i]; b[j + 1] = fBase[1][i]; b[j + 2] = fBase[2][i];
+        t[j] = fTop[0][i]; t[j + 1] = fTop[1][i]; t[j + 2] = fTop[2][i];
+        t[j + 3] = fArm[i];
+      }
+      gl.bindTexture(gl.TEXTURE_2D, gpuFixedBaseTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.FLOAT, b);
+      gl.bindTexture(gl.TEXTURE_2D, gpuFixedTopTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.FLOAT, t);
+    }
+
     function gpuOnResize() {
       if (!gpuAvailable) return;
       glCanvas.width = GW;
@@ -9316,6 +9593,13 @@ function _ensureTextureNoise(mode) {
       );
       gpuPaintBuf = null;
       gpuExtraBuf = null;
+      // v2.4 — glaze band textures follow the grid (re-created lazily)
+      if (gpuFixedBaseTex) {
+        gl.deleteTexture(gpuFixedBaseTex);
+        gl.deleteTexture(gpuFixedTopTex);
+        gpuFixedBaseTex = gpuFixedTopTex = null;
+      }
+      gpuFixedBaseBuf = gpuFixedTopBuf = null;
     }
 
     function gpuRender() {
@@ -9429,6 +9713,28 @@ function _ensureTextureNoise(mode) {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, gpuExtraTex);
       gl.uniform1i(gpuUniforms.uCpuExtra, 3);
+      // v2.4 — glaze layering: dried bands on units 4/5 — the GPU sim's own
+      // textures when compositing from it, else the CPU bands uploaded.
+      const _glazeRender = _layering === "glaze" && fBase !== null;
+      let _fbTex = gpuPaintTex, _ftTex = gpuPaintTex; // unused placeholders
+      if (_glazeRender) {
+        const _h = useGpuSimComposite ? gpuSimHandle : null;
+        const _hb = _h && typeof _h.getFixedBaseTexture === "function" ? _h.getFixedBaseTexture() : null;
+        const _ht = _h && typeof _h.getFixedTopTexture === "function" ? _h.getFixedTopTexture() : null;
+        if (_hb && _ht) {
+          _fbTex = _hb; _ftTex = _ht;
+        } else {
+          _gpuUploadGlazeBands();
+          _fbTex = gpuFixedBaseTex; _ftTex = gpuFixedTopTex;
+        }
+      }
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, _fbTex);
+      gl.uniform1i(gpuUniforms.uFixedBase, 4);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, _ftTex);
+      gl.uniform1i(gpuUniforms.uFixedTop, 5);
+      gl.uniform1i(gpuUniforms.uGlaze, _glazeRender ? 1 : 0);
       gl.uniform3f(
         gpuUniforms.uPaper,
         PAPER_R_BASE,
@@ -11443,6 +11749,7 @@ function _ensureTextureNoise(mode) {
       MAX_PIGMENT, DT, VISCOSITY, DRAG, PAPER_TILT,
       EDGE_ETA, EDGE_WET_ACTIVE, EDGE_WET_OFF, ACTIVE_THRESHOLD,
       syncLive, settleGlazeCell, liftFixedCell, takeSettledRect,
+      FIXED_MAX, FIXED_LIFT, GLAZE_MIN_LAYER,
     } = _simCore;
 
     // v2.4 — glaze buffers at the current grid size (+ rebind the core).
@@ -13143,10 +13450,6 @@ function _ensureTextureNoise(mode) {
       // the result of init (latched after first attempt).
       webgl(v) {
         if (v === undefined) return useGPU;
-        if (v && _layering === "glaze") {
-          console.warn("Watercolor.webgl(true): layering 'glaze' renders on the CPU path");
-          return false;
-        }
         if (v && !gpuInitTried) initWebGL();
         if (v && !gpuAvailable) {
           console.warn(
@@ -13229,13 +13532,24 @@ function _ensureTextureNoise(mode) {
           useGpuSim = false;
           return false;
         }
-        // v2.4 — glaze layering runs on the CPU sim (no GPU band support yet).
-        if (_layering === "glaze") {
-          console.warn("Watercolor.gpuSim: layering 'glaze' runs on the CPU sim — GPU sim not enabled");
-          return false;
-        }
+        // v2.4 — a glaze painting needs a handle that carries the dried
+        // bands (setLayering). Older handles are refused; the sim stays on
+        // the CPU.
+        const _glazeHandleOk = (h) => {
+          if (_layering !== "glaze") return true;
+          if (!h || typeof h.setLayering !== "function") {
+            console.warn("Watercolor.gpuSim: this handle has no glaze support (setLayering) — staying on the CPU sim");
+            return false;
+          }
+          try { h.setLayering("glaze"); return true; }
+          catch (e) {
+            console.warn("Watercolor.gpuSim: GPU glaze unavailable — staying on the CPU sim:", e && e.message);
+            return false;
+          }
+        };
         // Accept a handle object (duck-type: has .step and .stampBrush)
         if (v && typeof v === "object" && typeof v.step === "function") {
+          if (!_glazeHandleOk(v)) return false;
           gpuSimHandle = v;
           useGpuSim = true;
           _gpuSimStateUploaded = false; // force re-upload on next frame
@@ -13243,6 +13557,7 @@ function _ensureTextureNoise(mode) {
         }
         // v === true: enable if handle already set
         if (v === true && gpuSimHandle) {
+          if (!_glazeHandleOk(gpuSimHandle)) return false;
           useGpuSim = true;
           _gpuSimStateUploaded = false;
           return true;
@@ -13926,7 +14241,7 @@ function _ensureTextureNoise(mode) {
             fArm[i] = 1;
           }
           _layering = "glaze";
-          _glazeGpuFallback("layering('glaze')");
+          _glazeGpuEnter("layering('glaze')");
         } else {
           let clipped = 0;
           for (let k = 0; k < 3; k++) {
@@ -13941,6 +14256,7 @@ function _ensureTextureNoise(mode) {
           }
           _zeroGlazeBuffers();
           _layering = "mixed";
+          _glazeGpuLeave();
           if (clipped > 0)
             console.warn(
               "[washes] layering('mixed'): " + clipped.toFixed(3) +
@@ -14523,6 +14839,7 @@ function _ensureTextureNoise(mode) {
       // just enough for it to move. The core of any rinse/rework gesture.
       lift(x, y, r, fraction) {
         const fr = fraction === undefined ? 0.5 : Math.max(0, Math.min(1, +fraction));
+        _gpuFetchToCpu(); // v2.4 — the trailing push needs current state
         const glz = _glazeBegin();
         const cgx = +x, cgy = +y, cr = Math.max(1, +r || 1);
         const x0 = Math.max(0, Math.floor(cgx - cr)), x1 = Math.min(GW - 1, Math.ceil(cgx + cr));
@@ -14552,6 +14869,7 @@ function _ensureTextureNoise(mode) {
       // palette under the tap.
       flood(level) {
         const lvl = level === undefined ? REWET_LEVEL : Math.max(0, Math.min(1, +level));
+        _gpuFetchToCpu(); // v2.4 — the trailing push needs current state
         const glz = _glazeBegin();
         for (let i = 0; i < N; i++) {
           if (maskActive && mask[i] > MASK_THRESHOLD) continue;
@@ -14568,6 +14886,7 @@ function _ensureTextureNoise(mode) {
       // and a share of the floating (not yet dried) pigment.
       blot(x, y, r, strength) {
         const st = strength === undefined ? 0.8 : Math.max(0, Math.min(1, +strength));
+        _gpuFetchToCpu(); // v2.4 — the trailing push needs current state
         const cgx = +x, cgy = +y, cr = Math.max(1, +r || 1);
         const x0 = Math.max(0, Math.floor(cgx - cr)), x1 = Math.min(GW - 1, Math.ceil(cgx + cr));
         const y0 = Math.max(0, Math.floor(cgy - cr)), y1 = Math.min(GH - 1, Math.ceil(cgy + cr));
@@ -14737,10 +15056,11 @@ function _ensureTextureNoise(mode) {
             );
           _ensureGlazeBuffers();
           _layering = "glaze";
-          _glazeGpuFallback("loadState(glaze snapshot)");
+          _glazeGpuEnter("loadState(glaze snapshot)");
         } else if (_layering === "glaze") {
           _zeroGlazeBuffers();
           _layering = "mixed";
+          _glazeGpuLeave();
         }
         _unpackSimState(snap);
         if (useGpuSim && gpuSimHandle) _gpuResync();
@@ -14877,24 +15197,33 @@ function _ensureTextureNoise(mode) {
     // compile, output is wrong) so it can't be caught by try/catch. Until the
     // GPU render path is validated in a browser, the CPU path is the default.
     // Opt IN explicitly with Watercolor.create(el, { gpu: true }).
-    // v2.4 — glaze runs on the CPU sim + CPU render for now: entering it
-    // live hands GPU state back to the CPU and turns the GPU paths off.
-    function _glazeGpuFallback(where) {
-      if (useGpuSim) {
+    // v2.4 — put an attached GPU sim handle into (or out of) glaze mode.
+    // Handles without setLayering (older external builds) — or whose glaze
+    // programs fail to compile — can't carry the dried bands: the sim falls
+    // back to the CPU with a warning (the CPU state is current — callers
+    // fetch before folding). The WebGL render path composites the bands
+    // itself (uGlaze), so it needs no fallback.
+    function _glazeGpuEnter(where) {
+      if (!useGpuSim || !gpuSimHandle) return;
+      if (typeof gpuSimHandle.setLayering !== "function") {
         useGpuSim = false;
-        console.warn("[washes] " + where + ": glaze runs on the CPU sim — GPU sim disabled");
+        console.warn("[washes] " + where + ": this GPU sim handle has no glaze support (setLayering) — glazing on the CPU sim");
+        return;
       }
-      if (useGPU) {
-        useGPU = false;
-        console.warn("[washes] " + where + ": glaze renders on the CPU path — WebGL render disabled");
+      try {
+        gpuSimHandle.setLayering("glaze");
+      } catch (e) {
+        useGpuSim = false;
+        console.warn("[washes] " + where + ": GPU glaze unavailable, glazing on the CPU sim:", e && e.message);
+      }
+    }
+    function _glazeGpuLeave() {
+      if (gpuSimHandle && typeof gpuSimHandle.setLayering === "function") {
+        try { gpuSimHandle.setLayering("mixed"); } catch (e) { /* mixed needs nothing */ }
       }
     }
     function _tryAutoGpu() {
       if (options.gpu !== true) return;
-      if (_layering === "glaze") {
-        console.warn("[washes] layering:'glaze' runs on the CPU sim — gpu:true ignored");
-        return;
-      }
       if (gpuSimHandle || useGpuSim) return;
       if (typeof document === "undefined") return;
       try {
@@ -14905,6 +15234,9 @@ function _ensureTextureNoise(mode) {
         if (!_gl.getExtension("EXT_color_buffer_float")) return;
         const _h = __gpuSim(_gl, GW, GH);
         if (!_h || typeof _h.step !== "function") return;
+        // v2.4 — glaze: the handle must carry the dried bands (compiles the
+        // glaze programs lazily; a failure lands in the catch → CPU).
+        if (_layering === "glaze") _h.setLayering("glaze");
         gpuSimHandle = _h;
         useGpuSim = true;
         if (typeof _h.uploadState === "function") _h.uploadState(_packGpuState());

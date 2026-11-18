@@ -7,7 +7,9 @@
 //   2. layering() folds the painting both ways (incl. the clip warning)
 //   3. sample().fixed, state(), perfMetrics(), presets (reactivation only)
 //   4. pigment liftability: normalized, clamped, and safe at staining 0
-//   5. the GPU paths refuse glaze (CPU sim + CPU render for now)
+//   5. GPU sim handles: glaze needs setLayering (feature-detected; older
+//      handles are refused), mode switches reach the handle, and
+//      saveState() fetches GPU state (bands included)
 //   6. saveState()/loadState(): mixed stays "washes-state@1" exactly; glaze
 //      writes "@2" (+ layering, fixedBase, fixedTop) and round-trips
 //      bit-exactly; a load restores the snapshot's mode
@@ -184,16 +186,54 @@ function gridSum(wc, field) {
   assert.equal(bad, 0, 'staining 0: dried bands stay finite and non-negative under rewet/splash/lift');
 }
 
-// ---------- 5. GPU paths stay on the CPU for glaze ----------
+// ---------- 5. GPU sim handles: feature-detected, kept in sync ----------
 {
+  // A fake GPU-sim handle that records what the engine asks of it.
+  function fakeHandle({ glazeCapable = true, throws = false } = {}) {
+    const h = {
+      calls: [], uploads: [],
+      step() {}, stampBrush() {},
+      uploadState(st) { h.uploads.push(Object.keys(st).sort().join(',')); },
+      downloadState(st) {
+        st.fluid.fill(0); st.pigment.fill(0); st.deposit.fill(0);
+        st.fluid[3] = 0.123; // wet of cell 0 — proves saveState fetched
+        if (st.fixedTop) { st.fixedTop.fill(0); st.fixedTop[1] = 0.456; st.fixedTop[3] = 1; }
+        if (st.fixedBase) st.fixedBase.fill(0);
+      },
+    };
+    if (glazeCapable) h.setLayering = (m) => { if (throws) throw new Error('no MRT'); h.calls.push(m); };
+    return h;
+  }
+
   const wc = headless({ layering: 'glaze' });
   const warns = captureWarn(() => {
-    assert.equal(wc.gpuSim({ step() {}, stampBrush() {} }), false, 'gpuSim(handle) refused while glazing');
-    wc.webgl(true); // v2: setters chain
-    assert.equal(wc.webgl(), false, 'webgl(true) refused while glazing');
+    assert.equal(wc.gpuSim(fakeHandle({ glazeCapable: false })), false,
+      'a handle without setLayering is refused for a glaze painting');
+    assert.equal(wc.gpuSim(fakeHandle({ throws: true })), false,
+      'a handle whose glaze setup throws is refused');
   });
   assert.equal(warns.length, 2, 'both refusals warn');
-  assert.equal(wc.gpuSim(), false);
+  assert.equal(wc.gpuSim(), false, 'still on the CPU sim');
+
+  const h = fakeHandle();
+  assert.equal(wc.gpuSim(h), true, 'a glaze-capable handle is accepted');
+  assert.deepEqual(h.calls, ['glaze'], 'the handle is put into glaze mode before use');
+
+  const snap = wc.saveState();
+  assert.equal(snap.fluid[3], Math.fround(0.123), 'saveState() fetches GPU-sim state first');
+  assert.equal(snap.fixedTop[1], Math.fround(0.456), '…dried bands included');
+
+  wc.layering('mixed');
+  assert.deepEqual(h.calls, ['glaze', 'mixed'], "layering('mixed') tells the handle");
+  assert.ok(h.uploads.at(-1) === 'deposit,fluid,paper,pigment', 'mixed push carries no band planes');
+  wc.layering('glaze');
+  assert.deepEqual(h.calls, ['glaze', 'mixed', 'glaze'], "layering('glaze') tells the handle");
+  assert.ok(h.uploads.at(-1).includes('fixedBase') && h.uploads.at(-1).includes('fixedTop'),
+    'glaze push carries the band planes');
+
+  // a mixed instance accepts an old handle as before
+  const m = headless();
+  assert.equal(m.gpuSim(fakeHandle({ glazeCapable: false })), true, 'mixed: any handle, as before');
 }
 
 // ---------- 6. saveState / loadState ----------
@@ -251,4 +291,4 @@ function gridSum(wc, field) {
   assert.throws(() => g2.loadState({ ...s2, format: 'washes-state@9' }), /washes-state@1/);
 }
 
-console.log('glaze: OK — options, folds, read-outs, presets, liftability, GPU refusal, @1/@2 state');
+console.log('glaze: OK — options, folds, read-outs, presets, liftability, GPU handles, @1/@2 state');

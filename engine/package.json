@@ -107,6 +107,7 @@
     "test:compat": "node tests/compat-surface.test.mjs",
     "test:opaque": "node tests/opaque-canvas.test.mjs",
     "test:glaze": "node tests/glaze.test.mjs",
+    "test:glaze-gpu": "node tests/glaze-gpu-parity.test.mjs",
     "snapshot:v1": "node scripts/snapshot-v1-surface.mjs"
   },
   "sideEffects": [

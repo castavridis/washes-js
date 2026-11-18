@@ -51,6 +51,8 @@ jobs:
         run: node tests/opaque-canvas.test.mjs
       - name: glaze layering API (v2.4 layering/reactivation, folds, liftability)
         run: node tests/glaze.test.mjs
+      - name: glaze GPU shaders (GLSL transliteration ≡ CPU core, shader anchors)
+        run: node tests/glaze-gpu-parity.test.mjs
       - name: npm pack sanity (tarball assembles with declared files)
         run: npm pack --dry-run
       - name: standalone build (classic-script parse + global attach)
