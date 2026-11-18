@@ -236,6 +236,26 @@ async function loaderExample() {
 }
 loaderExample();
 
+// --- glaze layering (v2.4) ---
+import type { LayeringMode } from '../src/washes';
+const wcGlaze = Washes.create(hostElement, { layering: 'glaze', reactivation: 0.05 });
+const layerMode: LayeringMode = wcGlaze.layering();
+wcGlaze.layering('mixed').layering('glaze').reactivation(0.1);
+const react: number = wcGlaze.reactivation();
+const fixedR: number = wcGlaze.sample(0.5, 0.5).fixed.r;
+const stLayer: LayeringMode = wcGlaze.state().layering;
+const glazePreset: Preset = { version: 1, reactivation: 0.08 };
+wcGlaze.applyPreset(glazePreset);
+wcGlaze.palette([
+  { color: '#e8457a', liftability: 0.02 },
+  { color: '#f5c518', liftability: null },
+  { color: '#2f7fd1' },
+]);
+const fixedMass: number = wcGlaze.perfMetrics().pigmentFixed;
+void layerMode; void react; void fixedR; void stLayer; void fixedMass;
+// @ts-expect-error — not a layering mode
+wcGlaze.layering('wet-on-dry');
+
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {
   const wc3 = window.Washes.create(hostElement);

@@ -47,6 +47,10 @@ jobs:
         run: node tests/create-async.test.mjs
       - name: compat1 surface (v1 snapshot contract)
         run: node tests/compat-surface.test.mjs
+      - name: opaque canvas (v2.3 { opaque } option)
+        run: node tests/opaque-canvas.test.mjs
+      - name: glaze layering API (v2.4 layering/reactivation, folds, liftability)
+        run: node tests/glaze.test.mjs
       - name: npm pack sanity (tarball assembles with declared files)
         run: npm pack --dry-run
       - name: standalone build (classic-script parse + global attach)
@@ -54,7 +58,7 @@ jobs:
       - name: types (tsc --strict on declarations + smoke)
         run: |
           npm install --no-save typescript@5
-          npx tsc --noEmit --strict tests/types-smoke.ts
+          npx tsc --noEmit --strict --target es2020 tests/types-smoke.ts
 
   gpu-browser:
     name: browser smoke (WebGL, advisory)

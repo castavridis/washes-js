@@ -23,7 +23,13 @@ export function createSimCore(env) {
     wet, wet_tmp, u, v, u_new, v_new, pressure, paperH, mask,
     g, d, g_tmp, wetBlur, wetBlurTmp, wetBinary, wetBlurLarge,
     WET_DIFFUSION, PIGMENT_DIFFUSION, EDGE_KERNEL, EDGE_KERNEL_LARGE,
-    MASK_THRESHOLD;
+    MASK_THRESHOLD,
+    // v2.4 — glaze layering buffers (null/undefined = mixed mode):
+    //   fb[k] — base band: every older dried glaze, merged
+    //   ft[k] — top band: the most recent glaze to dry
+    //   fArm  — Uint8 per cell; 1 = dried since its last re-wetting, so
+    //           the next wet transfer step releases a reactivation share
+    fb, ft, fArm;
   function refreshBindings() {
     const b = env.bindings();
     GW = b.GW; GH = b.GH; N = b.N; inv_s = b.inv_s; inv_s2 = b.inv_s2;
@@ -36,13 +42,20 @@ export function createSimCore(env) {
     WET_DIFFUSION = b.WET_DIFFUSION; PIGMENT_DIFFUSION = b.PIGMENT_DIFFUSION;
     EDGE_KERNEL = b.EDGE_KERNEL; EDGE_KERNEL_LARGE = b.EDGE_KERNEL_LARGE;
     MASK_THRESHOLD = b.MASK_THRESHOLD;
+    fb = b.fb || null; ft = b.ft || null; fArm = b.fArm || null;
   }
   // ---- per-call live state (runtime-mutable via the host API) ----
   let evaporationRate, dryingPaused, edgeDarkeningEnabled, _advectionMode,
     maskActive, maskRectMinX, maskRectMinY, maskRectMaxX, maskRectMaxY,
     _edgeOpenLeft, _edgeOpenRight, _edgeOpenTop, _edgeOpenBottom,
     _gravityDir, _gravityStrength, _gravityBiasX, _gravityBiasY,
-    _edgeMode, fadeEnabled, dVel, VEL_CLAMP, PIGMENTS;
+    _edgeMode, fadeEnabled, dVel, VEL_CLAMP, PIGMENTS,
+    // v2.4 — glaze: active flag + per-pigment constants derived from the
+    // live palette and reactivation (recomputed on every refresh; cheap).
+    _glaze = false, _reactivation = 0.05,
+    _gL0 = 1, _gL1 = 1, _gL2 = 1,      // liftability L_k ∈ [0,1]
+    _gR0 = 0, _gR1 = 0, _gR2 = 0,      // re-wet release fraction r_k
+    _gShiftRatio = 0.08;
   function _refreshLive() {
     const s = env.live();
     evaporationRate = s.evaporationRate; dryingPaused = s.dryingPaused;
@@ -58,6 +71,173 @@ export function createSimCore(env) {
     _edgeMode = s.edgeMode;
     fadeEnabled = s.fadeEnabled; dVel = s.dVel;
     VEL_CLAMP = s.VEL_CLAMP; PIGMENTS = s.PIGMENTS;
+    _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
+    if (_glaze) _refreshGlazeParams(s.reactivation);
+  }
+
+  // ============================================================
+  // GLAZE LAYERING (v2.4) — opt-in `layering: 'glaze'`
+  // ============================================================
+  // Mixed mode keeps ONE deposit buffer per pigment, so pigment that dried
+  // an hour ago is indistinguishable from pigment that settled a moment
+  // ago: a new wash re-dissolves it (Hansa Yellow, staining 1.0, lifts up
+  // to ~37%), the evaporation fold clips it at 1.0, and render mixes it.
+  // Glaze mode moves pigment out of d[] into two dried bands when a cell
+  // dries (settle), releases a small reactivation share once when the
+  // cell is re-wetted, and renders the bands as KM layers.
+  //
+  //   FIXED_MAX        — per-band cap; matches render's thickness cap (4).
+  //   GLAZE_MIN_LAYER  — a settling wash below this total merges into the
+  //                      top band instead of starting a new one (0.004 is
+  //                      render's bare-paper threshold).
+  //   GLAZE_SHIFT_MIN  — floor of the shift ratio: a settling wash must
+  //                      carry ≥ ratio × the top band to become the new top.
+  //                      The live ratio is max(this, 1.5·r/(1−r)) so a
+  //                      clear-water re-wet (which only re-deposits r·top)
+  //                      can never shift the order.
+  //   FIXED_LIFT       — dried paint scrubs at this fraction of the fresh
+  //                      rate (× liftability).
+  const FIXED_MAX = 4.0;
+  const GLAZE_MIN_LAYER = 0.004;
+  const GLAZE_SHIFT_MIN = 0.08;
+  const FIXED_LIFT = 0.5;
+
+  // Liftability L_k: explicit spec.liftability, else 1/staining — the
+  // fresh-paint rule, decoupled so a pigment can flow freely while wet
+  // yet stay put once dry. Clamped to [0,1] so no scrub can take more
+  // than a band holds.
+  function _liftabilityOf(p) {
+    let L = p.liftability;
+    if (L === null || L === undefined) {
+      const sta = p.staining;
+      L = 1 / (sta > 1e-6 ? sta : 1e-6);
+    }
+    if (!(L > 0)) return 0;
+    return L > 1 ? 1 : L;
+  }
+  function _refreshGlazeParams(reactivation) {
+    let r = +reactivation;
+    if (!(r >= 0)) r = 0;
+    else if (r > 1) r = 1;
+    _reactivation = r;
+    _gL0 = _liftabilityOf(PIGMENTS[0]);
+    _gL1 = _liftabilityOf(PIGMENTS[1]);
+    _gL2 = _liftabilityOf(PIGMENTS[2]);
+    _gR0 = r * _gL0; _gR1 = r * _gL1; _gR2 = r * _gL2;
+    let rMax = _gR0 > _gR1 ? _gR0 : _gR1;
+    if (_gR2 > rMax) rMax = _gR2;
+    const derived = rMax >= 0.999 ? Infinity : (1.5 * rMax) / (1 - rMax);
+    _gShiftRatio = derived > GLAZE_SHIFT_MIN ? derived : GLAZE_SHIFT_MIN;
+  }
+
+  // Bounding box of cells settled since the host last asked — a settle
+  // can change a cell's layered colour in the same step the shrink scan
+  // empties the active rect, so render() unions this in (glaze only).
+  let _setMinX = 0, _setMaxX = -1, _setMinY = 0, _setMaxY = -1;
+  const _settledOut = { minX: 0, maxX: -1, minY: 0, maxY: -1 };
+  function takeSettledRect() {
+    _settledOut.minX = _setMinX; _settledOut.maxX = _setMaxX;
+    _settledOut.minY = _setMinY; _settledOut.maxY = _setMaxY;
+    _setMinX = 0; _setMaxX = -1; _setMinY = 0; _setMaxY = -1;
+    return _settledOut;
+  }
+
+  // Settle one cell (it just dried): the wash's pigment d+g becomes a
+  // dried band — unclipped up to FIXED_MAX. A wash heavy enough relative
+  // to the current top band SHIFTS the bands (top joins base, wash is the
+  // new top); a thin one (or a clear-water re-wet, which only re-deposits
+  // the released share) MERGES into the top. Arms the re-wet trigger.
+  // Mass-conserving below FIXED_MAX. Callers: evaporate (glaze), and the
+  // host's dry verbs after syncLive().
+  function settleGlazeCell(i) {
+    const fb0 = fb[0], fb1 = fb[1], fb2 = fb[2];
+    const ft0 = ft[0], ft1 = ft[1], ft2 = ft[2];
+    const n0 = d[0][i] + g[0][i],
+      n1 = d[1][i] + g[1][i],
+      n2 = d[2][i] + g[2][i];
+    const sNew = n0 + n1 + n2;
+    if (sNew > 0) {
+      const t0 = ft0[i], t1 = ft1[i], t2 = ft2[i];
+      const sTop = t0 + t1 + t2;
+      if (sNew >= GLAZE_MIN_LAYER && sNew >= _gShiftRatio * sTop) {
+        if (sTop > 0) {
+          let b = fb0[i] + t0; fb0[i] = b > FIXED_MAX ? FIXED_MAX : b;
+          b = fb1[i] + t1; fb1[i] = b > FIXED_MAX ? FIXED_MAX : b;
+          b = fb2[i] + t2; fb2[i] = b > FIXED_MAX ? FIXED_MAX : b;
+        }
+        ft0[i] = n0 > FIXED_MAX ? FIXED_MAX : n0;
+        ft1[i] = n1 > FIXED_MAX ? FIXED_MAX : n1;
+        ft2[i] = n2 > FIXED_MAX ? FIXED_MAX : n2;
+      } else {
+        let t = t0 + n0; ft0[i] = t > FIXED_MAX ? FIXED_MAX : t;
+        t = t1 + n1; ft1[i] = t > FIXED_MAX ? FIXED_MAX : t;
+        t = t2 + n2; ft2[i] = t > FIXED_MAX ? FIXED_MAX : t;
+      }
+      const x = i % GW,
+        y = (i / GW) | 0;
+      if (_setMaxX < _setMinX) {
+        _setMinX = _setMaxX = x;
+        _setMinY = _setMaxY = y;
+      } else {
+        if (x < _setMinX) _setMinX = x;
+        if (x > _setMaxX) _setMaxX = x;
+        if (y < _setMinY) _setMinY = y;
+        if (y > _setMaxY) _setMaxY = y;
+      }
+    }
+    d[0][i] = 0; d[1][i] = 0; d[2][i] = 0;
+    g[0][i] = 0; g[1][i] = 0; g[2][i] = 0;
+    fArm[i] = 1;
+  }
+
+  // Scrub dried paint into suspension: frac·FIXED_LIFT·L_k of each band's
+  // pigment (top band first) moves to g, limited by g's MAX_PIGMENT room —
+  // whatever doesn't fit stays dried (nothing is lost). Used by the water
+  // brush stamp and the host's rewet/flood/lift/splash verbs.
+  function liftFixedCell(i, frac) {
+    if (!(frac > 0)) return;
+    for (let k = 0; k < 3; k++) {
+      let fr = frac * FIXED_LIFT * (k === 0 ? _gL0 : k === 1 ? _gL1 : _gL2);
+      if (!(fr > 0)) continue;
+      if (fr > 1) fr = 1;
+      const top = ft[k], base = fb[k], gk = g[k];
+      const t = top[i], b = base[i];
+      let amt = (t + b) * fr;
+      if (!(amt > 0)) continue;
+      const room = MAX_PIGMENT - gk[i];
+      if (amt > room) amt = room > 0 ? room : 0;
+      if (amt <= 0) continue;
+      if (amt <= t) {
+        top[i] = t - amt;
+      } else {
+        top[i] = 0;
+        const nb = b - (amt - t);
+        base[i] = nb > 0 ? nb : 0;
+      }
+      gk[i] += amt;
+    }
+  }
+
+  // Blot dried paint OFF the sheet (the lift brush): removes
+  // frac·FIXED_LIFT·L_k of each band's pigment, top band first.
+  function removeFixedCell(i, frac) {
+    if (!(frac > 0)) return;
+    for (let k = 0; k < 3; k++) {
+      let fr = frac * FIXED_LIFT * (k === 0 ? _gL0 : k === 1 ? _gL1 : _gL2);
+      if (!(fr > 0)) continue;
+      if (fr > 1) fr = 1;
+      const top = ft[k], base = fb[k];
+      const t = top[i], b = base[i];
+      const amt = (t + b) * fr;
+      if (!(amt > 0)) continue;
+      if (amt <= t) {
+        top[i] = t - amt;
+      } else {
+        top[i] = 0;
+        const nb = b - (amt - t);
+        base[i] = nb > 0 ? nb : 0;
+      }
+    }
   }
   const markCanvasActive = env.markCanvasActive;
 
@@ -1265,6 +1445,136 @@ export function createSimCore(env) {
       }
     }
 
+    // v2.4 — glaze-mode twin of transferPigment. Identical per-pigment
+    // exchange (same arithmetic, same order — a cell with no dried bands
+    // computes bit-identically to mixed mode); the only addition is the
+    // one-shot RE-WET RELEASE: an armed cell (dried since it was last wet)
+    // gets r_k = reactivation·L_k of its TOP band back as fresh deposit on
+    // its first wet step, then the rest stays fixed for the whole wet
+    // period. Top band only, so a clear-water re-wet never pulls base
+    // pigment above the top and the layer order survives.
+    function transferPigmentGlaze() {
+      if (activeRectIsEmpty()) return;
+      const p0 = PIGMENTS[0],
+        p1 = PIGMENTS[1],
+        p2 = PIGMENTS[2];
+      const den0 = p0.density,
+        sta0 = p0.staining,
+        gra0 = p0.granulation;
+      const den1 = p1.density,
+        sta1 = p1.staining,
+        gra1 = p1.granulation;
+      const den2 = p2.density,
+        sta2 = p2.staining,
+        gra2 = p2.granulation;
+      const g0 = g[0],
+        g1 = g[1],
+        g2 = g[2];
+      const d0 = d[0],
+        d1 = d[1],
+        d2 = d[2];
+      const ft0 = ft[0],
+        ft1 = ft[1],
+        ft2 = ft[2];
+      const arm = fArm;
+      const r0 = _gR0,
+        r1 = _gR1,
+        r2 = _gR2;
+      const y0 = Math.max(0, activeMinY);
+      const y1 = Math.min(GH - 1, activeMaxY);
+      const x0 = Math.max(0, activeMinX);
+      const x1 = Math.min(GW - 1, activeMaxX);
+      for (let y = y0; y <= y1; y++) {
+        const yo = y * GW;
+        const rowMaybeMasked =
+          maskActive && y >= maskRectMinY && y <= maskRectMaxY;
+        for (let x = x0; x <= x1; x++) {
+          const i = yo + x;
+          if (
+            rowMaybeMasked &&
+            x >= maskRectMinX &&
+            x <= maskRectMaxX &&
+            mask[i] > MASK_THRESHOLD
+          )
+            continue;
+          if (wet[i] < 0.04) continue;
+
+          // Re-wet release (once per wetting).
+          if (arm[i] !== 0) {
+            arm[i] = 0;
+            let t = ft0[i];
+            if (t > 0 && r0 > 0) {
+              let want = t * r0;
+              const cap = 1 - d0[i];
+              if (want > cap) want = cap > 0 ? cap : 0;
+              ft0[i] = t - want;
+              d0[i] += want;
+            }
+            t = ft1[i];
+            if (t > 0 && r1 > 0) {
+              let want = t * r1;
+              const cap = 1 - d1[i];
+              if (want > cap) want = cap > 0 ? cap : 0;
+              ft1[i] = t - want;
+              d1[i] += want;
+            }
+            t = ft2[i];
+            if (t > 0 && r2 > 0) {
+              let want = t * r2;
+              const cap = 1 - d2[i];
+              if (want > cap) want = cap > 0 ? cap : 0;
+              ft2[i] = t - want;
+              d2[i] += want;
+            }
+          }
+
+          const h = paperH[i];
+          const hg0 = 1 - h * gra0,
+            hg1 = 1 - h * gra1,
+            hg2 = 1 - h * gra2;
+          const hu0 = 1 + (h - 1) * gra0,
+            hu1 = 1 + (h - 1) * gra1,
+            hu2 = 1 + (h - 1) * gra2;
+
+          // pigment 0
+          let gi = g0[i],
+            di = d0[i];
+          let down = gi * hg0 * den0;
+          let up = (di * hu0 * den0) / sta0;
+          if (down < 0) down = 0;
+          if (up < 0) up = 0;
+          if (di + down > 1) down = 1 - di > 0 ? 1 - di : 0;
+          if (gi + up > 1) up = 1 - gi > 0 ? 1 - gi : 0;
+          d0[i] = di + down - up;
+          g0[i] = gi + up - down;
+
+          // pigment 1
+          gi = g1[i];
+          di = d1[i];
+          down = gi * hg1 * den1;
+          up = (di * hu1 * den1) / sta1;
+          if (down < 0) down = 0;
+          if (up < 0) up = 0;
+          if (di + down > 1) down = 1 - di > 0 ? 1 - di : 0;
+          if (gi + up > 1) up = 1 - gi > 0 ? 1 - gi : 0;
+          d1[i] = di + down - up;
+          g1[i] = gi + up - down;
+
+          // pigment 2
+          gi = g2[i];
+          di = d2[i];
+          down = gi * hg2 * den2;
+          up = (di * hu2 * den2) / sta2;
+          if (down < 0) down = 0;
+          if (up < 0) up = 0;
+          if (di + down > 1) down = 1 - di > 0 ? 1 - di : 0;
+          if (gi + up > 1) up = 1 - gi > 0 ? 1 - gi : 0;
+          d2[i] = di + down - up;
+          g2[i] = gi + up - down;
+        }
+      }
+    }
+
     // ============================================================
     // EVAPORATION — water slowly leaves the paper
     // When a cell goes dry, any suspended pigment locks in as deposited.
@@ -1298,6 +1608,12 @@ export function createSimCore(env) {
       // Those cells are an exact no-op — skip them instead of re-writing.
       const sg0 = g[0], sg1 = g[1], sg2 = g[2];
       const fadeSpring = fadeEnabled && dVel !== null;
+      // v2.4 — glaze: the settled-cell skip must also see d (a glaze cell
+      // only rests once its fresh deposit has moved into the dried bands —
+      // blot(…,1), a full drain, or an uploaded state can leave wet = 0
+      // with d > 0), and the dry branch settles into the bands.
+      const glaze = _glaze;
+      const sd0 = d[0], sd1 = d[1], sd2 = d[2];
       const dv0 = fadeSpring ? dVel[0] : null,
         dv1 = fadeSpring ? dVel[1] : null,
         dv2 = fadeSpring ? dVel[2] : null;
@@ -1307,11 +1623,14 @@ export function createSimCore(env) {
             wet[i] === 0 &&
             sg0[i] === 0 && sg1[i] === 0 && sg2[i] === 0 &&
             u[i] === 0 && v[i] === 0 &&
-            (!fadeSpring || (dv0[i] === 0 && dv1[i] === 0 && dv2[i] === 0))
+            (!fadeSpring || (dv0[i] === 0 && dv1[i] === 0 && dv2[i] === 0)) &&
+            (!glaze || (sd0[i] === 0 && sd1[i] === 0 && sd2[i] === 0))
           )
             continue;
           let w = wet[i] * evaporationRate;
           if (w < 0.025) {
+            if (glaze) settleGlazeCell(i);
+            else
             for (let k = 0; k < 3; k++) {
               let nd = d[k][i] + g[k][i];
               if (nd > MAX_PIGMENT) nd = MAX_PIGMENT;
@@ -1355,11 +1674,14 @@ export function createSimCore(env) {
               wet[i] === 0 &&
               sg0[i] === 0 && sg1[i] === 0 && sg2[i] === 0 &&
               u[i] === 0 && v[i] === 0 &&
-              (!fadeSpring || (dv0[i] === 0 && dv1[i] === 0 && dv2[i] === 0))
+              (!fadeSpring || (dv0[i] === 0 && dv1[i] === 0 && dv2[i] === 0)) &&
+              (!glaze || (sd0[i] === 0 && sd1[i] === 0 && sd2[i] === 0))
             )
               continue;
             let w = wet[i] * evaporationRate;
             if (w < 0.025) {
+              if (glaze) settleGlazeCell(i);
+              else
               for (let k = 0; k < 3; k++) {
                 let nd = d[k][i] + g[k][i];
                 if (nd > MAX_PIGMENT) nd = MAX_PIGMENT;
@@ -1475,7 +1797,8 @@ export function createSimCore(env) {
       // result of this frame's advection. adt matches movePigment's
       // baseAdt (DT * 0.7).
       drainBoundaries(DT * 0.7);
-      transferPigment();
+      if (_glaze) transferPigmentGlaze();
+      else transferPigment();
       if (!dryingPaused) evaporate();
       // v1.13 — the shrink half of active-region tracking. The header
       // comment above the rect state always described this ("runs every
@@ -1590,6 +1913,9 @@ export function createSimCore(env) {
               const nv = g[k][i] + lift;
               g[k][i] = nv > MAX_PIGMENT ? MAX_PIGMENT : nv;
             }
+            // v2.4 — glaze: the water brush also scrubs dried bands, at
+            // FIXED_LIFT × liftability of the fresh rate.
+            if (_glaze) liftFixedCell(i, liftFrac);
           }
         }
       }
@@ -1614,6 +1940,7 @@ export function createSimCore(env) {
             g[k][i] *= keep;
             d[k][i] *= keep;
           }
+          if (_glaze) removeFixedCell(i, subFrac);
         }
       }
       return;
@@ -1639,6 +1966,11 @@ export function createSimCore(env) {
           g[0][i] *= keep;
           g[1][i] *= keep;
           g[2][i] *= keep;
+          if (_glaze) {
+            // The paper tool is an eraser — it clears dried bands too.
+            ft[0][i] *= keep; ft[1][i] *= keep; ft[2][i] *= keep;
+            fb[0][i] *= keep; fb[1][i] *= keep; fb[2][i] *= keep;
+          }
           const wetAdd = f2 * strength * wetGain;
           const nw = wet[i] + wetAdd;
           wet[i] = nw > 1 ? 1 : nw;
@@ -1761,7 +2093,10 @@ export function createSimCore(env) {
     lastAdvectionSubsteps: () => _lastAdvectionSubsteps,
     simStep(params) { _refreshLive(); return simStep(params); },
     movePigment() { _refreshLive(); return movePigment(); },
-    transferPigment() { _refreshLive(); return transferPigment(); },
+    transferPigment() {
+      _refreshLive();
+      return _glaze ? transferPigmentGlaze() : transferPigment();
+    },
     diffuseWet() { _refreshLive(); return diffuseWet(); },
     evaporate() { _refreshLive(); return evaporate(); },
     updateVelocity() { _refreshLive(); return updateVelocity(); },
@@ -1772,5 +2107,18 @@ export function createSimCore(env) {
     activeRectIsEmpty, shrinkActiveRect,
     MAX_PIGMENT, DT, VISCOSITY, DRAG, PAPER_TILT,
     EDGE_ETA, EDGE_WET_ACTIVE, EDGE_WET_OFF, ACTIVE_THRESHOLD,
+    // v2.4 — glaze layering. The per-cell helpers are UNWRAPPED (no
+    // live refresh per call — that would allocate N objects in a whole-
+    // sheet verb): call syncLive() once, then the helpers per cell.
+    syncLive: _refreshLive,
+    glazeActive: () => _glaze,
+    glazeParams: () => ({
+      reactivation: _reactivation,
+      liftability: [_gL0, _gL1, _gL2],
+      release: [_gR0, _gR1, _gR2],
+      shiftRatio: _gShiftRatio,
+    }),
+    settleGlazeCell, liftFixedCell, removeFixedCell, takeSettledRect,
+    FIXED_MAX, GLAZE_MIN_LAYER, GLAZE_SHIFT_MIN, FIXED_LIFT,
   };
 }

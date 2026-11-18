@@ -22,6 +22,16 @@ export interface SimCoreBindings {
   WET_DIFFUSION: number; PIGMENT_DIFFUSION: number;
   EDGE_KERNEL: number; EDGE_KERNEL_LARGE: number;
   MASK_THRESHOLD: number;
+  /**
+   * v2.4 — glaze layering buffers. Omit (or null) for mixed layering; all
+   * three must be present for `layering: 'glaze'` to take effect.
+   *   fb   — base band: every older dried glaze, merged
+   *   ft   — top band: the most recent glaze to dry
+   *   fArm — 1 = dried since its last re-wetting (release armed)
+   */
+  fb?: [Float32Array, Float32Array, Float32Array] | null;
+  ft?: [Float32Array, Float32Array, Float32Array] | null;
+  fArm?: Uint8Array | null;
 }
 
 /** Pigment record as the transfer pass reads it. */
@@ -31,6 +41,8 @@ export interface SimCorePigment {
   density: number;
   staining: number;
   granulation: number;
+  /** v2.4 — dried-paint liftability 0..1; null/absent = min(1, 1/staining). */
+  liftability?: number | null;
 }
 
 /** Runtime-mutable state, re-read at every exported call. */
@@ -51,6 +63,10 @@ export interface SimCoreLive {
   dVel: [Float32Array, Float32Array, Float32Array] | null;
   VEL_CLAMP: number;
   PIGMENTS: SimCorePigment[];
+  /** v2.4 — 'glaze' activates glaze layering (needs the fb/ft/fArm bindings). Default 'mixed'. */
+  layering?: 'mixed' | 'glaze';
+  /** v2.4 — glaze re-wet release share 0..1 (default 0.05). */
+  reactivation?: number;
 }
 
 export interface SimCoreEnv {
@@ -125,6 +141,35 @@ export interface SimCore {
   readonly EDGE_WET_ACTIVE: number;
   readonly EDGE_WET_OFF: number;
   readonly ACTIVE_THRESHOLD: number;
+
+  // ---- v2.4 glaze layering ----
+  /** Re-read env.live() now. The per-cell glaze helpers below are
+   *  UNWRAPPED (no refresh per call) — call this once per host verb. */
+  syncLive(): void;
+  /** Whether glaze layering is active as of the last live refresh. */
+  glazeActive(): boolean;
+  /** Derived glaze constants as of the last live refresh. */
+  glazeParams(): {
+    reactivation: number;
+    liftability: [number, number, number];
+    release: [number, number, number];
+    shiftRatio: number;
+  };
+  /** Settle one cell into the dried bands (it just dried). Mass-conserving
+   *  below FIXED_MAX; arms the cell's re-wet release. */
+  settleGlazeCell(i: number): void;
+  /** Scrub frac·FIXED_LIFT·liftability of the dried bands (top first) into
+   *  suspension, limited by g's room — the remainder stays dried. */
+  liftFixedCell(i: number, frac: number): void;
+  /** Blot frac·FIXED_LIFT·liftability of the dried bands off the sheet. */
+  removeFixedCell(i: number, frac: number): void;
+  /** Bounding box of cells settled since the last call (REUSED object;
+   *  empty when maxX < minX). Resets on read. */
+  takeSettledRect(): { minX: number; maxX: number; minY: number; maxY: number };
+  readonly FIXED_MAX: number;
+  readonly GLAZE_MIN_LAYER: number;
+  readonly GLAZE_SHIFT_MIN: number;
+  readonly FIXED_LIFT: number;
 }
 
 export function createSimCore(env: SimCoreEnv): SimCore;

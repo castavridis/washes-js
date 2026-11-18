@@ -105,6 +105,8 @@
     "test:create-async": "node tests/create-async.test.mjs",
     "test:v2": "node tests/api-v2-additive.test.mjs",
     "test:compat": "node tests/compat-surface.test.mjs",
+    "test:opaque": "node tests/opaque-canvas.test.mjs",
+    "test:glaze": "node tests/glaze.test.mjs",
     "snapshot:v1": "node scripts/snapshot-v1-surface.mjs"
   },
   "sideEffects": [

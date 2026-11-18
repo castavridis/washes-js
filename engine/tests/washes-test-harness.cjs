@@ -34,6 +34,10 @@
 //                    scenarios (engine-review P0)
 //   active-rect    — active-region tracking behavior (tighten/empty), plus
 //                    the dry() redraw and rescale-with-fade contracts (v2.4)
+//   glaze          — layering:'glaze' (v2.4): dried paint stays put when
+//                    glazed over, glazes build up, settling never clips,
+//                    the band order survives clear re-wets, and a single
+//                    dried wash renders identically to mixed mode
 //   all            — run all patterns
 
 'use strict';
@@ -909,13 +913,245 @@ function runActiveRect(libPath) {
   check(nans === 0, 'rescale with fade on: no NaN pigment');
 }
 
+// ===========================================================================
+// PATTERN 8 — Glaze layering (v2.4)
+// ===========================================================================
+// layering:'glaze' moves pigment into two dried bands when a cell dries,
+// releases only reactivation × liftability of the top band ONCE when the
+// cell is re-wetted, and never clips at the 1.0 mixed-mode cap. These
+// checks drive real natural drying (simStep until the sheet is dry) on a
+// small grid and report the mixed-mode baseline alongside every claim.
+// Property checks, not goldens — the mixed-mode goldens above are what
+// prove mixed stays bit-exact.
+// ---------------------------------------------------------------------------
+
+const GLAZE_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
+    _debug_chan(k, x0, y0, x1, y1) {
+      let s = 0;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * GW + x;
+        s += g[k][i] + d[k][i];
+        if (fBase) s += fBase[k][i] + fTop[k][i];
+      }
+      return s;
+    },
+    _debug_bands(k, x0, y0, x1, y1) {
+      let base = 0, top = 0, fresh = 0;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * GW + x;
+        fresh += g[k][i] + d[k][i];
+        if (fBase) { base += fBase[k][i]; top += fTop[k][i]; }
+      }
+      return { base, top, fresh };
+    },
+    _debug_totalPigment() {
+      let s = 0;
+      for (let k = 0; k < 3; k++) for (let i = 0; i < N; i++) {
+        s += g[k][i] + d[k][i];
+        if (fBase) s += fBase[k][i] + fTop[k][i];
+      }
+      return s;
+    },
+    _debug_wetMax() {
+      let m = 0;
+      for (let i = 0; i < N; i++) if (wet[i] > m) m = wet[i];
+      return m;
+    },
+    _debug_setWetBox(x0, y0, x1, y1, val) {
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) wet[y * GW + x] = val;
+      markCanvasActive();
+      expandActiveRect((x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0));
+    },
+    _debug_stillField(w) {
+      for (let i = 0; i < N; i++) { wet[i] = w; u[i] = 0; v[i] = 0; pressure[i] = 0; }
+    },
+    _debug_evaporate() { evaporate(); },
+    _debug_loadBox(k, x0, y0, x1, y1, gv, dv) {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const i = y * GW + x;
+        g[k][i] = gv; d[k][i] = dv; wet[i] = 0.5;
+      }
+      setActiveRectFull();
+    },
+    _debug_renderHash() {
+      render(true);
+      const px = imgData.data;
+      let h = 0x811c9dc5;
+      for (let i = 0; i < px.length; i++) h = Math.imul(h ^ px[i], 16777619) >>> 0;
+      return h >>> 0;
+    },
+    _debug_renderPixel(x, y) {
+      render(true);
+      const j = (y * GW + x) * 4;
+      return [imgData.data[j], imgData.data[j + 1], imgData.data[j + 2]];
+    },`;
+
+function runGlaze(libPath) {
+  const Washes = loadLibWithHelpers(libPath, GLAZE_INJECT);
+  console.log('\n=== Glaze layering ===');
+  const ROSE = 0, YELLOW = 1, BLUE = 2, WATER = -1;
+
+  function make(layering, evap) {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), { size: { width: 320, height: 240 }, pointer: false, layering }),
+      { warn: false });
+    wc.evaporation(evap);
+    return wc;
+  }
+  function dryNaturally(wc, cap = 30000) {
+    let n = 0;
+    while (n < cap) { wc._debug_simStep(50); n += 50; if (wc._debug_wetMax() === 0) return n; }
+    return n;
+  }
+  const probe = make('mixed', 7.5);
+  const { GW, GH } = probe._debug_grid();
+  const CY = GH >> 1;
+  const R = Math.max(4, Math.round(GH * 0.06));
+  const BOX = [Math.round(GW * 0.3), CY - 2, Math.round(GW * 0.7), CY + 2]; // band interior
+  const BOXN = (BOX[2] - BOX[0] + 1) * (BOX[3] - BOX[1] + 1);
+  function band(wc, pig, r, strength, x0 = Math.round(GW * 0.12), x1 = Math.round(GW * 0.88)) {
+    for (let x = x0; x <= x1; x += 2) wc.paintAt(x, CY, r, pig, strength);
+  }
+  // A sheet whose virgin dampness has dried, with one dried yellow band.
+  function driedYellowBand(layering, evap) {
+    const wc = make(layering, evap);
+    dryNaturally(wc);
+    band(wc, YELLOW, R, 0.5);
+    dryNaturally(wc);
+    return wc;
+  }
+
+  // --- retain: glaze a wide Rose wash (pigment brush — no scrub) over the
+  // dried yellow band; the yellow must stay put at every drying speed.
+  for (const evap of [1, 7.5, 20]) {
+    const res = {};
+    for (const mode of ['mixed', 'glaze']) {
+      const wc = driedYellowBand(mode, evap);
+      const m0 = wc._debug_chan(YELLOW, ...BOX);
+      band(wc, ROSE, R * 2.5, 0.35, 2, GW - 3);
+      dryNaturally(wc);
+      res[mode] = wc._debug_chan(YELLOW, ...BOX) / m0;
+    }
+    console.log(`  retain @${evap}× evaporation: mixed ${(100 * res.mixed).toFixed(1)}%  glaze ${(100 * res.glaze).toFixed(1)}%`);
+    check(res.glaze >= 0.9, `glaze retain @${evap}×: a dried staining-1.0 layer keeps ≥90% under a new wash`);
+    check(res.glaze > res.mixed, `glaze retain @${evap}×: keeps more than mixed mode`);
+  }
+
+  // --- buildup: four yellow glazes, each dried naturally.
+  const build = {};
+  for (const mode of ['mixed', 'glaze']) {
+    const wc = make(mode, 7.5);
+    dryNaturally(wc);
+    const ms = [];
+    for (let k = 0; k < 4; k++) {
+      band(wc, YELLOW, R, 0.5);
+      dryNaturally(wc);
+      ms.push(wc._debug_chan(YELLOW, ...BOX) / BOXN);
+    }
+    build[mode] = ms;
+    console.log(`  buildup (${mode}): ${ms.map((m) => m.toFixed(3)).join(' → ')}  m4/m1 = ${(ms[3] / ms[0]).toFixed(2)}`);
+  }
+  const gb = build.glaze;
+  check(gb[1] > gb[0] && gb[2] > gb[1] && gb[3] > gb[2], 'glaze buildup: every glaze darkens the band');
+  check(gb[3] / gb[0] >= 2.5, 'glaze buildup: four glazes reach ≥2.5× the first (no plateau)');
+  check(gb[3] / gb[0] > build.mixed[3] / build.mixed[0], 'glaze buildup: beats mixed mode');
+
+  // --- scrub: a water-brush pass still lifts dried paint (less than mixed).
+  {
+    const res = {};
+    for (const mode of ['mixed', 'glaze']) {
+      const wc = driedYellowBand(mode, 7.5);
+      const m0 = wc._debug_chan(YELLOW, ...BOX);
+      const b0 = wc._debug_bands(YELLOW, ...BOX);
+      band(wc, WATER, R + 2, 0.8);
+      const b1 = wc._debug_bands(YELLOW, ...BOX);
+      dryNaturally(wc);
+      res[mode] = {
+        suspended: mode === 'glaze' ? 1 - (b1.base + b1.top) / (b0.base + b0.top) : NaN,
+        retained: wc._debug_chan(YELLOW, ...BOX) / m0,
+      };
+    }
+    console.log(`  scrub: one water pass suspends ${(100 * res.glaze.suspended).toFixed(1)}% of the dried band; retained after re-dry — mixed ${(100 * res.mixed.retained).toFixed(1)}%  glaze ${(100 * res.glaze.retained).toFixed(1)}%`);
+    check(res.glaze.suspended > 0.02, 'glaze scrub: the water brush still lifts dried paint');
+    check(res.glaze.retained > res.mixed.retained, 'glaze scrub: dried paint resists more than mixed');
+  }
+
+  // --- no-clip: settling (evaporate on a still field, and dry()) conserves
+  // pigment even where a wash exceeds mixed mode's 1.0 cap.
+  {
+    const res = {};
+    for (const mode of ['mixed', 'glaze']) {
+      for (const how of ['evaporate', 'dry']) {
+        const wc = make(mode, 7.5);
+        dryNaturally(wc);
+        band(wc, YELLOW, R, 0.5);
+        wc._debug_simStep(40);
+        // a saturated wash in the band interior: d + g = 1.7 > mixed's cap
+        wc._debug_loadBox(YELLOW, ...BOX, 0.8, 0.9);
+        if (how === 'evaporate') wc._debug_stillField(0.02);
+        const before = wc._debug_totalPigment();
+        if (how === 'evaporate') wc._debug_evaporate(); else wc.dry();
+        const after = wc._debug_totalPigment();
+        res[`${mode}/${how}`] = (before - after) / before;
+      }
+    }
+    console.log(`  settle loss: mixed evaporate ${(100 * res['mixed/evaporate']).toFixed(2)}% dry ${(100 * res['mixed/dry']).toFixed(2)}%  ·  glaze evaporate ${(100 * res['glaze/evaporate']).toExponential(1)}% dry ${(100 * res['glaze/dry']).toExponential(1)}%`);
+    check(Math.abs(res['glaze/evaporate']) < 1e-5, 'glaze no-clip: evaporate settling conserves pigment');
+    check(Math.abs(res['glaze/dry']) < 1e-5, 'glaze no-clip: dry() settling conserves pigment');
+    check(res['mixed/dry'] > 0.01, 'no-clip baseline: mixed mode does clip that wash (the test bites)');
+  }
+
+  // --- order: a heavy blue glaze over dried yellow becomes the TOP band;
+  // a clear re-wet (no scrub) keeps it on top; a thin glaze merges.
+  {
+    const wc = driedYellowBand('glaze', 7.5);
+    band(wc, YELLOW, R, 0.5);
+    dryNaturally(wc); // yellow ×2 — a thick base
+    band(wc, BLUE, R, 0.6);
+    dryNaturally(wc);
+    const y1 = wc._debug_bands(YELLOW, ...BOX), b1 = wc._debug_bands(BLUE, ...BOX);
+    console.log(`  order: after blue over yellow — yellow base/top ${y1.base.toFixed(2)}/${y1.top.toFixed(2)}, blue base/top ${b1.base.toFixed(2)}/${b1.top.toFixed(2)}`);
+    check(b1.top > 0.95 * (b1.base + b1.top), 'glaze order: the last glaze to dry is the top band');
+    check(y1.base > 0.9 * (y1.base + y1.top), 'glaze order: older glazes sit in the base band');
+
+    wc._debug_setWetBox(BOX[0] - 6, BOX[1] - 6, BOX[2] + 6, BOX[3] + 6, 0.6);
+    dryNaturally(wc); // clear-water re-wet: releases, then merges back
+    const y2 = wc._debug_bands(YELLOW, ...BOX), b2 = wc._debug_bands(BLUE, ...BOX);
+    console.log(`  order: after a clear re-wet — yellow base ${y2.base.toFixed(2)}, blue top ${b2.top.toFixed(2)} (${(100 * b2.top / b1.top).toFixed(1)}% of before)`);
+    check(y2.base >= y1.base * 0.999, 'glaze order: a clear re-wet never pulls the base above the top');
+    check(b2.top > 0.95 * b1.top, 'glaze order: a clear re-wet keeps the top band on top');
+
+    band(wc, YELLOW, R, 0.01); // a whisper of yellow — under the shift ratio
+    dryNaturally(wc);
+    const b3 = wc._debug_bands(BLUE, ...BOX);
+    console.log(`  order: after a thin yellow glaze — blue top ${b3.top.toFixed(2)} base ${b3.base.toFixed(2)}`);
+    check(b3.top > 0.95 * b2.top, 'glaze order: a glaze thinner than the shift ratio merges into the top band');
+  }
+
+  // --- identity: one light wash, dried, renders byte-identically in both
+  // modes (single-layer cells run mixed mode's exact arithmetic).
+  {
+    const hashes = {};
+    for (const mode of ['mixed', 'glaze']) {
+      const wc = make(mode, 7.5);
+      band(wc, BLUE, R, 0.3);
+      wc._debug_simStep(120);
+      wc.dry();
+      hashes[mode] = wc._debug_renderHash();
+    }
+    console.log(`  identity: render hash mixed ${hashes.mixed.toString(16)} · glaze ${hashes.glaze.toString(16)}`);
+    check(hashes.mixed === hashes.glaze, 'glaze identity: a single dried wash renders identically to mixed mode');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI dispatcher
 // ---------------------------------------------------------------------------
 
 if (!libPath) {
   console.error('usage: node washes-test-harness.cjs <path-to-washes.js> [pattern] [--seed=N] [--golden=write|check]');
-  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | active-rect | all');
+  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | all');
   process.exit(1);
 }
 if (!fs.existsSync(libPath)) {
@@ -933,9 +1169,10 @@ const patterns = {
   render: runRender,
   backend: runBackend,
   'active-rect': runActiveRect,
+  glaze: runGlaze,
 };
 
-const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect'];
+const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze'];
 
 function runPattern(name) {
   installMockDOM();
