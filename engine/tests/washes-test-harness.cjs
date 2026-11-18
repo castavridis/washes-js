@@ -32,7 +32,8 @@
 //   mass-balance   — closed/open/gravity edge mode verification (v0.84)
 //   equivalence    — golden field-statistics regression over scripted
 //                    scenarios (engine-review P0)
-//   active-rect    — active-region tracking behavior (tighten/empty)
+//   active-rect    — active-region tracking behavior (tighten/empty), plus
+//                    the dry() redraw and rescale-with-fade contracts (v2.4)
 //   all            — run all patterns
 
 'use strict';
@@ -806,8 +807,34 @@ function runRender(libPath) {
 // `all` only from the commit that wires shrink.
 // ---------------------------------------------------------------------------
 
+// v2.4 — render-buffer probes for the dry() redraw contract.
+const REDRAW_INJECT = `
+    _debug_imgBytes() { return imgData.data.slice(); },
+    _debug_fullRenderBytes() { render(true); return imgData.data.slice(); },
+    _debug_setWetBox(x0, y0, x1, y1, val) {
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) wet[y * GW + x] = val;
+    },
+    _debug_fadeStep() { fadeStep(); },
+    _debug_depositNaNs() {
+      let n = 0;
+      for (let k = 0; k < 3; k++) for (let i = 0; i < N; i++) if (d[k][i] !== d[k][i]) n++;
+      return n;
+    },`;
+
+// Count bytes that differ between two RGBA buffers inside a cell box.
+function diffBytesInBox(a, b, GW, x0, y0, x1, y1) {
+  let n = 0;
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      const j = (y * GW + x) * 4;
+      for (let c = 0; c < 4; c++) if (a[j + c] !== b[j + c]) n++;
+    }
+  return n;
+}
+
 function runActiveRect(libPath) {
-  const Washes = loadLibWithHelpers(libPath, EQUIV_INJECT);
+  const Washes = loadLibWithHelpers(libPath, EQUIV_INJECT + REDRAW_INJECT);
   console.log('\n=== Active-rect behavior ===');
 
   const wc = Washes.compat1(Washes.create(makeEl('div')), { warn: false });
@@ -843,6 +870,43 @@ function runActiveRect(libPath) {
   const r3 = wc._debug_rect();
   console.log(`  after dry-down: ${r3.empty ? 'EMPTY' : `[${r3.minX}..${r3.maxX}]×[${r3.minY}..${r3.maxY}]`}`);
   check(r3.empty, 'active-rect: empties again after the painting dries');
+
+  // v2.4 — dry() must actually redraw what it changed. Bake a damp sheen
+  // into the render buffer on a box the (empty) active rect doesn't cover,
+  // then dry: the dried cells must match a fresh full render. Before the
+  // fix, dryPaper's render() returned early on the empty rect and
+  // dryRegion only redrew the active rect, leaving stale "damp paper".
+  const bx0 = 40, by0 = 40, bx1 = 90, by1 = 90;
+  wc._debug_setWetBox(bx0, by0, bx1, by1, 0.8);
+  wc._debug_fullRenderBytes(); // sheen now baked into imgData
+  wc.dry(65, 65, 20); // regional dry (grid units), inside the box
+  const afterRegion = wc._debug_imgBytes();
+  const truthRegion = wc._debug_fullRenderBytes();
+  const staleRegion = diffBytesInBox(afterRegion, truthRegion, GW, 46, 46, 84, 84);
+  console.log(`  dry(region): stale bytes in the dried disc = ${staleRegion}`);
+  check(staleRegion === 0, 'dry(x, y, r): the dried disc is redrawn');
+
+  wc._debug_setWetBox(bx0, by0, bx1, by1, 0.8);
+  wc._debug_fullRenderBytes();
+  wc.dry(); // whole sheet
+  const afterSheet = wc._debug_imgBytes();
+  const truthSheet = wc._debug_fullRenderBytes();
+  const staleSheet = diffBytesInBox(afterSheet, truthSheet, GW, 0, 0, GW - 1, GH - 1);
+  console.log(`  dry(): stale bytes on the sheet = ${staleSheet}`);
+  check(staleSheet === 0, 'dry(): the whole sheet is redrawn');
+
+  // v2.4 — the fade spring's velocity arrays follow a rescale. They used
+  // to keep the old N, so a finer grid read undefined velocities → NaN.
+  wc.fadePainting(true);
+  // bottom-right, so after refining the grid its cells land past the old N
+  wc.paintAt(GW - 40, GH - 40, 10, 0, 0.8);
+  wc.dry();
+  const s0 = wc.scale();
+  wc.scale(Math.max(1, s0 - 1), { preserve: true }); // finer grid → larger N
+  wc._debug_fadeStep();
+  const nans = wc._debug_depositNaNs();
+  console.log(`  fade after rescale ${s0}→${wc.scale()}: NaN deposit cells = ${nans}`);
+  check(nans === 0, 'rescale with fade on: no NaN pigment');
 }
 
 // ---------------------------------------------------------------------------

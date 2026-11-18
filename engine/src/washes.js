@@ -4243,6 +4243,28 @@ function createSimCore(env) {
 
     // pixels outside the active rect — currently just paper color change.
     // The "Transparent" toggle only changes body CSS, not canvas pixels.
+    //
+    // v2.4 — render-dirty box: a grid-cell bounding box the NEXT render()
+    // redraws in addition to the active rect, then clears. For changes
+    // that alter how cells look without being sim dynamics — dry() is the
+    // first client (it settles cells and empties the rect, so before this
+    // its "explicit" render() returned early and stale damp-sheen pixels
+    // lingered until something forced a full redraw).
+    let _rdMinX = 0, _rdMaxX = -1, _rdMinY = 0, _rdMaxY = -1;
+    function _markRenderDirty(x0, y0, x1, y1) {
+      if (_rdMaxX < _rdMinX) {
+        _rdMinX = x0; _rdMaxX = x1; _rdMinY = y0; _rdMaxY = y1;
+      } else {
+        if (x0 < _rdMinX) _rdMinX = x0;
+        if (x1 > _rdMaxX) _rdMaxX = x1;
+        if (y0 < _rdMinY) _rdMinY = y0;
+        if (y1 > _rdMaxY) _rdMaxY = y1;
+      }
+    }
+    function _redrawNow() {
+      if (useGPU && gpuAvailable) gpuRender();
+      else render();
+    }
     function render(forceFull) {
       const data = imgData.data;
       const P0 = PIGMENTS[0],
@@ -4261,6 +4283,11 @@ function createSimCore(env) {
       // loop entirely; imgData is already correct for the frozen state, so
       // pushing it again would just waste a memcpy + draw.
       let yStart, yEnd, xStart, xEnd, isFull;
+      // v2.4 — the render-dirty box (see _markRenderDirty) is drawn along
+      // with the active rect: cells whose LOOK changed without being part
+      // of the dynamics (dry() settling them) would otherwise keep stale
+      // pixels. Empty box = exactly the old behavior.
+      const _hasDirty = _rdMaxX >= _rdMinX;
       if (forceFull) {
         yStart = 0;
         yEnd = GH - 1;
@@ -4268,15 +4295,30 @@ function createSimCore(env) {
         xEnd = GW - 1;
         isFull = true;
       } else if (activeRectIsEmpty()) {
-        return;
+        if (!_hasDirty) return;
+        yStart = Math.max(0, _rdMinY);
+        yEnd = Math.min(GH - 1, _rdMaxY);
+        xStart = Math.max(0, _rdMinX);
+        xEnd = Math.min(GW - 1, _rdMaxX);
+        isFull =
+          yStart === 0 && yEnd === GH - 1 && xStart === 0 && xEnd === GW - 1;
       } else {
         const _rb = rectBounds();
         yStart = Math.max(0, _rb.minY);
         yEnd = Math.min(GH - 1, _rb.maxY);
         xStart = Math.max(0, _rb.minX);
         xEnd = Math.min(GW - 1, _rb.maxX);
+        if (_hasDirty) {
+          if (_rdMinY < yStart) yStart = Math.max(0, _rdMinY);
+          if (_rdMaxY > yEnd) yEnd = Math.min(GH - 1, _rdMaxY);
+          if (_rdMinX < xStart) xStart = Math.max(0, _rdMinX);
+          if (_rdMaxX > xEnd) xEnd = Math.min(GW - 1, _rdMaxX);
+        }
         isFull =
           yStart === 0 && yEnd === GH - 1 && xStart === 0 && xEnd === GW - 1;
+      }
+      if (_hasDirty) {
+        _rdMinX = 0; _rdMaxX = -1; _rdMinY = 0; _rdMaxY = -1;
       }
 
       // Hoist the array refs once. The original loop accessed g[k][i] via
@@ -4968,6 +5010,13 @@ function createSimCore(env) {
       g = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
       d = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
       g_tmp = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+      // v2.4 — the fade spring's velocity arrays must follow the grid. They
+      // kept the old N, so after a rescale with fade on, every cell past
+      // the old length read undefined velocity → NaN pigment. Restart the
+      // spring from rest at the new size.
+      if (dVel !== null) {
+        dVel = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+      }
       // v1.18 — arrays and dims were just rebound; the sim core snapshots
       // them, so refresh before anything below touches the new grid.
       _simCore.refreshBindings();
@@ -5189,7 +5238,10 @@ function createSimCore(env) {
       }
       markCanvasActive();
       _gpuResync();
-      render();
+      // v2.4 — the dried disc may lie outside the active rect; mark it so
+      // the redraw actually covers it.
+      _markRenderDirty(x0, y0, x1, y1);
+      _redrawNow();
     }
 
     function rewet() {
@@ -5748,10 +5800,15 @@ function createSimCore(env) {
       }
       // No wet, no suspended pigment, no pressure → no dynamics anywhere.
       setActiveRectEmpty();
-      render();
+      _gpuResync();
+      // v2.4 — the "render explicitly" above never happened: render()
+      // returns early on an empty active rect, so the damp sheen stayed on
+      // every unpainted cell until something forced a full redraw. Mark
+      // the whole sheet dirty so this redraw really covers it.
+      _markRenderDirty(0, 0, GW - 1, GH - 1);
+      _redrawNow();
       _emit("driedinstantly", {});
       targetEl.dispatchEvent(new CustomEvent("driedinstantly"));
-          _gpuResync();
     }
 
     // Clear all masking-fluid in one pass. Real-world masking fluid is
