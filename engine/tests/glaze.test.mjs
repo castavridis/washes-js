@@ -120,6 +120,21 @@ function gridSum(wc, field) {
   assert.equal(wc.grid.sample(100, 80).deposited.g, 1, 'glaze→mixed: capped at 1.0');
 }
 
+// ---------- 2b. clearPaint() clears the dried bands too ----------
+{
+  const wc = headless({ layering: 'glaze' });
+  wc.grid.paint(90, 70, 14, 1, 0.9);
+  wc.dry();
+  wc.grid.paint(100, 75, 12, 2, 0.9);
+  wc.dry();
+  assert.ok(wc.perfMetrics().pigmentFixed > 0, 'two dried glazes in the bands');
+  wc.clearPaint();
+  assert.equal(wc.perfMetrics().pigmentFixed, 0, 'clearPaint() empties the dried bands');
+  assert.equal(wc.coverage(0.0001), 0, 'clearPaint(): nothing left to redraw');
+  assert.equal(wc.saveState().fixedTop.some((v, i) => i % 4 !== 3 && v !== 0), false,
+    'clearPaint(): the saved painting has no dried layers');
+}
+
 // ---------- 3. read-outs + presets ----------
 {
   const wc = headless({ layering: 'glaze' });

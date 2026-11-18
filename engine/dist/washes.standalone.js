@@ -12458,6 +12458,10 @@ function _ensureTextureNoise(mode) {
         d[0][i] = d[1][i] = d[2][i] = 0;
         // mask[i] deliberately preserved (that's the whole point vs reset()).
       }
+      // v2.4 — the dried glaze bands are paint too. Missing this left the
+      // old dried painting in fBase/fTop: the canvas cleared, then the
+      // next redraw brought it back.
+      _zeroGlazeBuffers();
       setActiveRectEmpty();
       imgData.data.fill(0);
       renderCtx.clearRect(0, 0, GW, GH);
