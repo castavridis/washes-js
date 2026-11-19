@@ -17,9 +17,9 @@ Measured headless (the harness `glaze` pattern, natural drying):
 - **Dried paint re-dissolved.** Pick-up depends only on staining, and
   Hansa Yellow's is 1.0. Under a new Rose wash, a dried yellow band kept
   only 18–26% of its yellow; the rest flowed out and dried into a rim.
-- **Each pigment clipped at 1.0 when a cell dried.** A saturated wash
-  (d + g = 1.7) lost 38.8% at the fold, so build-up flattened out after
-  about three glazes.
+- **Each pigment clipped at 1.0 when a cell dried**, counting all the
+  paint beneath it, so no number of glazes could take a cell past 1.0. A
+  saturated wash (d + g = 1.7) lost 38.8% at the fold.
 - **Colour was mixed, not layered.** Render ran one KM mixture of
   everything, so blue over dried yellow looked like blue and yellow mixed
   wet.
@@ -28,8 +28,13 @@ Measured headless (the harness `glaze` pattern, natural drying):
 - **`create({ layering: 'glaze' })`** and **`layering(mode?)`**
   (getter / chainable setter). In glaze mode:
   - When a cell dries, its pigment moves into **two dried bands**: *top*
-    (the last glaze to dry) and *base* (every older glaze), unclipped up
-    to 4.0 per pigment per band. A wash heavy enough relative to the top
+    (the last glaze to dry) and *base* (every older glaze). Each band
+    holds up to 1.0 per pigment, the same ceiling mixed mode puts on a
+    drying wash, so two glazes stack to 2.0 where mixed mode stops at
+    1.0. Band interiors (0.1–0.5 per glaze) never reach the cap; rims do.
+    Every wash dries with a rim several times its middle, and with a 4.0
+    cap three glazes on one line stacked their rims into hard ochre
+    edges (measured below). A wash heavy enough relative to the top
     band shifts the bands; a thin one, or a clear-water re-wet, merges
     into the top, so the layer order survives.
   - **Re-wetting releases `reactivation` × liftability of the top band
@@ -127,13 +132,20 @@ Measured (harness `glaze` pattern, 192×144 grid, natural drying):
 |---|---|---|
 | dried yellow band kept under a Rose glaze — 1× / 7.5× / 20× evaporation | 17.8% / 19.0% / 25.9% | 95.9% / 96.0% / 96.3% |
 | four yellow glazes, band middle per cell | 0.109 → 0.179 → 0.225 → 0.254 (×2.34) | 0.109 → 0.215 → 0.322 → 0.428 (×3.95) |
-| loss when a d + g = 1.7 wash settles | 38.8% | ~1e-8 (float32 rounding) |
+| a d + g = 1.7 wash settles to, per cell; then a second one | 1.0; 1.0 | 1.0; 2.0 |
+| loss when a wash under the cap settles | ~3e-8 | ~3e-8 (float32 rounding) |
 | one water-brush pass over dried yellow | — | suspends 4.9% (scrub works) |
 | kept after that scrub + re-dry | 50.6% | 95.2% |
 
 The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
 0.421 with the rim growing 0.029 → 0.185 in mixed mode, versus
 0.252 → 0.497 → 0.742 with the rim at 0.092 in glaze mode.
+
+The band cap, measured on the demo's three yellow glazes (216×216 grid,
+evaporation 12), at the darkest row of the rim against the middle:
+mixed 1.0 / 0.057, glaze 2.0 / 0.149. With a 4.0 cap the glaze rim
+reached 3.38. The release rule plays no part: with no release at all the
+rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
 
 ### Fixed
 - **`dry()` never redrew.** `dryPaper()` emptied the active rect and
@@ -203,9 +215,16 @@ The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
   suspended pigment piling into the edge cells is clipped at 1.0 by the
   advection copy-back, so paint is lost. At gravityStrength 0.025, three
   yellow glazes end with 610 units of pigment on the sheet vs 2,608 for
-  the same strokes laid flat (mixed), and 1,510 vs 3,425 (glaze). Not
+  the same strokes laid flat (mixed), and 1,337 vs 3,421 (glaze). Not
   changed here: it alters mixed-mode output, so it needs its own
   golden-regenerating fix and browser QA.
+- **Rims are unchanged; the band cap trims them.** How strongly a wash
+  pulls its paint to its edge is shared with mixed mode and untouched
+  here. Measured uncapped (4.0) on the three demo glazes: the rim was 23×
+  the middle at evaporation 12 (3.38 against 0.149), still 16× with
+  `edgeDarkening(false)` (2.87 against 0.18), and softer and wider at
+  evaporation 3 (9×, 1.98 against 0.21). The cap discards a rim's excess
+  the way mixed mode's fold does.
 - At realistic glaze thickness (about 0.1–0.2 per cell), order shows as
   a subtle shift; with body it is strong (synthetic cells: blue over
   yellow rgb(84,172,74), yellow over blue rgb(101,175,57), wet mix

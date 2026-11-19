@@ -547,7 +547,7 @@ export interface CreateOptions {
    * - `'glaze'` — when a cell dries its pigment moves into dried bands
    *   (the last glaze to dry on top, older ones beneath). Re-wetting
    *   releases only `reactivation` × liftability of the top band, once;
-   *   glazes build up to 4.0 per pigment per band without clipping; and
+   *   each band holds up to 1.0 per pigment, so glazes stack to 2.0; and
    *   render composites the bands as KM layers, so blue over yellow
    *   differs from yellow over blue.
    *

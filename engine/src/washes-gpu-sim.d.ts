@@ -83,7 +83,7 @@ export interface GpuSimParams {
   glazeShiftRatio?: number;
   /** A settling wash below this total merges into the top band. */
   glazeMinLayer?: number;
-  /** Per-band cap. */
+  /** Per-pigment cap of each dried band (the lib passes FIXED_MAX, 1.0). */
   glazeFixedMax?: number;
 }
 

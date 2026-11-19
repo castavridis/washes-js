@@ -87,7 +87,15 @@ export function createSimCore(env) {
   // dries (settle), releases a small reactivation share once when the
   // cell is re-wetted, and renders the bands as KM layers.
   //
-  //   FIXED_MAX        — per-band cap; matches render's thickness cap (4).
+  //   FIXED_MAX        — per-pigment cap of each dried band: 1.0, the same
+  //                      ceiling mixed mode's fold applies to a drying
+  //                      wash, so the two bands stack to 2.0. Every wash
+  //                      dries with a rim several times its middle (about
+  //                      1.1 against 0.05 for a yellow band at
+  //                      evaporation 12); mixed mode's clip hides that, and
+  //                      with a 4.0 cap three glazes on one line stacked
+  //                      their rims to 3.3 — hard ochre edges. Band
+  //                      interiors (0.1–0.5 per glaze) never reach it.
   //   GLAZE_MIN_LAYER  — a settling wash below this total merges into the
   //                      top band instead of starting a new one (0.004 is
   //                      render's bare-paper threshold).
@@ -98,7 +106,7 @@ export function createSimCore(env) {
   //                      can never shift the order.
   //   FIXED_LIFT       — dried paint scrubs at this fraction of the fresh
   //                      rate (× liftability).
-  const FIXED_MAX = 4.0;
+  const FIXED_MAX = 1.0;
   const GLAZE_MIN_LAYER = 0.004;
   const GLAZE_SHIFT_MIN = 0.08;
   const FIXED_LIFT = 0.5;
@@ -221,7 +229,7 @@ export function createSimCore(env) {
   }
 
   // Settle one cell (it just dried): the wash's pigment d+g becomes a
-  // dried band — unclipped up to FIXED_MAX. A wash heavy enough relative
+  // dried band, capped at FIXED_MAX per band. A wash heavy enough relative
   // to the current top band SHIFTS the bands (top joins base, wash is the
   // new top); a thin one (or a clear-water re-wet, which only re-deposits
   // the released share) MERGES into the top. Arms the re-wet trigger.

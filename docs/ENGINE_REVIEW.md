@@ -10,9 +10,10 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > `layering()` / `reactivation()` / `PigmentSpec.liftability`. Dried paint
 > moves into two dried bands (top = last glaze, base = older), re-wetting
 > releases `reactivation × liftability` of the top band ONCE (independent of
-> drying speed), settling never clips (cap 4.0/band), and render stacks the
+> drying speed), each band holds up to 1.0 per pigment (two glazes stack to
+> 2.0; a 4.0 cap stacked wash rims into hard dark edges), and render stacks the
 > bands as KM layers. Mixed mode bit-exact (all 252 pre-existing harness
-> checks unchanged; 275 total with the new `glaze` pattern). Saved state
+> checks unchanged; 290 total with the new `glaze` and `runs` patterns). Saved state
 > "washes-state@2" for glaze paintings; worker carries the bands bit-exactly;
 > GPU sim + WebGL render ported (settle + band-scrub shaders) — proven by a
 > GLSL-transliteration ≡ CPU parity test, **unvalidated in a browser**

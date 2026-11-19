@@ -128,9 +128,13 @@ console.log(`sim-core-standalone: OK — physics ran with no host at all ` +
   const i1 = 12 * GW + 16;
   gf.d[0][i1] = 0.9; gf.g[0][i1] = 0.8; gf.wet[i1] = 0.02;
   const before = all(0);
+  // the 1.7 wash shifts the old top into the base; both bands cap at 1.0
+  // (as mixed mode's fold does), so the clipped amount is exactly known
+  const clipped = 0.7 + Math.max(0, gf.fb[0][i1] + gf.ft[0][i1] - 1);
   gcore.evaporate();
-  assert.ok(Math.abs(all(0) - before) < 1e-5, 'glaze: settling never clips (d+g = 1.7 > 1 survives)');
-  assert.ok(gf.ft[0][i1] > 1, 'glaze: the settled band holds more than mixed mode\'s 1.0 cap');
+  assert.ok(Math.abs(all(0) - (before - clipped)) < 1e-5, 'glaze: settling caps each band at 1.0 per pigment');
+  assert.equal(gf.ft[0][i1], gcore.FIXED_MAX, 'glaze: the settled band holds FIXED_MAX');
+  assert.equal(gcore.FIXED_MAX, 1, 'glaze: FIXED_MAX is 1.0');
   assert.equal(gf.fArm[i1], 1, 'glaze: settling arms the re-wet release');
 
   // Re-wet release: once, r = reactivation · min(1, 1/staining) of the top band.
@@ -146,5 +150,5 @@ console.log(`sim-core-standalone: OK — physics ran with no host at all ` +
   assert.equal(gf.ft[0][i1], top1, 'glaze: no second release while still wet');
 
   console.log(`sim-core-standalone: glaze OK — settled ${fixed1.toFixed(3)} into the bands, ` +
-    `release r=${r.toFixed(4)} once, no clip`);
+    `release r=${r.toFixed(4)} once, bands capped at 1.0`);
 }

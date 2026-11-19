@@ -300,7 +300,7 @@ function initGpuSim(gl, GW, GH) {
         gl.uniform3f(u["u_reactK"], r[0], r[1], r[2]);
         gl.uniform1f(u["u_shiftRatio"], params.glazeShiftRatio != null ? params.glazeShiftRatio : 0.08);
         gl.uniform1f(u["u_minLayer"], params.glazeMinLayer != null ? params.glazeMinLayer : 0.004);
-        gl.uniform1f(u["u_fixedMax"], params.glazeFixedMax != null ? params.glazeFixedMax : 4.0);
+        gl.uniform1f(u["u_fixedMax"], params.glazeFixedMax != null ? params.glazeFixedMax : 1.0);
         draw();
         glazeCopyBack(TEX_DEPOSIT_B, fboDepositA);
     }

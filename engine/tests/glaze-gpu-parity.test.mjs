@@ -192,7 +192,9 @@ let nSettle = 0, nShift = 0, nMerge = 0;
 for (let t = 0; t < 400; t++) {
   const i = 1 + (t % (N - 2));
   const d = r3(rnd() < 0.2 ? 0.01 : 1), g = r3(rnd() < 0.5 ? 0 : 1);
-  const top = r3(rnd() < 0.3 ? 0 : rnd() < 0.5 ? 3 : 0.5), base = r3(rnd() * 4);
+  // bands stay within [0, FIXED_MAX]: every writer keeps them there (settle
+  // caps, the mixed fold hands over d <= 1.0, resampling interpolates)
+  const top = r3(rnd() < 0.3 ? 0 : rnd() < 0.5 ? U.fixedMax : 0.5), base = r3(rnd() * U.fixedMax);
   put(fields.d, i, d); put(fields.g, i, g); put(fields.ft, i, top); put(fields.fb, i, base);
   fields.fArm[i] = 0;
   const dFold = [0, 1, 2].map((k) => Math.fround(fields.d[k][i] + fields.g[k][i]));
@@ -215,7 +217,7 @@ core.setActiveRectFull();
 for (let t = 0; t < 60; t++) {
   fields.fArm.fill(0); fields.wet.fill(0);
   const i = 1 + ((t * 7) % (N - 2));
-  const top = r3(rnd() < 0.5 ? 3 : 0.4), d = r3(rnd() < 0.5 ? 0 : 0.95);
+  const top = r3(rnd() < 0.5 ? U.fixedMax : 0.4), d = r3(rnd() < 0.5 ? 0 : 0.95);
   put(fields.ft, i, top); put(fields.d, i, d); put(fields.g, i, [0, 0, 0]);
   fields.fArm[i] = 1; fields.wet[i] = 0.4 + 0.5 * rnd();
   const gpu = gpuSettle({ d: at(fields.d, i), base: at(fields.fb, i), top: at(fields.ft, i),
@@ -243,7 +245,7 @@ for (const c of cases) {
     // fresh random bands everywhere; d = 0 so the CPU's fresh-deposit lift
     // (which the GPU brush does differently, by design) doesn't interfere
     for (let i = 0; i < N; i++) {
-      put(fields.ft, i, r3(1.5)); put(fields.fb, i, r3(2.5));
+      put(fields.ft, i, r3(U.fixedMax)); put(fields.fb, i, r3(U.fixedMax));
       put(fields.g, i, r3(rnd() < 0.5 ? 0.2 : 0.95)); put(fields.d, i, [0, 0, 0]);
       fields.wet[i] = 0.5; fields.mask[i] = 0;
     }

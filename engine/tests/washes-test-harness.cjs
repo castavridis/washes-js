@@ -35,7 +35,8 @@
 //   active-rect    — active-region tracking behavior (tighten/empty), plus
 //                    the dry() redraw and rescale-with-fade contracts (v2.4)
 //   glaze          — layering:'glaze' (v2.4): dried paint stays put when
-//                    glazed over, glazes build up, settling never clips,
+//                    glazed over, glazes build up and stack past the
+//                    1.0 cap (1.0 per band, 2.0 in all),
 //                    the band order survives clear re-wets, and a single
 //                    dried wash renders identically to mixed mode
 //   runs           — runs:true (v2.4): with gravity, free water flows
@@ -922,7 +923,8 @@ function runActiveRect(libPath) {
 // ===========================================================================
 // layering:'glaze' moves pigment into two dried bands when a cell dries,
 // releases only reactivation × liftability of the top band ONCE when the
-// cell is re-wetted, and never clips at the 1.0 mixed-mode cap. These
+// cell is re-wetted, and caps each band at 1.0 per pigment (so two
+// glazes stack to 2.0 where mixed mode stops at 1.0). These
 // checks drive real natural drying (simStep until the sheet is dry) on a
 // small grid and report the mixed-mode baseline alongside every claim.
 // Property checks, not goldens — the mixed-mode goldens above are what
@@ -1089,8 +1091,11 @@ function runGlaze(libPath) {
     check(res.glaze.retained > res.mixed.retained, 'glaze scrub: dried paint resists more than mixed');
   }
 
-  // --- no-clip: settling (evaporate on a still field, and dry()) conserves
-  // pigment even where a wash exceeds mixed mode's 1.0 cap.
+  // --- cap: settling (evaporate on a still field, and dry()) conserves
+  // pigment below the 1.0-per-band cap; a saturated wash (d + g = 1.7)
+  // settles to 1.0, as mixed mode's fold does; a second one shifts the
+  // first into the base band, so two glazes stack to 2.0 where mixed mode
+  // stays at 1.0. Settle is per cell, so the band-interior box sum is exact.
   {
     const res = {};
     for (const mode of ['mixed', 'glaze']) {
@@ -1099,19 +1104,35 @@ function runGlaze(libPath) {
         dryNaturally(wc);
         band(wc, YELLOW, R, 0.5);
         wc._debug_simStep(40);
-        // a saturated wash in the band interior: d + g = 1.7 > mixed's cap
-        wc._debug_loadBox(YELLOW, ...BOX, 0.8, 0.9);
-        if (how === 'evaporate') wc._debug_stillField(0.02);
-        const before = wc._debug_totalPigment();
-        if (how === 'evaporate') wc._debug_evaporate(); else wc.dry();
-        const after = wc._debug_totalPigment();
-        res[`${mode}/${how}`] = (before - after) / before;
+        const settle = () => {
+          if (how === 'evaporate') { wc._debug_stillField(0.02); wc._debug_evaporate(); } else wc.dry();
+        };
+        const perCell = () => wc._debug_chan(YELLOW, ...BOX) / BOXN;
+        wc._debug_loadBox(YELLOW, ...BOX, 0.4, 0.5); // 0.9: under the cap
+        const before = wc._debug_chan(YELLOW, ...BOX);
+        settle();
+        res[`${mode}/${how}/loss`] = (before - wc._debug_chan(YELLOW, ...BOX)) / before;
+        if (mode === 'glaze') {
+          for (let y = BOX[1]; y <= BOX[3]; y++) for (let x = BOX[0]; x <= BOX[2]; x++) wc._debug_setBands(x, y, [0, 0, 0], [0, 0, 0]);
+        }
+        wc._debug_loadBox(YELLOW, ...BOX, 0.8, 0.9); // 1.7: over the cap
+        settle();
+        res[`${mode}/${how}/one`] = perCell();
+        wc._debug_loadBox(YELLOW, ...BOX, 0.8, 0.9); // and a second glaze
+        settle();
+        res[`${mode}/${how}/two`] = perCell();
       }
     }
-    console.log(`  settle loss: mixed evaporate ${(100 * res['mixed/evaporate']).toFixed(2)}% dry ${(100 * res['mixed/dry']).toFixed(2)}%  ·  glaze evaporate ${(100 * res['glaze/evaporate']).toExponential(1)}% dry ${(100 * res['glaze/dry']).toExponential(1)}%`);
-    check(Math.abs(res['glaze/evaporate']) < 1e-5, 'glaze no-clip: evaporate settling conserves pigment');
-    check(Math.abs(res['glaze/dry']) < 1e-5, 'glaze no-clip: dry() settling conserves pigment');
-    check(res['mixed/dry'] > 0.01, 'no-clip baseline: mixed mode does clip that wash (the test bites)');
+    const f = (k) => res[k].toFixed(3);
+    const pct = (k) => (100 * res[k]).toExponential(1) + '%';
+    console.log(`  settle under the cap, loss: mixed evaporate ${pct('mixed/evaporate/loss')} dry ${pct('mixed/dry/loss')}  ·  glaze evaporate ${pct('glaze/evaporate/loss')} dry ${pct('glaze/dry/loss')}`);
+    console.log(`  a 1.7 wash settles to: mixed ${f('mixed/dry/one')}  glaze ${f('glaze/dry/one')}  ·  a second one: mixed ${f('mixed/dry/two')}  glaze ${f('glaze/dry/two')}`);
+    for (const how of ['evaporate', 'dry']) {
+      check(Math.abs(res[`glaze/${how}/loss`]) < 1e-5, `glaze cap (${how}): settling under 1.0 conserves pigment`);
+      check(Math.abs(res[`glaze/${how}/one`] - 1) < 1e-5, `glaze cap (${how}): a 1.7 wash settles to 1.0 per pigment`);
+      check(Math.abs(res[`glaze/${how}/two`] - 2) < 1e-5, `glaze cap (${how}): a second saturated glaze stacks to 2.0`);
+      check(Math.abs(res[`mixed/${how}/two`] - 1) < 1e-5, `cap baseline (${how}): mixed mode stays at 1.0`);
+    }
   }
 
   // --- order: a heavy blue glaze over dried yellow becomes the TOP band;
