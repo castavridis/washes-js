@@ -1223,7 +1223,8 @@ function runGlaze(libPath) {
 // PATTERN 9 — Runs (v2.4)
 // ===========================================================================
 // runs:true lets free water flow downhill while gravity is on: a loaded
-// stroke on a tilted sheet beads along its lower edge and drips. Mixed and
+// stroke on a tilted sheet beads along its lower edge and drips where the
+// water it pushed against that edge gathers. Mixed and
 // glaze goldens prove runs:false is untouched; these checks prove the
 // runs themselves on a small grid with natural drying.
 // ---------------------------------------------------------------------------
@@ -1251,6 +1252,35 @@ const RUNS_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
         inRun = on;
       }
       return n;
+    },
+    _debug_runs_ring(k, r, th, inward) {
+      // pigment past a circle of radius r around the centre (outside it, or
+      // inside for inward gravity), and the angles (degrees) of the
+      // separate drips crossing it
+      const cx = (GW - 1) / 2, cy = (GH - 1) / 2;
+      let paint = 0;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const rr = Math.hypot(x - cx, y - cy);
+        if (inward ? rr <= r : rr >= r) paint += g[k][y * GW + x] + d[k][y * GW + x];
+      }
+      const M = 1440, on = [];
+      for (let t = 0; t < M; t++) {
+        const a = (2 * Math.PI * t) / M;
+        const x = Math.round(cx + r * Math.cos(a)), y = Math.round(cy + r * Math.sin(a));
+        on.push(g[k][y * GW + x] + d[k][y * GW + x] > th);
+      }
+      const drips = [];
+      let t0 = on.indexOf(false);
+      if (t0 < 0) return { paint, drips };
+      for (let t = 1; t <= M; t++) {
+        const j = (t0 + t) % M;
+        if (on[j] && !on[(j - 1 + M) % M]) {
+          let e = j; while (on[(e + 1) % M]) e = (e + 1) % M;
+          const mid = j + (((e - j + M) % M) / 2);
+          drips.push(((mid % M) * 360) / M);
+        }
+      }
+      return { paint, drips };
     },
     _debug_runs_maskRow(y0, y1) {
       for (let y = y0; y <= y1; y++) for (let x = 0; x < GW; x++) mask[y * GW + x] = 1;
@@ -1352,6 +1382,60 @@ function runRuns(libPath) {
     }
     console.log(`  water left after 150 steps near the bottom edge: closed ${(100 * res['closed-gravity']).toFixed(1)}% · open ${(100 * res.gravity).toFixed(1)}%`);
     check(res.gravity < res['closed-gravity'], 'runs: an open edge drains the runs off the sheet');
+  }
+
+  // --- volume: how far a stroke runs depends on the water it pushed
+  // against its edge — a lightly loaded stroke beads but holds; a loaded
+  // one drips (the brush caps each cell at 1.0, so waterLoad above ~0.6
+  // mostly widens the saturated body behind the edge)
+  {
+    const res = {};
+    for (const wl of [0.3, 0.45, 2]) {
+      const wc = make(true, 0.02);
+      wc.waterLoad(wl);
+      const { GH } = wc._debug_grid();
+      stroke(wc);
+      dryNaturally(wc);
+      const yProbe = Math.round(GH / 2 + 10 + 22);
+      res[wl] = { paint: wc._debug_runs_paint(YELLOW, yProbe), drips: wc._debug_runs_drips(YELLOW, yProbe, 0.05) };
+    }
+    console.log(`  22 rows under the stroke by waterLoad: 0.3 → ${res[0.3].paint.toFixed(3)} (${res[0.3].drips} drips) · 0.45 → ${res[0.45].paint.toFixed(3)} (${res[0.45].drips}) · 2 → ${res[2].paint.toFixed(3)} (${res[2].drips})`);
+    check(res[0.3].paint < 0.2 * res[2].paint, 'runs: a lightly loaded stroke holds (little runs past its edge)');
+    check(res[0.3].paint < res[0.45].paint && res[0.45].paint < res[2].paint, 'runs: more water pushed against the edge runs further');
+  }
+
+  // --- radial gravity: a ring under outward gravity drips outward, at
+  // angles set by where the water gathers — not locked to the grid's axes
+  // and diagonals; inward gravity runs toward the centre
+  {
+    const res = {};
+    for (const dir of ['radial', 'radial-in']) {
+      const wc = make(true, 0.02);
+      wc.gravityDirection(dir);
+      const { GW, GH } = wc._debug_grid();
+      const cx = (GW - 1) / 2, cy = (GH - 1) / 2, R0 = (dir === 'radial' ? 0.22 : 0.35) * GW;
+      const n = Math.round(Math.PI * R0);
+      for (let k = 0; k < n; k++) {
+        const a = (2 * Math.PI * k) / n;
+        wc.paintAt(cx + R0 * Math.cos(a), cy + R0 * Math.sin(a), 10, YELLOW, 0.7);
+      }
+      if (dir === 'radial') {
+        wc._debug_simStep(40);
+        const s0 = wc._debug_runs_sums();
+        wc._debug_runs_pass();
+        const s1 = wc._debug_runs_sums();
+        res.dw = s1.w - s0.w; res.dp = s1.p - s0.p; res.w0 = s0.w; res.p0 = s0.p;
+      }
+      dryNaturally(wc);
+      res[dir] = wc._debug_runs_ring(YELLOW, dir === 'radial' ? R0 + 22 : R0 - 22, 0.05, dir === 'radial-in');
+    }
+    const out = res.radial.drips;
+    const offGrid = out.filter((a) => { const m = a % 45; return m > 8 && m < 37; });
+    console.log(`  outward ring: ${out.length} drips past r+22 at ${out.map((a) => a.toFixed(0) + '°').join(' ')} (${offGrid.length} off the axes/diagonals); paint ${res.radial.paint.toFixed(1)} · inward: paint inside r−22 ${res['radial-in'].paint.toFixed(1)}`);
+    check(Math.abs(res.dw) < 1e-6 * res.w0 + 1e-4 && Math.abs(res.dp) < 1e-6 * res.p0 + 1e-4, 'runs: a radial pass conserves water and pigment');
+    check(out.length >= 5, 'runs: outward gravity drips out of a ring');
+    check(offGrid.length >= 2, 'runs: radial drips are not locked to the grid axes and diagonals');
+    check(res['radial-in'].paint > 1, 'runs: inward gravity runs toward the centre');
   }
 
   // --- a run that pools against a closed edge still dries. (Regression:

@@ -174,13 +174,21 @@ export interface SimCore {
   readonly FIXED_LIFT: number;
 
   // ---- v2.4 runs ----
-  /** One runs pass (normally inside simStep when live.runs is on). */
+  /** One runs step: computes the water load, then 1 + gravityStrength /
+   *  0.006 passes (up to 5). Normally inside simStep when live.runs is on. */
   runWater(): void;
-  /** Water moved by the last runs pass (diagnostic). */
+  /** Water moved by the last runWater() call (diagnostic). */
   runsMoved(): number;
+  /** The film a cell keeps (runs move only water above it). */
   readonly RUN_HOLD: number;
-  readonly RUN_KEEP: number;
+  /** Standing water: above this a pinned edge cell gathers and beads. */
+  readonly RUN_BODY: number;
+  /** A run never fills a receiving cell past this. */
   readonly RUN_WET_MAX: number;
+  /** A cell is a pinned front while its downhill water is below this × its own. */
+  readonly RUN_PIN: number;
+  /** Load a stretch of edge must gather before it breaks into a drip. */
+  readonly RUN_BEAD_VOL: number;
 }
 
 export function createSimCore(env: SimCoreEnv): SimCore;

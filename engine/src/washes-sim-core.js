@@ -128,18 +128,49 @@ export function createSimCore(env) {
   //                (≤ RUN_SPEED_MAX) per pass, never past RUN_WET_MAX in
   //                the receiver. Damp paper runs too (painting into a wet,
   //                tilted sheet runs); RUN_HOLD is the trail a drip leaves.
-  //   Pinned edge  (axis-aligned gravity) a cell whose downhill neighbour
-  //                holds clearly less water (< max(RUN_BODY, RUN_PIN·w)) is
-  //                a wet edge facing dry paper. Off a DRIP SITE it can't
-  //                step down: standing water (> RUN_BODY) drifts sideways
-  //                (RUN_LATERAL per pass) toward the nearest site, a thin
-  //                edge just holds. Sites are fixed columns where a
-  //                low-frequency noise peaks, ~RUN_SPACING display-scale
-  //                cells apart, so drips run in consistent channels.
-  //   Beads        at a site, standing water releases once it holds
-  //                RUN_BEAD free (a running drip's thin tip needs only
-  //                RUN_BEAD_TIP), and the released bead falls carrying
-  //                RUN_BEAD_SPEED of its free water.
+  //   The front    a cell whose downhill neighbour(s) hold less water
+  //                (< max(RUN_BODY, RUN_PIN·w)) is a wet edge facing dry
+  //                paper, and surface tension pins it there. RUN_PIN is
+  //                close to 1 so the damp fringe that capillary spread
+  //                pushes ahead of a full edge doesn't unpin it (a lower
+  //                pin let edges creep down a row every few steps).
+  //   Load         every cell's free water plus the load of its uphill
+  //                neighbour(s): what presses on a cell at the edge is the
+  //                whole contiguous column of free water behind it.
+  //                Computed once per runWater() call, upstream-first.
+  //   Gathering    along a pinned edge (the line across the gravity
+  //                direction, stepped exactly at any angle), standing
+  //                water (> RUN_BODY) drifts sideways (RUN_LATERAL per
+  //                pass) toward the point within ±RUN_GATHER reference-
+  //                scale cells where the most load has gathered (load
+  //                summed over ±RUN_GATHER around each point) — so beads
+  //                collect where the stroke pushed the most water. Drift
+  //                only enters cells holding standing water, never the
+  //                damp fringe (which would walk the edge forward). A thin
+  //                edge just holds.
+  //   Breaking     that peak breaks into a drip only once its stretch
+  //                holds RUN_BEAD_VOL of load (reference-scale cell² units)
+  //                and the bead itself RUN_BEAD of free water: a lightly
+  //                loaded stroke's edge beads but holds; a loaded one
+  //                breaks in several places (peaks are ≥ RUN_GATHER apart)
+  //                and keeps feeding those drips — a release lowers every
+  //                window that holds the peak alike, so the peak stays put
+  //                — until its stretch drops below a bead's volume. The
+  //                released bead falls with RUN_BEAD_SPEED of its free water.
+  //   Drip heads   a front cell whose wet line along the edge is at most
+  //                RUN_TIP_W reference-scale cells wide is a drip's head
+  //                (or a lone bead): it keeps running while it has
+  //                RUN_BEAD_TIP to spare.
+  //   One path     a drip's head and a released bead move whole into ONE
+  //                downhill neighbour, picked by a fixed per-cell hash
+  //                weighted by the direction's split, so drips run along
+  //                the gravity direction at any angle (with a slight
+  //                wander) instead of fanning out and stalling off-axis.
+  //                Flow that has a wet and a dry downhill neighbour takes
+  //                the wet one: running water follows wet paper.
+  //   Direction    compass and vector gravity use one direction; radial
+  //                ('radial' outward, 'radial-in' inward) recomputes it per
+  //                cell from the sheet's centre, like updateVelocity does.
   //   Pigment      suspended pigment rides with the water at RUN_CARRY of
   //                its concentration (pigment lags running water), never
   //                past MAX_PIGMENT in the receiver (the rest waits).
@@ -150,8 +181,7 @@ export function createSimCore(env) {
   // Stateless — derived from the wet field every pass, so save/load stays
   // exact. Mass-conserving (water and pigment) except where an OPEN edge in
   // the flow direction lets a run drain off the sheet. Masks are
-  // waterproof. Diagonal gravity skips the edge/bead rules (sheet flow);
-  // radial gravity doesn't run.
+  // waterproof.
   const RUN_HOLD = 0.12;
   const RUN_PAPER_K = 0.08;
   const RUN_SPEED_BASE = 0.5;
@@ -159,9 +189,11 @@ export function createSimCore(env) {
   const RUN_SPEED_MAX = 0.85;
   const RUN_WET_MAX = 1.0;
   const RUN_BODY = 0.3;
-  const RUN_PIN = 0.75;
+  const RUN_PIN = 0.97;
   const RUN_LATERAL = 0.5;
-  const RUN_SPACING = 14;
+  const RUN_GATHER = 8;
+  const RUN_BEAD_VOL = 30;
+  const RUN_TIP_W = 2.5;
   const RUN_BEAD = 0.2;
   const RUN_BEAD_TIP = 0.02;
   const RUN_BEAD_SPEED = 0.95;
@@ -170,23 +202,7 @@ export function createSimCore(env) {
   const RUN_SUBSTEPS_MAX = 5;
   let _runs = false;
   let _runMoved = 0; // water moved by the last runWater() call (diagnostic)
-  // Drip-site directions along the edge axis: 0 = a site, ±1 = which way a
-  // bead drifts to reach the nearest one. Cached per grid + axis.
-  let _sites = null, _sitesKey = "";
-  function _runSites(len, axis) {
-    const key = len + ":" + axis + ":" + GW + "x" + GH + ":" + s_scale;
-    if (_sitesKey === key) return _sites;
-    const lattice = Math.max(3, (RUN_SPACING / 2) / (s_scale > 0 ? s_scale : 1));
-    const n = new Float32Array(len);
-    for (let c = 0; c < len; c++) n[c] = smoothNoise(c / lattice + 37.17, axis * 19.3 + 11.3);
-    const dir = new Int8Array(len);
-    for (let c = 0; c < len; c++) {
-      const a = c > 0 ? n[c - 1] : -1, b = c < len - 1 ? n[c + 1] : -1;
-      dir[c] = n[c] >= a && n[c] >= b ? 0 : b > a ? 1 : -1;
-    }
-    _sites = dir; _sitesKey = key;
-    return dir;
-  }
+  const RUN_FILM = RUN_HOLD - RUN_PAPER_K; // below this a cell is dry paper
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
   // fresh-paint rule, decoupled so a pigment can flow freely while wet
@@ -1868,6 +1884,27 @@ export function createSimCore(env) {
     // to keep a drip ahead of evaporation.
     function runWater() {
       _runMoved = 0;
+      if (!_runs || activeRectIsEmpty()) return;
+      if (!(_edgeMode === "gravity" || _edgeMode === "closed-gravity")) return;
+      if (!(_gravityStrength > 0)) return;
+      // The water load (free water pressing on each cell from uphill) is
+      // computed once per call, from the water as it stands, and read by
+      // every pass's edge rules.
+      {
+        const radial = _gravityDir === "radial" || _gravityDir === "radial-in";
+        const bm = Math.sqrt(_gravityBiasX * _gravityBiasX + _gravityBiasY * _gravityBiasY);
+        if (!radial && !(bm > 1e-12)) return;
+        const sc = s_scale > 0 ? s_scale : 1;
+        let R = Math.round(RUN_GATHER / sc);
+        if (R < 2) R = 2;
+        // covers every gather line of every pass: the rect ±1, plus a
+        // margin for the rect growing by a cell per pass, plus 2R + 1
+        const pad = 2 * R + 1 + RUN_SUBSTEPS_MAX + 1;
+        _runComputeLoad(radial, _gravityDir === "radial-in" ? -1 : 1, (GW - 1) * 0.5, (GH - 1) * 0.5,
+          radial ? 0 : _gravityBiasX / bm, radial ? 0 : _gravityBiasY / bm,
+          Math.max(0, activeMinX - pad), Math.min(GW - 1, activeMaxX + pad),
+          Math.max(0, activeMinY - pad), Math.min(GH - 1, activeMaxY + pad));
+      }
       let moved = 0;
       let passes = 1 + Math.floor(_gravityStrength / RUN_SUBSTEP_PER);
       if (passes > RUN_SUBSTEPS_MAX) passes = RUN_SUBSTEPS_MAX;
@@ -1877,34 +1914,205 @@ export function createSimCore(env) {
       }
       _runMoved = moved;
     }
+    // The stretch of pinned edge through (x, y) along (tx, ty) — the edge's
+    // direction, scaled so its larger component is 1 (a digital line at
+    // any angle). Reads the pass snapshot: the water
+    // load (_runLoad: a cell's free water plus all the free water uphill
+    // of it that presses on it) at offsets −2R..2R into _rgFree (index
+    // k + 2R), stopping at dry, masked or off-window cells, which also end
+    // the stretch (_rgLo.._rgHi, the contiguous wet offsets within ±R).
+    // Then the gathered volume _rgS[k + R] = Σ load over offsets
+    // k−R..k+R, for k in −R..R.
+    let _rgX0 = 0, _rgX1 = 0, _rgY0 = 0, _rgY1 = 0, _rgLo = 0, _rgHi = 0;
+    let _ldX0 = 0, _ldX1 = -1, _ldY0 = 0, _ldY1 = -1; // where _runLoad is valid
+    let _rgFree = new Float64Array(0), _rgS = new Float64Array(0);
+    let _rgOX = new Int32Array(0), _rgOY = new Int32Array(0);
+    // Integer offsets of the line (tx, ty) for k = 0..2R into _rgOX/_rgOY.
+    function _runLineOffsets(tx, ty, R) {
+      const n = 2 * R + 1;
+      if (_rgOX.length !== n) { _rgOX = new Int32Array(n); _rgOY = new Int32Array(n); }
+      for (let k = 0; k < n; k++) { _rgOX[k] = Math.round(k * tx); _rgOY[k] = Math.round(k * ty); }
+    }
+    // How many contiguous wet cells the line through (x, y) has within
+    // ±m steps (stops early once it exceeds m + 1 — wide enough).
+    function _runExtent(x, y, m) {
+      const wt = wet_tmp, OX = _rgOX, OY = _rgOY;
+      let ext = 1;
+      for (let side = -1; side <= 1; side += 2) {
+        for (let k = 1; k <= m; k++) {
+          const cx = x + side * OX[k], cy = y + side * OY[k];
+          if (cx < _rgX0 || cx > _rgX1 || cy < _rgY0 || cy > _rgY1) break;
+          const i = cy * GW + cx;
+          if (wt[i] <= RUN_FILM) break;
+          if (maskActive && mask[i] > MASK_THRESHOLD) break;
+          ext++;
+        }
+      }
+      return ext;
+    }
+    function _runStretch(x, y, R) {
+      if (_rgFree.length !== 4 * R + 1) {
+        _rgFree = new Float64Array(4 * R + 1);
+        _rgS = new Float64Array(2 * R + 1);
+      }
+      const fr = _rgFree, wt = wet_tmp, L = _runLoad, R2 = 2 * R, OX = _rgOX, OY = _rgOY;
+      fr.fill(0);
+      _rgLo = 0; _rgHi = 0;
+      for (let side = -1; side <= 1; side += 2) {
+        for (let k = side < 0 ? 0 : 1; k <= R2; k++) {
+          const cx = x + side * OX[k], cy = y + side * OY[k];
+          if (cx < _rgX0 || cx > _rgX1 || cy < _rgY0 || cy > _rgY1) break;
+          const i = cy * GW + cx;
+          if (wt[i] <= RUN_FILM) break;
+          if (maskActive && mask[i] > MASK_THRESHOLD) break;
+          if (cx >= _ldX0 && cx <= _ldX1 && cy >= _ldY0 && cy <= _ldY1) fr[R2 + side * k] = L[i];
+          if (k <= R) { if (side < 0) _rgLo = -k; else _rgHi = k; }
+        }
+      }
+      const S = _rgS;
+      let sum = 0;
+      for (let m = 0; m <= R2; m++) sum += fr[m]; // window around k = −R
+      S[0] = sum;
+      for (let k = 1; k <= R2; k++) { sum += fr[k + R2] - fr[k - 1]; S[k] = sum; }
+    }
+
+    // A fixed uniform [0, 1) per cell (the path a head takes through it).
+    function _runHash(x, y) {
+      let h = (Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1)) >>> 0;
+      h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+      h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0;
+      return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+    }
+
+    // Move amt of cell i's water (and RUN_CARRY of its concentration of
+    // suspended pigment, as far as the receiver has room) into cell j.
+    function _runMove(i, j, amt, w) {
+      const gt0 = g_tmp[0], gt1 = g_tmp[1], gt2 = g_tmp[2];
+      const g0 = g[0], g1 = g[1], g2 = g[2];
+      const cf = (amt / w) * RUN_CARRY;
+      wet[i] -= amt; wet[j] += amt;
+      let p = gt0[i] * cf, r = MAX_PIGMENT - g0[j];
+      if (p > r) p = r > 0 ? r : 0;
+      g0[i] -= p; g0[j] += p;
+      p = gt1[i] * cf; r = MAX_PIGMENT - g1[j];
+      if (p > r) p = r > 0 ? r : 0;
+      g1[i] -= p; g1[j] += p;
+      p = gt2[i] * cf; r = MAX_PIGMENT - g2[j];
+      if (p > r) p = r > 0 ? r : 0;
+      g2[i] -= p; g2[j] += p;
+    }
+
+    // The water load on every cell of the snapshot window: its own free
+    // water plus the load of its uphill neighbour(s) (donor-weighted), so
+    // a cell at a pinned edge carries the whole contiguous column of free
+    // water behind it. Computed upstream-first: with gravity for compass
+    // directions, by distance from the centre for radial.
+    let _runLoad = null;
+    let _radOrder = null, _radKey = "";
+    function _runComputeLoad(radial, rSign, rcx, rcy, dx0, dy0, X0, X1, Y0, Y1) {
+      if (!_runLoad || _runLoad.length !== N) _runLoad = new Float32Array(N);
+      const L = _runLoad;
+      _ldX0 = X0; _ldX1 = X1; _ldY0 = Y0; _ldY1 = Y1;
+      for (let y = Y0; y <= Y1; y++) L.fill(0, y * GW + X0, y * GW + X1 + 1);
+      if (!radial) {
+        const ax = dx0 < 0 ? -dx0 : dx0, ay = dy0 < 0 ? -dy0 : dy0;
+        const sum = ax + ay;
+        const hx = ax > 1e-9 * sum, hy = ay > 1e-9 * sum;
+        const shX = ax / sum, shY = ay / sum;
+        const sx = dx0 > 0 ? 1 : -1, sy = dy0 > 0 ? 1 : -1;
+        const fy = dy0 >= 0 ? 1 : -1, fx = dx0 >= 0 ? 1 : -1;
+        const yA = fy > 0 ? Y0 : Y1, yB = fy > 0 ? Y1 + 1 : Y0 - 1;
+        const xA = fx > 0 ? X0 : X1, xB = fx > 0 ? X1 + 1 : X0 - 1;
+        for (let y = yA; y !== yB; y += fy) {
+          const yo = y * GW, uyIn = hy && y - sy >= Y0 && y - sy <= Y1;
+          for (let x = xA; x !== xB; x += fx) {
+            const i = yo + x;
+            const w = wet[i];
+            if (w <= RUN_FILM) continue;
+            if (maskActive && mask[i] > MASK_THRESHOLD) continue;
+            let f = w - RUN_HOLD - (paperH[i] - 0.5) * RUN_PAPER_K;
+            if (f < 0) f = 0;
+            if (hx && x - sx >= X0 && x - sx <= X1) f += shX * L[i - sx];
+            if (uyIn) f += shY * L[i - sy * GW];
+            L[i] = f;
+          }
+        }
+        return;
+      }
+      // radial: cells sorted by distance from the centre (cached per grid);
+      // outward gravity loads from the centre out, inward from the rim in
+      const key = GW + "x" + GH;
+      if (_radKey !== key) {
+        const n = GW * GH, d2 = new Float64Array(n), idx = new Array(n);
+        for (let i = 0; i < n; i++) {
+          const ex = (i % GW) - rcx, ey = ((i / GW) | 0) - rcy;
+          d2[i] = ex * ex + ey * ey; idx[i] = i;
+        }
+        idx.sort((a, b) => d2[a] - d2[b] || a - b);
+        _radOrder = Int32Array.from(idx);
+        _radKey = key;
+      }
+      const ord = _radOrder, n = ord.length;
+      for (let t = 0; t < n; t++) {
+        const i = ord[rSign > 0 ? t : n - 1 - t];
+        const x = i % GW, y = (i / GW) | 0;
+        if (x < X0 || x > X1 || y < Y0 || y > Y1) continue;
+        const w = wet[i];
+        if (w <= RUN_FILM) continue;
+        if (maskActive && mask[i] > MASK_THRESHOLD) continue;
+        let f = w - RUN_HOLD - (paperH[i] - 0.5) * RUN_PAPER_K;
+        if (f < 0) f = 0;
+        const rx = x - rcx, ry = y - rcy;
+        const rm = Math.sqrt(rx * rx + ry * ry);
+        if (rm >= 1) {
+          const dx = (rSign * rx) / rm, dy = (rSign * ry) / rm;
+          const ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, sum = ax + ay;
+          if (ax > 1e-9 * sum) {
+            const ux = x - (dx > 0 ? 1 : -1);
+            if (ux >= X0 && ux <= X1) f += (ax / sum) * L[i - (dx > 0 ? 1 : -1)];
+          }
+          if (ay > 1e-9 * sum) {
+            const uy = y - (dy > 0 ? 1 : -1);
+            if (uy >= Y0 && uy <= Y1) f += (ay / sum) * L[i - (dy > 0 ? GW : -GW)];
+          }
+        }
+        L[i] = f;
+      }
+    }
+
     function _runWaterPass() {
       _runMoved = 0;
       if (!_runs || activeRectIsEmpty()) return;
       if (!(_edgeMode === "gravity" || _edgeMode === "closed-gravity")) return;
       if (!(_gravityStrength > 0)) return;
-      if (_gravityDir === "radial" || _gravityDir === "radial-in") return; // compass/vector gravity only
-      const bx = _gravityBiasX, by = _gravityBiasY;
-      const bm = Math.sqrt(bx * bx + by * by);
-      if (!(bm > 1e-12)) return;
-      const ax = Math.abs(bx) / bm, ay = Math.abs(by) / bm;
-      // donor-cell split between the two downhill neighbours
-      const shareX = ax / (ax + ay), shareY = ay / (ax + ay);
-      const sx = bx > 1e-12 * bm ? 1 : bx < -1e-12 * bm ? -1 : 0;
-      const sy = by > 1e-12 * bm ? 1 : by < -1e-12 * bm ? -1 : 0;
+      const radial = _gravityDir === "radial" || _gravityDir === "radial-in";
+      const rSign = _gravityDir === "radial-in" ? -1 : 1;
+      const rcx = (GW - 1) * 0.5, rcy = (GH - 1) * 0.5;
+      // compass / vector gravity: one direction for the whole sheet
+      let dx = 0, dy = 0;
+      if (!radial) {
+        const bm = Math.sqrt(_gravityBiasX * _gravityBiasX + _gravityBiasY * _gravityBiasY);
+        if (!(bm > 1e-12)) return;
+        dx = _gravityBiasX / bm; dy = _gravityBiasY / bm;
+      }
       let speed = RUN_SPEED_BASE + _gravityStrength * RUN_SPEED_GAIN;
       if (speed > RUN_SPEED_MAX) speed = RUN_SPEED_MAX;
-      // Beads only for axis-aligned gravity; the edge runs along the other axis.
-      const beads = sx === 0 || sy === 0;
-      const vertical = sx === 0; // falls along y → the edge runs along x
-      const sites = beads ? (vertical ? _runSites(GW, 0) : _runSites(GH, 1)) : null;
+      const sc = s_scale > 0 ? s_scale : 1;
+      let R = Math.round(RUN_GATHER / sc);
+      if (R < 2) R = 2;
+      let tipW = Math.round(RUN_TIP_W / sc);
+      if (tipW < 1) tipW = 1;
 
-      // Window: the active rect padded by one (receivers), clamped.
+      // Scan window: the active rect padded by one (receivers). The
+      // snapshot also covers the gather lines (±R + 1 along the edge).
       const wx0 = Math.max(0, activeMinX - 1), wx1 = Math.min(GW - 1, activeMaxX + 1);
       const wy0 = Math.max(0, activeMinY - 1), wy1 = Math.min(GH - 1, activeMaxY + 1);
+      _rgX0 = Math.max(0, wx0 - R - 1); _rgX1 = Math.min(GW - 1, wx1 + R + 1);
+      _rgY0 = Math.max(0, wy0 - R - 1); _rgY1 = Math.min(GH - 1, wy1 + R + 1);
       // Snapshot water + suspended pigment (wet_tmp / g_tmp are free
       // scratch here: diffuseWet and movePigment are done with them).
-      for (let y = wy0; y <= wy1; y++) {
-        const a = y * GW + wx0, b = y * GW + wx1 + 1;
+      for (let y = _rgY0; y <= _rgY1; y++) {
+        const a = y * GW + _rgX0, b = y * GW + _rgX1 + 1;
         wet_tmp.set(wet.subarray(a, b), a);
         g_tmp[0].set(g[0].subarray(a, b), a);
         g_tmp[1].set(g[1].subarray(a, b), a);
@@ -1912,18 +2120,23 @@ export function createSimCore(env) {
       }
       const wt = wet_tmp, gt0 = g_tmp[0], gt1 = g_tmp[1], gt2 = g_tmp[2];
       const g0 = g[0], g1 = g[1], g2 = g[2];
-      const openX = sx > 0 ? _edgeOpenRight : sx < 0 ? _edgeOpenLeft : false;
-      const openY = sy > 0 ? _edgeOpenBottom : sy < 0 ? _edgeOpenTop : false;
+      if (!radial) {
+        let tx = -dy, ty = dx;
+        const tm = Math.abs(tx) > Math.abs(ty) ? Math.abs(tx) : Math.abs(ty);
+        _runLineOffsets(tx / tm, ty / tm, R);
+      }
 
-      // Scan WITH gravity so each cell's uphill neighbours are decided first.
-      const yA = sy >= 0 ? wy0 : wy1, yB = sy >= 0 ? wy1 + 1 : wy0 - 1, yS = sy >= 0 ? 1 : -1;
-      const xA = sx >= 0 ? wx0 : wx1, xB = sx >= 0 ? wx1 + 1 : wx0 - 1, xS = sx >= 0 ? 1 : -1;
+      // Scan WITH gravity (compass) so each cell's uphill neighbours are
+      // decided first; radial scans in raster order.
+      const fy = radial ? 1 : dy >= 0 ? 1 : -1, fx = radial ? 1 : dx >= 0 ? 1 : -1;
+      const yA = fy > 0 ? wy0 : wy1, yB = fy > 0 ? wy1 + 1 : wy0 - 1;
+      const xA = fx > 0 ? wx0 : wx1, xB = fx > 0 ? wx1 + 1 : wx0 - 1;
       let rMinX = GW, rMaxX = -1, rMinY = GH, rMaxY = -1;
       let moved = 0;
-      for (let y = yA; y !== yB; y += yS) {
+      for (let y = yA; y !== yB; y += fy) {
         const yo = y * GW;
         const rowMaybeMasked = maskActive && y >= maskRectMinY && y <= maskRectMaxY;
-        for (let x = xA; x !== xB; x += xS) {
+        for (let x = xA; x !== xB; x += fx) {
           const i = yo + x;
           if (
             rowMaybeMasked && x >= maskRectMinX && x <= maskRectMaxX &&
@@ -1932,62 +2145,117 @@ export function createSimCore(env) {
             continue;
           if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) continue;
           const w = wt[i];
-          if (w <= RUN_HOLD - RUN_PAPER_K) continue;
+          if (w <= RUN_FILM) continue;
           const hold = RUN_HOLD + (paperH[i] - 0.5) * RUN_PAPER_K;
           if (w <= hold) continue;
+          if (radial) {
+            const rx = x - rcx, ry = y - rcy;
+            const rm = Math.sqrt(rx * rx + ry * ry);
+            if (rm < 1) continue; // no pull at the centre
+            dx = (rSign * rx) / rm; dy = (rSign * ry) / rm;
+          }
+          // donor-cell split between the two downhill neighbours
+          const ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+          const shareX = ax / (ax + ay), shareY = ay / (ax + ay);
+          const sx = shareX > 1e-9 ? (dx > 0 ? 1 : -1) : 0;
+          const sy = shareY > 1e-9 ? (dy > 0 ? 1 : -1) : 0;
           let free = (w - hold) * speed;
-          if (beads) {
-            // any cell whose downhill neighbour holds no free water (dry, or
-            // just damp from capillary spread) — a stroke's lower edge, or a
-            // drip's tip — holds its water as a bead
-            const fx = vertical ? x : x + sx, fy = vertical ? y + sy : y;
-            const pin = RUN_PIN * w > RUN_BODY ? RUN_PIN * w : RUN_BODY;
-            if (fx >= 1 && fx <= GW - 2 && fy >= 1 && fy <= GH - 2 && wt[fy * GW + fx] < pin) {
-              const dir = sites[vertical ? x : y];
-              // a body of standing water (a stroke's edge) holds a real bead;
-              // a thin running stream only needs a little to keep moving
-              const body = w > RUN_BODY;
-              // off a drip site the edge is PINNED against dry paper: a
-              // thin edge just holds; a body drifts sideways to a site
-              if (dir !== 0 && !body) continue;
-              if (dir !== 0) {
-                // drift sideways toward the nearest drip site
-                const lx = vertical ? x + dir : x, ly = vertical ? y : y + dir;
-                if (lx < 1 || lx > GW - 2 || ly < 1 || ly > GH - 2) continue;
-                const k = ly * GW + lx;
+          let one = false; // a head or a released bead: one receiver
+
+          // Is this a pinned front? The downhill receivers hold clearly
+          // less water. A receiver in the outermost ring is the sheet's
+          // edge: the flow below pools or drains there, so no front.
+          let wd = 0, wall = false;
+          if (sx !== 0) {
+            const nx = x + sx;
+            if (nx < 1 || nx > GW - 2) wall = true; else wd += shareX * wt[i + sx];
+          }
+          if (sy !== 0) {
+            const ny = y + sy;
+            if (ny < 1 || ny > GH - 2) wall = true; else wd += shareY * wt[i + sy * GW];
+          }
+          const pin = RUN_PIN * w > RUN_BODY ? RUN_PIN * w : RUN_BODY;
+          if (!wall && wd < pin) {
+            // the line along the edge: across the gravity direction,
+            // scaled so its larger component is 1 (a digital line)
+            let tx = -dy, ty = dx;
+            const tm = Math.abs(tx) > Math.abs(ty) ? Math.abs(tx) : Math.abs(ty);
+            tx /= tm; ty /= tm;
+            if (radial) _runLineOffsets(tx, ty, R);
+            if (_runExtent(x, y, tipW) <= tipW) {
+              // only a few cells wide along the edge: a drip's head (or a
+              // lone bead) — it keeps running while it has a little to spare
+              if (w - hold < RUN_BEAD_TIP) continue;
+              free = (w - hold) * RUN_BEAD_SPEED;
+              one = true;
+            } else if (w <= RUN_BODY) {
+              continue; // a thin edge just holds
+            } else {
+              _runStretch(x, y, R);
+              // standing water along an edge gathers toward the most water
+              // within reach (the peak of the gathered volume over this
+              // stretch); the peak breaks into a drip once its stretch
+              // holds a bead's volume. A release lowers every window that
+              // holds the peak alike, so the peak stays put and keeps
+              // draining its stretch.
+              const S = _rgS, c = R;
+              let best = c;
+              for (let k = _rgLo; k <= _rgHi; k++) {
+                const v = S[c + k];
+                if (k < 0 ? v > S[best] : k > 0 ? v >= S[best] && v > S[c] : false) best = c + k;
+              }
+              if (best === c) {
+                if (S[c] * sc * sc < RUN_BEAD_VOL || w - hold < RUN_BEAD) continue;
+                free = (w - hold) * RUN_BEAD_SPEED; // released
+                one = true;
+              } else {
+                // one step along the edge toward the peak, into standing
+                // water only — never into the damp fringe beyond the edge,
+                // which would walk the edge forward. Off-axis the exact
+                // direction falls between two grid neighbours: the nearer
+                // one, else the other.
+                const ks = best > c ? 1 : -1;
+                const vx = ks * tx, vy = ks * ty; // larger component is ±1
+                const nx1 = Math.round(vx), ny1 = Math.round(vy);
+                let nx2 = nx1, ny2 = ny1;
+                if (Math.abs(vx) >= Math.abs(vy)) ny2 = ny1 !== 0 ? 0 : vy > 0 ? 1 : vy < 0 ? -1 : 0;
+                else nx2 = nx1 !== 0 ? 0 : vx > 0 ? 1 : vx < 0 ? -1 : 0;
+                let k = -1;
+                for (let q = 0; q < 2 && k < 0; q++) {
+                  const kx = x + (q ? nx2 : nx1), ky = y + (q ? ny2 : ny1);
+                  if (q && kx === x + nx1 && ky === y + ny1) break;
+                  if (kx < 1 || kx > GW - 2 || ky < 1 || ky > GH - 2) continue;
+                  if (wt[ky * GW + kx] > RUN_BODY) k = ky * GW + kx;
+                }
+                if (k < 0) continue;
                 if (maskActive && mask[k] > MASK_THRESHOLD) continue;
                 let amt = (w - hold) * RUN_LATERAL;
                 // room as of NOW (earlier donors this pass included)
                 const room = RUN_WET_MAX - wet[k];
                 if (amt > room) amt = room;
                 if (!(amt > 0)) continue;
-                const cf = (amt / w) * RUN_CARRY;
-                wet[i] -= amt; wet[k] += amt;
-                let p = gt0[i] * cf, r2 = MAX_PIGMENT - g0[k];
-                if (p > r2) p = r2 > 0 ? r2 : 0;
-                g0[i] -= p; g0[k] += p;
-                p = gt1[i] * cf; r2 = MAX_PIGMENT - g1[k];
-                if (p > r2) p = r2 > 0 ? r2 : 0;
-                g1[i] -= p; g1[k] += p;
-                p = gt2[i] * cf; r2 = MAX_PIGMENT - g2[k];
-                if (p > r2) p = r2 > 0 ? r2 : 0;
-                g2[i] -= p; g2[k] += p;
+                _runMove(i, k, amt, w);
                 moved += amt;
                 continue;
               }
-              // a drip site: a body releases only once its bead is big
-              // enough; a running stream's tip keeps going while it has
-              // RUN_BEAD_TIP to spare
-              if (w - hold < (body ? RUN_BEAD : RUN_BEAD_TIP)) continue;
-              // released: the bead falls with most of its free water
-              free = (w - hold) * RUN_BEAD_SPEED;
+            }
+          }
+          // Split between the two downhill neighbours — or, for a head or
+          // a bead, all into one; and flow with a wet and a dry receiver
+          // takes the wet one.
+          let wX = shareX, wY = shareY;
+          if (sx !== 0 && sy !== 0) {
+            if (one) {
+              if (_runHash(x, y) < shareX) { wX = 1; wY = 0; } else { wX = 0; wY = 1; }
+            } else if (!wall) {
+              const dryX = wt[i + sx] <= RUN_FILM, dryY = wt[i + sy * GW] <= RUN_FILM;
+              if (dryX && !dryY) { wX = 0; wY = 1; } else if (dryY && !dryX) { wX = 1; wY = 0; }
             }
           }
           for (let axis = 0; axis < 2; axis++) {
-            const share = axis === 0 ? shareX : shareY;
-            if (share <= 0) continue;
+            const share = axis === 0 ? wX : wY;
             const s = axis === 0 ? sx : sy;
-            if (s === 0) continue;
+            if (s === 0 || share === 0) continue;
             let amt = free * share;
             const nx = axis === 0 ? x + s : x;
             const ny = axis === 0 ? y : y + s;
@@ -1996,7 +2264,10 @@ export function createSimCore(env) {
             // there would feed the interior forever and never dry.
             const offGrid = nx < 1 || nx > GW - 2 || ny < 1 || ny > GH - 2;
             if (offGrid) {
-              if (!(axis === 0 ? openX : openY)) continue; // closed: pools
+              const open = axis === 0
+                ? (s > 0 ? _edgeOpenRight : _edgeOpenLeft)
+                : (s > 0 ? _edgeOpenBottom : _edgeOpenTop);
+              if (!open) continue; // closed: pools
               // open edge in the flow direction: the run drains off
               const cf = (amt / w) * RUN_CARRY;
               wet[i] -= amt;
@@ -2011,20 +2282,9 @@ export function createSimCore(env) {
             const room = RUN_WET_MAX - wet[j];
             if (amt > room) amt = room;
             if (!(amt > 0)) continue;
-            const cf = (amt / w) * RUN_CARRY;
-            wet[i] -= amt;
-            wet[j] += amt;
-            // suspended pigment rides along at the water's concentration,
-            // limited by the receiver's room (the rest waits — never lost)
-            let p = gt0[i] * cf, room2 = MAX_PIGMENT - g0[j];
-            if (p > room2) p = room2 > 0 ? room2 : 0;
-            g0[i] -= p; g0[j] += p;
-            p = gt1[i] * cf; room2 = MAX_PIGMENT - g1[j];
-            if (p > room2) p = room2 > 0 ? room2 : 0;
-            g1[i] -= p; g1[j] += p;
-            p = gt2[i] * cf; room2 = MAX_PIGMENT - g2[j];
-            if (p > room2) p = room2 > 0 ? room2 : 0;
-            g2[i] -= p; g2[j] += p;
+            // suspended pigment rides along (limited by the receiver's
+            // room — the rest waits, never lost)
+            _runMove(i, j, amt, w);
             moved += amt;
             if (nx < rMinX) rMinX = nx;
             if (nx > rMaxX) rMaxX = nx;
@@ -2382,7 +2642,7 @@ export function createSimCore(env) {
     syncLive: _refreshLive,
     runWater() { _refreshLive(); return runWater(); },
     runsMoved: () => _runMoved,
-    RUN_HOLD, RUN_BODY, RUN_WET_MAX,
+    RUN_HOLD, RUN_BODY, RUN_WET_MAX, RUN_PIN, RUN_BEAD_VOL,
     glazeActive: () => _glaze,
     glazeParams: () => ({
       reactivation: _reactivation,

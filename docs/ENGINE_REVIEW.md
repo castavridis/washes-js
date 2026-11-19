@@ -13,7 +13,7 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > drying speed), each band holds up to 1.0 per pigment (two glazes stack to
 > 2.0; a 4.0 cap stacked wash rims into hard dark edges), and render stacks the
 > bands as KM layers. Mixed mode bit-exact (all 252 pre-existing harness
-> checks unchanged; 290 total with the new `glaze` and `runs` patterns). Saved state
+> checks unchanged; 296 total with the new `glaze` and `runs` patterns). Saved state
 > "washes-state@2" for glaze paintings; worker carries the bands bit-exactly;
 > GPU sim + WebGL render ported (settle + band-scrub shaders) — proven by a
 > GLSL-transliteration ≡ CPU parity test, **unvalidated in a browser**
@@ -22,9 +22,10 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > after rescale, GPU `saveState()` stale, four verbs pushing to the GPU
 > without fetching. Demo: `demos/glaze.html`. Also **runs** (`runs: true`):
 > with gravity on, free water flows downhill — a stroke's edge is pinned
-> against dry paper except at drip sites, beads release, drips run in
-> pulses with pigment trails (CPU sim + worker; GPU falls back). Demo:
-> `demos/glaze-gravity.html`. Found + fixed en route: `clearPaint()` left
+> against dry paper, the water pushed against it gathers, and a stretch
+> that collects a bead's volume breaks into a drip (so runs follow the
+> water load); any direction, radial included (CPU sim + worker; GPU
+> falls back). Demos: `demos/glaze-gravity.html`, `demos/glaze-outward.html`. Found + fixed en route: `clearPaint()` left
 > the glaze bands (old image came back), and runs pooling in the edge ring
 > never dried (diffusion reads that ring but never updates it). **Next:**
 > browser QA of both demos + the GPU glaze run; tune `FIXED_LIFT` (scrub)

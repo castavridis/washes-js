@@ -64,13 +64,30 @@ Measured headless (the harness `glaze` pattern, natural drying):
   - **Free water flows downhill.** That is water above the thin film the
     paper keeps (0.12 per cell, varied by the paper texture). Transport
     is donor-cell and mass-conserving, capped at 1.0 per receiving cell.
-  - **A stroke's lower edge is pinned against dry paper** except at
-    **drip sites**: fixed columns from a low-frequency noise, about 14
-    reference-scale cells apart. Standing water along the edge drifts
-    sideways to the nearest site, beads there, and releases once the bead
-    is big enough. The released bead falls carrying most of its water, so
-    drips run in pulses down consistent channels and leave pigment
-    trails.
+  - **A stroke's downhill edge is pinned against dry paper.** It holds
+    until the paper below is nearly as wet as the edge itself (97%), so
+    the damp fringe that spreads ahead of a wet edge doesn't unpin it.
+  - **Runs depend on the volume of water pushed against the edge.**
+    Every cell carries a *load*: its own free water plus all the free
+    water uphill of it that presses on it. Along the edge (the line across
+    the gravity direction), standing water drifts sideways toward the
+    point where the most load has gathered within about 8 reference-scale
+    cells. That point breaks into a drip only once its stretch of edge
+    holds a bead's volume (`RUN_BEAD_VOL`). A lightly loaded stroke's edge
+    beads but holds. A loaded one breaks in several places, and keeps
+    feeding those drips (a release lowers every window that holds the
+    peak alike, so the peak stays put) until its stretch drops below a
+    bead's volume. Drips form where the water gathered, at irregular
+    spacing; they run in pulses and leave pigment trails.
+  - **Drip heads run straight at any angle.** A head (a wet patch at
+    most about 2.5 reference-scale cells wide along the edge) keeps
+    running while it has a little water to spare, and moves whole into
+    one downhill neighbour, picked by a fixed per-cell hash weighted by
+    the gravity direction. Flow with one wet and one dry downhill
+    neighbour takes the wet one.
+  - **Any gravity direction**: compass, angle, vector, `'radial'`
+    (outward from the centre) and `'radial-in'`. Radial recomputes the
+    direction per cell, as `updateVelocity` does.
   - **Suspended pigment rides along at half the water's concentration**
     (pigment lags running water), never past 1.0 in the receiver.
   - **Speed scales with tilt.** The pass runs 1 + gravityStrength / 0.006
@@ -109,12 +126,20 @@ Measured headless (the harness `glaze` pattern, natural drying):
   band planes, and the worker allocates bands lazily when a step's live
   update asks for 'glaze' or an upload carries them.
 - **Runs, measured** (harness `runs` pattern, 216×216 grid, gravity
-  0.02, natural drying): 22 rows under a loaded yellow stroke, runs off
-  leave 0 paint; runs on leave 0.086 mean yellow, crossing as 9 separate
-  drips. One pass conserves water (Δ −2e-8) and pigment (Δ 7e-7). A
-  flat sheet with runs on is byte-identical to runs off. Near a closed
-  bottom edge 32% of the water is left after 150 steps, versus 10.5% with
-  the edge open.
+  0.02, natural drying):
+  - 22 rows under a loaded yellow stroke, runs off leave 0 paint; runs on
+    leave 0.057 mean yellow, crossing as 6 separate drips.
+  - By water load, 22 rows under the stroke: waterLoad 0.3 → 0.002
+    (1 drip), 0.45 → 0.034 (4), 2 → 0.057 (6). The brush caps each cell
+    at 1.0, so above about 0.6 extra load mostly widens the saturated
+    body behind the edge.
+  - A ring under outward gravity drips at 29°, 69°, 116°, 158°, 198°,
+    241°, 291° and 332°: placed by where the water gathered, none on an
+    axis or diagonal. Inward gravity runs toward the centre.
+  - One pass conserves water (Δ −4e-7) and pigment (Δ 4e-7), compass or
+    radial. A flat sheet with runs on is byte-identical to runs off. Near
+    a closed bottom edge 41.6% of the water is left after 150 steps,
+    versus 31.0% with the edge open.
 - **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
   stroke, in the lab format (every control labelled with its call). An
   Auto demo paints three yellow glazes and then a blue stroke across,
@@ -123,8 +148,12 @@ Measured headless (the harness `glaze` pattern, natural drying):
   on: `edgeMode('closed-gravity')`, `gravityDirection('down')`, a
   `gravityStrength` slider and a `runs(v)` toggle. Strokes bead and drip;
   on the mixed sheet the drips carry off the re-dissolved glazes, while
-  on the glaze sheet the dried glazes stay put. Both pages share
-  `demos/glaze-demo.js`.
+  on the glaze sheet the dried glazes stay put.
+  **`demos/glaze-outward.html`** pulls outward from the centre
+  (`gravityDirection('radial')`, gravityStrength 0.02): the Auto demo
+  paints three yellow rings and a blue stroke across, and the read-outs
+  become inner half / outer edge / ran outward. All three pages share
+  `demos/glaze-demo.js` (`data-direction` picks the pull).
 
 Measured (harness `glaze` pattern, 192×144 grid, natural drying):
 
@@ -192,6 +221,15 @@ rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
 - A glaze thinner than the shift ratio (about 8% of the top band at the
   default reactivation) merges into the top band, so its colour can
   shift slightly when it dries from layered to mixed.
+- **Runs cost about 3.4 ms per sim step** on the 216×216 grid with a
+  loaded band running (2.1 ms for the first, fixed-column version of this
+  release), on top of about 1.2 ms for the rest of the step; nothing when
+  runs are off. Most of it is the per-cell scan, which runs once per
+  substep (4 at gravityStrength 0.02).
+- **An edge at an angle to gravity drains along itself.** A horizontal
+  band under gravity 30° off vertical runs its water to the low end and
+  drips there, rather than along its length. The paint piling at that end
+  meets the pre-existing advection clip noted below and loses pigment.
 - **Runs are CPU-only for now.** `runs(true)` hands an active GPU sim
   back to the CPU, and `gpuSim(handle)` / `gpu: true` are refused while
   runs are on. The worker backend runs them, bit-exact against the

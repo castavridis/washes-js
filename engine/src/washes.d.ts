@@ -1146,13 +1146,16 @@ export interface WashesInstance {
   /**
    * v2.4 — runs: let FREE water — whatever a cell holds above what the
    * paper absorbs — flow downhill while gravity is on, carrying its
-   * suspended pigment. A loaded stroke on a tilted sheet drips and runs
-   * (each running cell keeps only a thin trail) instead of pooling at its
-   * own lower edge. Damp paper doesn't run; closed edges pool, open edges
-   * drain. No effect without gravity (`edgeMode('gravity' |
-   * 'closed-gravity')` with `gravityStrength > 0`); speed grows with
-   * `gravityStrength`. CPU sim only — enabling it hands a GPU sim back to
-   * the CPU. Default false.
+   * suspended pigment. A stroke's downhill edge stays pinned against dry
+   * paper; the water pushed against it gathers into beads, and a stretch
+   * of edge that collects a bead's volume breaks into a drip (each
+   * running cell keeps only a thin trail). So a lightly loaded stroke
+   * just beads, and a loaded one drips where its water gathered. Any
+   * gravity direction, radial included. Damp paper runs too; closed
+   * edges pool, open edges drain. No effect without gravity
+   * (`edgeMode('gravity' | 'closed-gravity')` with `gravityStrength >
+   * 0`); speed grows with `gravityStrength`. CPU sim only — enabling it
+   * hands a GPU sim back to the CPU. Default false.
    */
   runs(): boolean;
   runs(v: boolean): WashesInstance;
