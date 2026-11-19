@@ -1325,6 +1325,19 @@ const RUNS_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
       }
       return on / n;
     },
+    _debug_runs_zig(k, y0) {
+      // row-to-row zigzag of pigment (g + d) along y, over wet cells below
+      // row y0, relative to the pigment there: bead trains in a drip's
+      // channel alternate full / empty rows and score high
+      let num = 0, den = 0;
+      for (let y = Math.max(2, y0); y < GH - 2; y++) for (let x = 2; x < GW - 2; x++) {
+        const i = y * GW + x;
+        if (wet[i] <= 0.04) continue;
+        const p = (j) => g[k][j] + d[k][j];
+        num += Math.abs(p(i - GW) - 2 * p(i) + p(i + GW)); den += p(i);
+      }
+      return den > 0 ? num / den : 0;
+    },
     _debug_runs_maskRow(y0, y1) {
       for (let y = y0; y <= y1; y++) for (let x = 0; x < GW; x++) mask[y * GW + x] = 1;
       maskActive = true;
@@ -1398,6 +1411,19 @@ function runRuns(libPath) {
   check(below[false].paint === 0, 'runs off: gravity only pools paint at the stroke (nothing below)');
   check(below[true].paint > 0.02, 'runs on: paint runs well below the stroke');
   check(below[true].drips >= 4 && below[true].cover < 0.4, 'runs on: it runs as separate drips, not a sheet');
+
+  // --- drips stream: mid-run, pigment down a drip has no row-to-row
+  // alternation (beads bunched a few rows apart read as light lines
+  // across the run until the paint spread — they scored 0.82 here)
+  {
+    const wc = make(true, 0.02);
+    const { GH } = wc._debug_grid();
+    stroke(wc);
+    wc._debug_simStep(20);
+    const zig = wc._debug_runs_zig(YELLOW, Math.round(GH / 2 + 12));
+    console.log(`  mid-run zigzag down the drips: ${zig.toFixed(3)}`);
+    check(zig < 0.6, 'runs: drips stream smoothly while running (no bead-train lines)');
+  }
 
   // --- masks are waterproof: a masked strip stops the drips
   {

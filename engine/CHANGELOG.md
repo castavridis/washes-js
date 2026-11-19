@@ -101,6 +101,17 @@ Measured headless (the harness `glaze` pattern, natural drying):
     four edge neighbours, a front at 30° advanced in coarse
     two-across-one-down stairs and a ring's rim faceted into an octagon.
     Flow with one wet and one dry downhill neighbour takes the wet one.
+  - **Drips stream instead of pulsing.** Inside a drip's channel, water
+    passes on half its free water each pass, with no fullness limit. A
+    cell counts as in a channel when it is narrow (counting only cells
+    holding more than half its water) and so is the cell uphill. Before,
+    each bead moved nearly all its water one cell a pass, or moved fast
+    into drier cells and slowly into wetter ones, which bunched the water
+    into beads a few rows apart. Their pigment read as light lines across
+    the run until it spread: down one channel the pigment went 0.61,
+    0.37, 0.60, 0.31, 0.50, 0.25 row by row, and now falls smoothly
+    (0.44, 0.37, 0.30, 0.25, 0.21, 0.19). The drip's tip still runs at
+    95% a pass.
   - **Drip heads run straight at any angle.** A head (a wet patch at
     most about 2.5 reference-scale cells wide along the edge) keeps
     running while it has a little water to spare, and moves whole into
@@ -151,20 +162,19 @@ Measured headless (the harness `glaze` pattern, natural drying):
 - **Runs, measured** (harness `runs` pattern, 216×216 grid, gravity
   0.02, natural drying):
   - 22 rows under a loaded yellow stroke, runs off leave 0 paint; runs on
-    leave 0.074 mean yellow, crossing as 5 separate drips that cover 22%
+    leave 0.079 mean yellow, crossing as 6 separate drips that cover 26%
     of the row.
   - By water load, 22 rows under the stroke: waterLoad 0.3 → 0.000
-    (0 drips), 0.45 → 0.006 (3), 2 → 0.074 (5). The brush caps each cell
+    (0 drips), 0.45 → 0.005 (2), 2 → 0.079 (6). The brush caps each cell
     at 1.0, so above about 0.6 extra load mostly widens the saturated
     body behind the edge.
-  - A ring under outward gravity drips at 25°, 66°, 111°, 158°, 201°,
-    248°, 283°, 300° and 334°: placed by where the water gathered, none
-    on an axis or diagonal. Inward gravity runs toward the
+  - A ring under outward gravity drips at 12 angles from 25° to 335°,
+    placed by where the water gathered, none on an axis or diagonal. Inward gravity runs toward the
     centre.
-  - One pass conserves water (Δ −8e-6) and pigment (Δ −3e-7), compass or
+  - One pass conserves water (Δ −7e-6) and pigment (Δ 4e-7), compass or
     radial. A flat sheet with runs on is byte-identical to runs off. Near
-    a closed bottom edge 41.1% of the water is left after 150 steps,
-    versus 32.4% with the edge open.
+    a closed bottom edge 40.8% of the water is left after 150 steps,
+    versus 31.7% with the edge open.
 - **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
   stroke, in the lab format (every control labelled with its call). An
   Auto demo paints three yellow glazes and then a blue stroke across,
@@ -248,7 +258,7 @@ rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
 - A glaze thinner than the shift ratio (about 8% of the top band at the
   default reactivation) merges into the top band, so its colour can
   shift slightly when it dries from layered to mixed.
-- **Runs cost about 3.1 ms per sim step** on the 216×216 grid with a
+- **Runs cost about 3.8 ms per sim step** on the 216×216 grid with a
   loaded band running, and about 5.2 ms under radial gravity (2.1 ms for
   the first, fixed-column version of this release), on top of about
   1.2 ms for the rest of the step; nothing when runs are off. Most of it is the per-cell scan, which runs once per

@@ -13,7 +13,7 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > drying speed), each band holds up to 1.0 per pigment (two glazes stack to
 > 2.0; a 4.0 cap stacked wash rims into hard dark edges), and render stacks the
 > bands as KM layers. Mixed mode bit-exact (all 252 pre-existing harness
-> checks unchanged; 300 total with the new `glaze` and `runs` patterns). Saved state
+> checks unchanged; 301 total with the new `glaze` and `runs` patterns). Saved state
 > "washes-state@2" for glaze paintings; worker carries the bands bit-exactly;
 > GPU sim + WebGL render ported (settle + band-scrub shaders) — proven by a
 > GLSL-transliteration ≡ CPU parity test, **unvalidated in a browser**

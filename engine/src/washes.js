@@ -2536,7 +2536,16 @@ function createSimCore(env) {
   //   Drip heads   a front cell whose wet line along the edge is at most
   //                RUN_TIP_W reference-scale cells wide is a drip's head
   //                (or a lone bead): it keeps running while it has
-  //                RUN_BEAD_TIP to spare.
+  //                RUN_BEAD_TIP to spare — the tip (dry paper below) at
+  //                RUN_BEAD_SPEED of its free water.
+  //   Channels     inside a drip's channel (narrow counting only cells with
+  //                more than half this cell's water, with a narrow cell
+  //                uphill too) water streams on at RUN_STREAM a pass with
+  //                no head limit. Moving nearly all of it one cell a pass,
+  //                or fast into drier cells and slowly into wetter ones,
+  //                bunched it into beads a few rows apart; their pigment
+  //                read as light lines across the run until it spread.
+  //                Half a pass cancels a row-to-row alternation outright.
   //   Receivers    flow goes to the two of the EIGHT neighbours either
   //                side of the gravity direction, weighted so the mean step
   //                points exactly along it (four neighbours made a front at
@@ -2574,6 +2583,7 @@ function createSimCore(env) {
   const RUN_PIN = 0.85;
   const RUN_HEAD = 0.15;
   const RUN_LOOKBACK = 6;
+  const RUN_STREAM = 0.5;
   const RUN_LATERAL = 0.5;
   const RUN_GATHER = 8;
   const RUN_BEAD_VOL = 30;
@@ -4357,9 +4367,11 @@ function createSimCore(env) {
       if (_rgOX.length !== n) { _rgOX = new Int32Array(n); _rgOY = new Int32Array(n); }
       for (let k = 0; k < n; k++) { _rgOX[k] = Math.round(k * tx); _rgOY[k] = Math.round(k * ty); }
     }
-    // How many contiguous wet cells the line through (x, y) has within
-    // ±m steps (stops early once it exceeds m + 1 — wide enough).
-    function _runExtent(x, y, m) {
+    // How many contiguous cells holding more than thr the line through
+    // (x, y) has within ±m steps. thr is half the cell's own water (at
+    // least the film): a bead in a drip's channel is narrow even with damp
+    // fringe beside it, while a pool's edge is wide.
+    function _runExtent(x, y, m, thr) {
       const wt = wet_tmp, OX = _rgOX, OY = _rgOY;
       let ext = 1;
       for (let side = -1; side <= 1; side += 2) {
@@ -4367,7 +4379,23 @@ function createSimCore(env) {
           const cx = x + side * OX[k], cy = y + side * OY[k];
           if (cx < _rgX0 || cx > _rgX1 || cy < _rgY0 || cy > _rgY1) break;
           const i = cy * GW + cx;
-          if (wt[i] <= RUN_FILM) break;
+          if (wt[i] <= thr) break;
+          if (maskActive && mask[i] > MASK_THRESHOLD) break;
+          ext++;
+        }
+      }
+      return ext;
+    }
+    // _runExtent along (tx, ty) without the cached offsets (m is small).
+    function _runExtentDir(x, y, tx, ty, m, thr) {
+      const wt = wet_tmp;
+      let ext = 1;
+      for (let side = -1; side <= 1; side += 2) {
+        for (let k = 1; k <= m; k++) {
+          const cx = x + Math.round(side * k * tx), cy = y + Math.round(side * k * ty);
+          if (cx < _rgX0 || cx > _rgX1 || cy < _rgY0 || cy > _rgY1) break;
+          const i = cy * GW + cx;
+          if (wt[i] <= thr) break;
           if (maskActive && mask[i] > MASK_THRESHOLD) break;
           ext++;
         }
@@ -4662,11 +4690,28 @@ function createSimCore(env) {
             const tm = Math.abs(tx) > Math.abs(ty) ? Math.abs(tx) : Math.abs(ty);
             tx /= tm; ty /= tm;
             if (radial) _runLineOffsets(tx, ty, R);
-            if (_runExtent(x, y, tipW) <= tipW) {
+            // a drip's head: few cells wide even counting damp paper; or a
+            // bead INSIDE a drip's channel: narrow counting only cells with
+            // more than half its water, and the cell uphill narrow too (an
+            // edge cell has the wide pool uphill instead)
+            let narrow = _runExtent(x, y, tipW, RUN_FILM) <= tipW;
+            if (!narrow && _runExtent(x, y, tipW, 0.5 * w > RUN_FILM ? 0.5 * w : RUN_FILM) <= tipW) {
+              const ux = x - (wa8 >= wb8 ? ax8 : bx8), uy = y - (wa8 >= wb8 ? ay8 : by8);
+              if (ux >= _rgX0 && ux <= _rgX1 && uy >= _rgY0 && uy <= _rgY1) {
+                const wu = wt[uy * GW + ux];
+                narrow = wu > RUN_FILM && _runExtentDir(ux, uy, tx, ty, tipW, 0.5 * wu > RUN_FILM ? 0.5 * wu : RUN_FILM) <= tipW;
+              }
+            }
+            if (narrow) {
               // only a few cells wide along the edge: a drip's head (or a
               // lone bead) — it keeps running while it has a little to spare
               if (w - hold < RUN_BEAD_TIP) continue;
-              free = (w - hold) * RUN_BEAD_SPEED;
+              // the tip (dry paper below) runs on fast; a bead INSIDE the
+              // channel (wet, if drier, below) passes on half its water a
+              // pass — moving nearly all of it one cell a pass shifted a
+              // bead / gap / bead pattern down the drip intact, and its
+              // pigment read as light lines across the run until it spread
+              free = (w - hold) * (wd <= RUN_FILM ? RUN_BEAD_SPEED : RUN_STREAM);
               one = true;
             } else if (w <= RUN_BODY) {
               continue; // a thin edge just holds
@@ -4718,6 +4763,23 @@ function createSimCore(env) {
                 moved += amt;
                 continue;
               }
+            }
+          } else if (!wall) {
+            // inside a drip's channel (only a few cells wide across the
+            // flow) water streams on at RUN_STREAM a pass with no head
+            // limit: pass-on-fast-into-drier / slow-into-wetter would
+            // bunch it into beads a few rows apart, and their pigment read
+            // as light lines across the run until it spread
+            const thr = 0.5 * w > RUN_FILM ? 0.5 * w : RUN_FILM;
+            let ext;
+            if (radial) {
+              let tx = -dy, ty = dx;
+              const tm = Math.abs(tx) > Math.abs(ty) ? Math.abs(tx) : Math.abs(ty);
+              ext = _runExtentDir(x, y, tx / tm, ty / tm, tipW, thr);
+            } else ext = _runExtent(x, y, tipW, thr); // compass: cached offsets
+            if (ext <= tipW) {
+              free = (w - hold) * RUN_STREAM;
+              one = true;
             }
           }
           // Split between the two downhill neighbours — or, for a head or
