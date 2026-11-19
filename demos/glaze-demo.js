@@ -1,12 +1,16 @@
-// glaze-demo.js — shared script for demos/glaze.html and
-// demos/glaze-gravity.html: two sheets, 'mixed' vs layering: 'glaze',
+// glaze-demo.js — shared script for demos/glaze.html,
+// demos/glaze-gravity.html and demos/glaze-outward.html: two sheets,
+// 'mixed' vs layering: 'glaze',
 // one mirrored stroke. A classic script (not a module) so the pages also
 // open straight from disk.
 //
 // Page config, read from <body data-*>:
-//   data-gravity="0.015" — downward pull on both sheets
-//                          (edgeMode('closed-gravity') · gravityDirection('down')
-//                          · gravityStrength(x)); absent/0 = flat table.
+//   data-gravity="0.015" — pull on both sheets (edgeMode('closed-gravity')
+//                          · gravityDirection(dir) · gravityStrength(x));
+//                          absent/0 = flat table.
+//   data-direction="radial" — gravityDirection for that pull (default
+//                          'down'). 'radial' pulls outward from the centre:
+//                          the Auto demo then paints rings instead of bands.
 //   data-runs="1"        — create({ runs: true }): free water flows downhill,
 //                          so loaded strokes drip (needs gravity).
 //   data-waterload="2"   — waterLoad(x) for both sheets (default 1.2).
@@ -21,6 +25,8 @@
   const GRAVITY = Number(document.body.dataset.gravity || 0);
   let RUNS = document.body.dataset.runs === '1';
   const WATER = Number(document.body.dataset.waterload || 1.2);
+  const DIRECTION = document.body.dataset.direction || 'down';
+  const RADIAL = GRAVITY > 0 && (DIRECTION === 'radial' || DIRECTION === 'radial-in');
 
   // Two sheets, identical but for layering. Same seed → identical paper.
   // canvasScale: 1 — brush radii mean exactly the fraction of the side the
@@ -36,7 +42,7 @@
   const history = new Map([[mixed, []], [glaze, []]]); // [{ mid, edge }] per glaze
 
   function setGravity(wc, s) {
-    if (s > 0) wc.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(s);
+    if (s > 0) wc.edgeMode('closed-gravity').gravityDirection(DIRECTION).gravityStrength(s);
     else wc.gravityStrength(0).edgeMode('closed');
   }
   function setup(wc) {
@@ -101,7 +107,25 @@
       for (let nx = 0.12; nx <= 0.881; nx += 0.01) { s += wc.sample(nx, 0.5 + BAND_R * k).pigment.g; n++; }
     return s / n;
   }
+  // Radial: the same three numbers around a ring of radius RING_R —
+  // its inner half, its outer edge, and the paint that ran outward.
+  const RING_R = 0.22;
+  function yellowOnCircle(wc, r) {
+    let s = 0;
+    for (let k = 0; k < 72; k++) {
+      const a = (2 * Math.PI * k) / 72;
+      s += wc.sample(0.5 + r * Math.cos(a), 0.5 + r * Math.sin(a)).pigment.g;
+    }
+    return s / 72;
+  }
   function measure(wc) {
+    if (RADIAL) {
+      const inner = (yellowOnCircle(wc, RING_R - BAND_R * 0.6) + yellowOnCircle(wc, RING_R - BAND_R * 0.2)) / 2;
+      const outer = (yellowOnCircle(wc, RING_R + BAND_R * 0.6) + yellowOnCircle(wc, RING_R + BAND_R * 0.9)) / 2;
+      let ran = 0;
+      for (const k of [2.2, 3.2, 4.2, 5.2]) ran += yellowOnCircle(wc, RING_R + BAND_R * k) / 4;
+      return { mid: inner, edge: outer, ran };
+    }
     if (GRAVITY > 0) {
       const upper = (yellowAt(wc, 0.5 - BAND_R * 0.6) + yellowAt(wc, 0.5 - BAND_R * 0.2)) / 2;
       const lower = (yellowAt(wc, 0.5 + BAND_R * 0.6) + yellowAt(wc, 0.5 + BAND_R * 0.9)) / 2;
@@ -110,15 +134,16 @@
     const mid = yellowAt(wc, 0.5);
     return { mid, edge: (yellowAt(wc, 0.5 - BAND_R * 0.95) + yellowAt(wc, 0.5 + BAND_R * 0.95)) / 2 };
   }
-  const MID_LABEL = GRAVITY > 0 ? 'upper half' : 'middle    ';
-  const EDGE_LABEL = GRAVITY > 0 ? 'lower edge' : 'rim       ';
+  const MID_LABEL = RADIAL ? 'inner half' : GRAVITY > 0 ? 'upper half' : 'middle    ';
+  const EDGE_LABEL = RADIAL ? 'outer edge' : GRAVITY > 0 ? 'lower edge' : 'rim       ';
+  const RAN_LABEL = RADIAL ? 'ran out   ' : 'ran below ';
   function showReadouts() {
     for (const wc of both) {
       const h = history.get(wc);
       reads.get(wc).textContent = h.length
         ? MID_LABEL + ' ' + h.map((v) => v.mid.toFixed(3)).join(' → ') +
           '\n' + EDGE_LABEL + ' ' + h.map((v) => v.edge.toFixed(3)).join(' → ') +
-          (GRAVITY > 0 ? '\nran below ' + h.map((v) => v.ran.toFixed(3)).join(' → ') : '')
+          (GRAVITY > 0 ? '\n' + RAN_LABEL + ' ' + h.map((v) => v.ran.toFixed(3)).join(' → ') : '')
         : '';
     }
   }
@@ -152,7 +177,7 @@
       for (const wc of both) setGravity(wc, s);
       $('gravReadout').textContent = `gravityStrength(${s.toFixed(3)})`;
       status(s > 0
-        ? `edgeMode('closed-gravity').gravityDirection('down').gravityStrength(${s.toFixed(3)}) → both sheets`
+        ? `edgeMode('closed-gravity').gravityDirection('${DIRECTION}').gravityStrength(${s.toFixed(3)}) → both sheets`
         : 'gravityStrength(0) → both sheets lie flat');
     });
     $('gravReadout').textContent = `gravityStrength(${GRAVITY.toFixed(3)})`;
@@ -169,7 +194,7 @@
       show();
       status(`runs(${RUNS}) → both sheets — ` + (RUNS
         ? 'free water now flows downhill: loaded strokes drip'
-        : 'water stays put again: wet paint only pools at a stroke\'s lower edge'));
+        : 'water stays put again: wet paint only pools at a stroke\'s ' + (RADIAL ? 'outer' : 'lower') + ' edge'));
     });
   }
   $('dryNow').addEventListener('click', () => {
@@ -209,7 +234,15 @@
   }
   function band(wc, pigment, y) {
     wc.penUp();
-    wc.line(0.12, y, 0.88, y, { pigment, strength: 0.7, nradius: BAND_R });
+    if (RADIAL) {
+      // a ring: one continuous stroke around the centre
+      for (let k = 0; k <= 96; k++) {
+        const a = (2 * Math.PI * k) / 96;
+        wc.stroke(0.5 + RING_R * Math.cos(a), 0.5 + RING_R * Math.sin(a), { pigment, strength: 0.7, nradius: BAND_R });
+      }
+    } else {
+      wc.line(0.12, y, 0.88, y, { pigment, strength: 0.7, nradius: BAND_R });
+    }
     wc.penUp();
   }
   $('auto').addEventListener('click', async () => {
@@ -226,7 +259,9 @@
       else await dryNaturally();
       for (let k = 1; k <= 3; k++) {
         for (const wc of both) band(wc, 'yellow', 0.5);
-        status(`glaze ${k}/3: line(0.12, 0.5, 0.88, 0.5, { pigment: 'yellow' }) → drying naturally…`);
+        status(`glaze ${k}/3: ` + (RADIAL
+          ? `a ring of stroke(nx, ny, { pigment: 'yellow' }) at r = ${RING_R}`
+          : "line(0.12, 0.5, 0.88, 0.5, { pigment: 'yellow' })") + ' → drying naturally…');
         await dryNaturally();
         for (const wc of both) history.get(wc).push(measure(wc));
         showReadouts();
@@ -236,11 +271,11 @@
         wc.line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue', strength: 0.7, nradius: BAND_R });
         wc.penUp();
       }
-      status("line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue' }) across the bands → drying…");
+      status(`line(0.5, 0.18, 0.5, 0.82, { pigment: 'blue' }) across the ${RADIAL ? 'rings' : 'bands'} → drying…`);
       await dryNaturally();
       showReadouts();
       const [m, g] = both.map((wc) => history.get(wc).at(-1));
-      const [mid, edge] = GRAVITY > 0 ? ['upper half', 'lower edge'] : ['middle', 'rim'];
+      const [mid, edge] = RADIAL ? ['inner half', 'outer edge'] : GRAVITY > 0 ? ['upper half', 'lower edge'] : ['middle', 'rim'];
       status(`done — after three glazes: ${mid} ${m.mid.toFixed(3)} / ${edge} ${m.edge.toFixed(3)} yellow on 'mixed', ` +
         `${g.mid.toFixed(3)} / ${g.edge.toFixed(3)} on 'glaze'. Where the blue crosses, the glaze sheet layers it over the dried yellow.`);
     } finally {
@@ -252,5 +287,5 @@
   selectPig('yellow');
   showReadouts();
   status(`ready — engine ${window.Washes.version} · two sheets, one stroke` +
-    (GRAVITY > 0 ? ` · gravity down ${GRAVITY}` : ''));
+    (GRAVITY > 0 ? ` · gravity ${RADIAL ? 'outward' : DIRECTION} ${GRAVITY}` : ''));
 })();
