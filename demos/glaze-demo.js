@@ -4,10 +4,14 @@
 // open straight from disk.
 //
 // Page config, read from <body data-*>:
-//   data-gravity="0.12"  — downward pull on both sheets
+//   data-gravity="0.015" — downward pull on both sheets
 //                          (edgeMode('closed-gravity') · gravityDirection('down')
 //                          · gravityStrength(x)); absent/0 = flat table.
-// Optional controls: #grav (gravityStrength slider) + #gravReadout.
+//   data-runs="1"        — create({ runs: true }): free water flows downhill,
+//                          so loaded strokes drip (needs gravity).
+//   data-waterload="2"   — waterLoad(x) for both sheets (default 1.2).
+// Optional controls: #grav (gravityStrength slider) + #gravReadout,
+// #runsToggle (runs(v) pill).
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -15,13 +19,15 @@
   const status = (m) => { statusEl.textContent = m; };
   const PAPER = '#fdf3ee';
   const GRAVITY = Number(document.body.dataset.gravity || 0);
+  let RUNS = document.body.dataset.runs === '1';
+  const WATER = Number(document.body.dataset.waterload || 1.2);
 
   // Two sheets, identical but for layering. Same seed → identical paper.
   // canvasScale: 1 — brush radii mean exactly the fraction of the side the
   // controls say, at any sheet size (the engine otherwise shrinks brushes
   // on sheets narrower than its 1080 px reference).
   const make = (host, layering) => window.Washes.create($(host), {
-    layering, seed: 7, pointer: false, gpu: false, canvasScale: 1,
+    layering, seed: 7, pointer: false, gpu: false, canvasScale: 1, runs: RUNS,
   });
   const mixed = make('stageMixed', 'mixed');
   const glaze = make('stageGlaze', 'glaze');
@@ -34,9 +40,12 @@
     else wc.gravityStrength(0).edgeMode('closed');
   }
   function setup(wc) {
-    wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03);
+    wc.paperColor(PAPER).paintLoad(1.0).waterLoad(WATER).brushSize(0.03);
     wc.evaporation(Number($('evap').value));
     setGravity(wc, GRAVITY);
+    // a fresh sheet starts damp; with runs on, damp paper runs too — so
+    // start these sheets dry
+    if (RUNS) wc.dry();
   }
   both.forEach(setup);
 
@@ -84,11 +93,19 @@
     for (const nx of [0.4, 0.45, 0.5, 0.55, 0.6]) s += wc.sample(nx, ny).pigment.g;
     return s / 5;
   }
+  // the paint that RAN: mean yellow across the band's width, in the rows
+  // under its lower edge (drips are sparse columns, so this stays small)
+  function yellowBelow(wc) {
+    let s = 0, n = 0;
+    for (const k of [2.2, 3.2, 4.2, 5.2])
+      for (let nx = 0.12; nx <= 0.881; nx += 0.01) { s += wc.sample(nx, 0.5 + BAND_R * k).pigment.g; n++; }
+    return s / n;
+  }
   function measure(wc) {
     if (GRAVITY > 0) {
       const upper = (yellowAt(wc, 0.5 - BAND_R * 0.6) + yellowAt(wc, 0.5 - BAND_R * 0.2)) / 2;
       const lower = (yellowAt(wc, 0.5 + BAND_R * 0.6) + yellowAt(wc, 0.5 + BAND_R * 0.9)) / 2;
-      return { mid: upper, edge: lower };
+      return { mid: upper, edge: lower, ran: yellowBelow(wc) };
     }
     const mid = yellowAt(wc, 0.5);
     return { mid, edge: (yellowAt(wc, 0.5 - BAND_R * 0.95) + yellowAt(wc, 0.5 + BAND_R * 0.95)) / 2 };
@@ -100,7 +117,8 @@
       const h = history.get(wc);
       reads.get(wc).textContent = h.length
         ? MID_LABEL + ' ' + h.map((v) => v.mid.toFixed(3)).join(' → ') +
-          '\n' + EDGE_LABEL + ' ' + h.map((v) => v.edge.toFixed(3)).join(' → ')
+          '\n' + EDGE_LABEL + ' ' + h.map((v) => v.edge.toFixed(3)).join(' → ') +
+          (GRAVITY > 0 ? '\nran below ' + h.map((v) => v.ran.toFixed(3)).join(' → ') : '')
         : '';
     }
   }
@@ -132,12 +150,27 @@
     $('grav').addEventListener('input', (e) => {
       const s = Number(e.target.value);
       for (const wc of both) setGravity(wc, s);
-      $('gravReadout').textContent = `gravityStrength(${s.toFixed(2)})`;
+      $('gravReadout').textContent = `gravityStrength(${s.toFixed(3)})`;
       status(s > 0
-        ? `edgeMode('closed-gravity').gravityDirection('down').gravityStrength(${s.toFixed(2)}) → both sheets`
+        ? `edgeMode('closed-gravity').gravityDirection('down').gravityStrength(${s.toFixed(3)}) → both sheets`
         : 'gravityStrength(0) → both sheets lie flat');
     });
-    $('gravReadout').textContent = `gravityStrength(${GRAVITY.toFixed(2)})`;
+    $('gravReadout').textContent = `gravityStrength(${GRAVITY.toFixed(3)})`;
+  }
+  if ($('runsToggle')) {
+    const show = () => {
+      $('runsToggle').textContent = `runs(${RUNS})`;
+      $('runsToggle').classList.toggle('on', RUNS);
+    };
+    show();
+    $('runsToggle').addEventListener('click', () => {
+      RUNS = !RUNS;
+      for (const wc of both) wc.runs(RUNS);
+      show();
+      status(`runs(${RUNS}) → both sheets — ` + (RUNS
+        ? 'free water now flows downhill: loaded strokes drip'
+        : 'water stays put again: wet paint only pools at a stroke\'s lower edge'));
+    });
   }
   $('dryNow').addEventListener('click', () => {
     for (const wc of both) wc.dry();
@@ -145,7 +178,7 @@
     status('dry() → both sheets: everything wet settles now (on the glaze sheet, into the dried layers)');
   });
   $('clear').addEventListener('click', () => {
-    for (const wc of both) wc.clearPaint();
+    for (const wc of both) { wc.clearPaint(); if (RUNS) wc.dry(); }
     for (const h of history.values()) h.length = 0;
     showReadouts();
     status('clearPaint() → both sheets');
@@ -187,7 +220,10 @@
       for (const wc of both) wc.clearPaint();
       for (const h of history.values()) h.length = 0;
       showReadouts();
-      await dryNaturally();
+      // clearPaint() leaves the fresh sheet damp; with runs on that would
+      // run, so dry it at once — otherwise let it dry naturally
+      if (RUNS) for (const wc of both) wc.dry();
+      else await dryNaturally();
       for (let k = 1; k <= 3; k++) {
         for (const wc of both) band(wc, 'yellow', 0.5);
         status(`glaze ${k}/3: line(0.12, 0.5, 0.88, 0.5, { pigment: 'yellow' }) → drying naturally…`);

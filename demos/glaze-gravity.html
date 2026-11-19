@@ -41,11 +41,11 @@
   @media (max-width:560px){ #pair{ grid-template-columns:1fr; } }
 </style>
 </head>
-<body data-gravity="0.004">
+<body data-gravity="0.015" data-runs="1" data-waterload="2">
 <div id="app">
   <aside id="side">
     <h1>Glazing, hanging — <code class="api">layering</code> + gravity</h1>
-    <p class="sub">The same two sheets, tilted so wet paint slides down. Left keeps every pigment in one deposit — each new glaze re-dissolves the dried paint and carries it to the stroke's lower edge, where it piles up against mixed mode's 1.0 cap. Right is <code class="api">create({ layering: 'glaze' })</code>: fresh paint still slides, but paint that has dried stays where it dried, so glazes build up in place. Every control is labelled with the call it makes.</p>
+    <p class="sub">The same two sheets, hung upright with <code class="api">runs: true</code>: loaded strokes bead along their lower edge and drip down the sheet. Left keeps every pigment in one deposit — each new glaze re-dissolves the dried paint, and the drips carry it away. Right is <code class="api">create({ layering: 'glaze' })</code>: the new glaze still drips, but paint that has dried stays where it dried, so glazes build up in place. Every control is labelled with the call it makes.</p>
 
     <div class="grp">
       <div class="lab">Brush — mirrored to both · <code class="api">stroke(nx, ny, { pigment })</code></div>
@@ -60,9 +60,12 @@
 
     <div class="grp">
       <div class="lab">Tilt — <code class="api">edgeMode('closed-gravity') · gravityDirection('down')</code></div>
-      <input type="range" id="grav" min="0" max="0.03" step="0.001" value="0.004">
-      <div class="mini" id="gravReadout">gravityStrength(0.004)</div>
-      <div class="mini">How hard wet paint is pulled down both sheets — a gentle tilt goes a long way (past ~0.015 a stroke empties into its lower edge). <code class="api">closed-gravity</code> keeps the paint on the sheet. 0 lays the sheets flat. Water itself doesn't flow in this engine, so on dry paper a stroke can't run past its own wet footprint: its paint slides to the stroke's lower edge and pools there.</div>
+      <input type="range" id="grav" min="0" max="0.03" step="0.001" value="0.015">
+      <div class="mini" id="gravReadout">gravityStrength(0.015)</div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="runsToggle">runs(true)</button>
+      </div>
+      <div class="mini">How hard wet paint is pulled down both sheets; steeper also means faster runs. With <code class="api">runs(true)</code> (<code class="api">create({ runs: true })</code>) free water flows downhill: a loaded stroke beads along its lower edge and drips, leaving pigment trails. With <code class="api">runs(false)</code> water stays put and paint only slides to the stroke's lower edge. <code class="api">closed-gravity</code> keeps everything on the sheet; 0 lays the sheets flat.</div>
     </div>
 
     <div class="grp">
@@ -74,8 +77,8 @@
 
     <div class="grp">
       <div class="lab">Drying — <code class="api">evaporation(mult) · dry()</code></div>
-      <input type="range" id="evap" min="1" max="30" step="0.5" value="12">
-      <div class="mini" id="evapReadout">evaporation(12)</div>
+      <input type="range" id="evap" min="1" max="30" step="0.5" value="8">
+      <div class="mini" id="evapReadout">evaporation(8)</div>
       <div class="row" style="margin-top:8px;">
         <button class="pill" id="dryNow">dry()</button>
         <button class="pill" id="clear">clearPaint()</button>
@@ -87,7 +90,7 @@
       <div class="row">
         <button class="pill" id="auto">Three yellow glazes + blue</button>
       </div>
-      <div class="mini">Paints a yellow band and lets it dry naturally (<code class="api">run('until-dry')</code>), three times, then a blue stroke down across them. Under each sheet: the yellow in the band's upper half and at its lower edge after every glaze, read back with <code class="api">sample(nx, ny)</code>.</div>
+      <div class="mini">Paints a yellow band and lets it dry naturally (<code class="api">run('until-dry')</code>), three times, then a blue stroke down across them. Under each sheet: the yellow in the band's upper half, at its lower edge, and in the drips below it after every glaze, read back with <code class="api">sample(nx, ny)</code>.</div>
     </div>
 
     <div class="grp">
