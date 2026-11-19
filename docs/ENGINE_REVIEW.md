@@ -13,7 +13,7 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > drying speed), each band holds up to 1.0 per pigment (two glazes stack to
 > 2.0; a 4.0 cap stacked wash rims into hard dark edges), and render stacks the
 > bands as KM layers. Mixed mode bit-exact (all 252 pre-existing harness
-> checks unchanged; 296 total with the new `glaze` and `runs` patterns). Saved state
+> checks unchanged; 300 total with the new `glaze` and `runs` patterns). Saved state
 > "washes-state@2" for glaze paintings; worker carries the bands bit-exactly;
 > GPU sim + WebGL render ported (settle + band-scrub shaders) — proven by a
 > GLSL-transliteration ≡ CPU parity test, **unvalidated in a browser**
@@ -28,8 +28,9 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > falls back). Demos: `demos/glaze-gravity.html`, `demos/glaze-outward.html`. Found + fixed en route: `clearPaint()` left
 > the glaze bands (old image came back), and runs pooling in the edge ring
 > never dried (diffusion reads that ring but never updates it). **Next:**
-> browser QA of both demos + the GPU glaze run; tune `FIXED_LIFT` (scrub)
-> and the RUN_* constants (drip spacing/length) by eye.
+> browser QA of the demos + the GPU glaze run; tune the scrub constants
+> (`GLAZE_SCRUB`/`GLAZE_PICKUP`/`GLAZE_STAIN`) and the RUN_* constants (drip
+> spacing/length) by eye.
 >
 > **Status (2026-07-12, branch `engine-review-p0` → engine 1.13.0):**
 > **P0 executed.** ✅ #1 shrinkActiveRect wired (criterion refined: wet-aware,

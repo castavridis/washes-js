@@ -77,8 +77,14 @@ export interface GpuSimParams {
   layering?: 'mixed' | 'glaze';
   /** Per-pigment re-wet release share r_k = reactivation · liftability. */
   pigReactK?: [number, number, number];
-  /** Per-pigment dried-band scrub factor FIXED_LIFT · liftability. */
+  /** Per-pigment dried-band lift factor FIXED_LIFT · liftability (the lift brush). */
   pigFixedLiftK?: [number, number, number];
+  /** Per-pigment water-brush scrub factor GLAZE_SCRUB · (SCRUB_FLOOR + (1 − SCRUB_FLOOR) · liftability). */
+  pigScrubK?: [number, number, number];
+  /** Share of what the water brush loosens that leaves with the brush (GLAZE_PICKUP). */
+  glazePickup?: number;
+  /** A thin dried film clings: the scrub rate × t / (t + glazeStain). */
+  glazeStain?: number;
   /** A settling wash must carry ≥ this × the top band to become the new top. */
   glazeShiftRatio?: number;
   /** A settling wash below this total merges into the top band. */

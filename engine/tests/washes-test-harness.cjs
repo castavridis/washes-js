@@ -1086,9 +1086,43 @@ function runGlaze(libPath) {
         retained: wc._debug_chan(YELLOW, ...BOX) / m0,
       };
     }
-    console.log(`  scrub: one water pass suspends ${(100 * res.glaze.suspended).toFixed(1)}% of the dried band; retained after re-dry — mixed ${(100 * res.mixed.retained).toFixed(1)}%  glaze ${(100 * res.glaze.retained).toFixed(1)}%`);
+    console.log(`  scrub: one water pass loosens ${(100 * res.glaze.suspended).toFixed(1)}% of the dried band; retained after re-dry — mixed ${(100 * res.mixed.retained).toFixed(1)}%  glaze ${(100 * res.glaze.retained).toFixed(1)}%`);
     check(res.glaze.suspended > 0.02, 'glaze scrub: the water brush still lifts dried paint');
     check(res.glaze.retained > res.mixed.retained, 'glaze scrub: dried paint resists more than mixed');
+  }
+
+  // --- repeated scrubbing: pass after pass of the water brush lifts dried
+  // paint down to a faint trace. The brush carries most of what it loosens
+  // away (instead of churning it into a rim), staining pigments lift more
+  // slowly, and the last thin film clings.
+  {
+    const res = {};
+    for (const pig of [YELLOW, ROSE]) {
+      const wc = make('glaze', 7.5);
+      dryNaturally(wc);
+      band(wc, pig, R, 0.5);
+      dryNaturally(wc);
+      const CORE = [Math.round(GW * 0.35), CY - 1, Math.round(GW * 0.65), CY + 1];
+      const m0 = wc._debug_chan(pig, ...CORE);
+      const left = [];
+      for (let p = 1; p <= 20; p++) {
+        const xs = [];
+        for (let x = Math.round(GW * 0.3); x <= Math.round(GW * 0.7); x += 2) xs.push(x);
+        if (p % 2 === 0) xs.reverse();
+        for (const x of xs) wc.paintAt(x, CY, R + 2, WATER, 0.8);
+        wc._debug_simStep(10);
+        if (p === 1 || p === 10 || p === 20) left.push(wc._debug_chan(pig, ...CORE) / m0);
+      }
+      dryNaturally(wc);
+      left.push(wc._debug_chan(pig, ...CORE) / m0);
+      res[pig] = left;
+    }
+    const f = (a) => a.map((v) => (100 * v).toFixed(0) + '%').join(' → ');
+    console.log(`  scrub passes 1 / 10 / 20 / re-dried, paint left under the brush: yellow ${f(res[YELLOW])} · rose ${f(res[ROSE])}`);
+    check(res[YELLOW][3] < 0.2, 'glaze scrub: 20 water passes lift dried yellow to a faint trace');
+    check(res[ROSE][3] < 0.3, 'glaze scrub: a staining pigment lifts too, more slowly');
+    check(res[YELLOW][0] > 0.8, 'glaze scrub: one pass lifts only a little');
+    check(res[YELLOW][3] > 0.02 && res[ROSE][3] > res[YELLOW][3], 'glaze scrub: a trace stays, more of the staining pigment');
   }
 
   // --- cap: settling (evaporate on a still field, and dry()) conserves
@@ -1282,6 +1316,15 @@ const RUNS_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
       }
       return { paint, drips };
     },
+    _debug_runs_cover(k, y, th) {
+      // the share of row y (across the band's width) that is painted
+      let on = 0, n = 0;
+      for (let x = Math.round(GW * 0.12); x <= Math.round(GW * 0.88); x++) {
+        if (g[k][y * GW + x] + d[k][y * GW + x] > th) on++;
+        n++;
+      }
+      return on / n;
+    },
     _debug_runs_maskRow(y0, y1) {
       for (let y = y0; y <= y1; y++) for (let x = 0; x < GW; x++) mask[y * GW + x] = 1;
       maskActive = true;
@@ -1348,12 +1391,13 @@ function runRuns(libPath) {
     stroke(wc);
     dryNaturally(wc);
     const yProbe = Math.round(GH / 2 + 10 + 22); // ~22 rows under the stroke's lower edge
-    below[runs] = { paint: wc._debug_runs_paint(YELLOW, yProbe), drips: wc._debug_runs_drips(YELLOW, yProbe, 0.05) };
+    below[runs] = { paint: wc._debug_runs_paint(YELLOW, yProbe), drips: wc._debug_runs_drips(YELLOW, yProbe, 0.05),
+      cover: wc._debug_runs_cover(YELLOW, yProbe, 0.05) };
   }
-  console.log(`  22 rows under the stroke: runs off paint ${below[false].paint.toFixed(3)} (${below[false].drips} drips) · runs on ${below[true].paint.toFixed(3)} (${below[true].drips} drips)`);
+  console.log(`  22 rows under the stroke: runs off paint ${below[false].paint.toFixed(3)} (${below[false].drips} drips) · runs on ${below[true].paint.toFixed(3)} (${below[true].drips} drips covering ${(100 * below[true].cover).toFixed(0)}% of the row)`);
   check(below[false].paint === 0, 'runs off: gravity only pools paint at the stroke (nothing below)');
   check(below[true].paint > 0.02, 'runs on: paint runs well below the stroke');
-  check(below[true].drips >= 6, 'runs on: it runs as separate drips, not a sheet');
+  check(below[true].drips >= 4 && below[true].cover < 0.4, 'runs on: it runs as separate drips, not a sheet');
 
   // --- masks are waterproof: a masked strip stops the drips
   {

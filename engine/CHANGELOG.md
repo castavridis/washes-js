@@ -46,9 +46,17 @@ Measured headless (the harness `glaze` pattern, natural drying):
     the fresh wash. Blue over yellow now differs from yellow over blue,
     and neither matches the wet mix. A cell with one layer renders
     byte-identically to mixed mode.
-  - Scrubbing still works. The water brush, `rewet()`, `flood()`, `lift()`
-    and the splash lift move dried paint at half the fresh rate ×
-    liftability; the lift brush blots it; the paper brush erases it.
+  - **Scrubbing lifts dried paint, pass by pass, down to a faint
+    trace.** Each water-brush stamp loosens dried paint at 1.2 × the
+    fresh rate × a scrub liftability (0.7 + 0.3 × liftability, so a
+    staining pigment lifts more slowly, not never). The brush carries
+    70% of what it loosens away, and picks up some of the paint already
+    suspended under it. So repeated passes take paint off the sheet
+    instead of churning it into a rim. The last thin film clings to the
+    fibres: the rate scales by t / (t + 0.015) for a dried total t.
+    `rewet()`, `flood()`, `lift()` and the splash lift loosen dried paint
+    at half the fresh rate × liftability, without a pickup. The lift
+    brush blots it; the paper brush erases it.
   - Switching modes folds the painting. → 'glaze' turns already-dry
     deposit into the top band, and wet cells keep theirs as fresh paint.
     → 'mixed' merges the bands back under the 1.0 cap, with a console
@@ -65,8 +73,16 @@ Measured headless (the harness `glaze` pattern, natural drying):
     paper keeps (0.12 per cell, varied by the paper texture). Transport
     is donor-cell and mass-conserving, capped at 1.0 per receiving cell.
   - **A stroke's downhill edge is pinned against dry paper.** It holds
-    until the paper below is nearly as wet as the edge itself (97%), so
-    the damp fringe that spreads ahead of a wet edge doesn't unpin it.
+    until the paper below holds 85% of the edge's water. Lower, the damp
+    fringe that spreads ahead of a full edge unpins it, and the edge
+    creeps down a row every few steps. Higher, cells inside a stroke
+    whose lower neighbour is slightly drier count as edges, and their
+    water shears sideways into hard-edged slanted blocks.
+  - **Pools settle into smooth ramps.** Ordinary flow stops once the
+    cell below holds more than this cell + 0.15. Without that, water
+    filled the bottom of a stroke cell by cell into saturated slugs with
+    hard tops, and their tide lines showed in the pigment as squiggles
+    and angular shapes while the paint was wet.
   - **Runs depend on the volume of water pushed against the edge.**
     Every cell carries a *load*: its own free water plus all the free
     water uphill of it that presses on it. Along the edge (the line across
@@ -128,18 +144,20 @@ Measured headless (the harness `glaze` pattern, natural drying):
 - **Runs, measured** (harness `runs` pattern, 216×216 grid, gravity
   0.02, natural drying):
   - 22 rows under a loaded yellow stroke, runs off leave 0 paint; runs on
-    leave 0.057 mean yellow, crossing as 6 separate drips.
-  - By water load, 22 rows under the stroke: waterLoad 0.3 → 0.002
-    (1 drip), 0.45 → 0.034 (4), 2 → 0.057 (6). The brush caps each cell
+    leave 0.074 mean yellow, crossing as 5 separate drips that cover 22%
+    of the row.
+  - By water load, 22 rows under the stroke: waterLoad 0.3 → 0.000
+    (0 drips), 0.45 → 0.006 (3), 2 → 0.074 (5). The brush caps each cell
     at 1.0, so above about 0.6 extra load mostly widens the saturated
     body behind the edge.
-  - A ring under outward gravity drips at 29°, 69°, 116°, 158°, 198°,
-    241°, 291° and 332°: placed by where the water gathered, none on an
-    axis or diagonal. Inward gravity runs toward the centre.
-  - One pass conserves water (Δ −4e-7) and pigment (Δ 4e-7), compass or
+  - A ring under outward gravity drips at 29°, 71°, 117°, 159°, 201°,
+    230°, 246°, 290° and 331°: placed by where the water gathered, not
+    locked to the axes or diagonals. Inward gravity runs toward the
+    centre.
+  - One pass conserves water (Δ −8e-6) and pigment (Δ −3e-7), compass or
     radial. A flat sheet with runs on is byte-identical to runs off. Near
-    a closed bottom edge 41.6% of the water is left after 150 steps,
-    versus 31.0% with the edge open.
+    a closed bottom edge 41.1% of the water is left after 150 steps,
+    versus 32.4% with the edge open.
 - **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
   stroke, in the lab format (every control labelled with its call). An
   Auto demo paints three yellow glazes and then a blue stroke across,
@@ -163,8 +181,10 @@ Measured (harness `glaze` pattern, 192×144 grid, natural drying):
 | four yellow glazes, band middle per cell | 0.109 → 0.179 → 0.225 → 0.254 (×2.34) | 0.109 → 0.215 → 0.322 → 0.428 (×3.95) |
 | a d + g = 1.7 wash settles to, per cell; then a second one | 1.0; 1.0 | 1.0; 2.0 |
 | loss when a wash under the cap settles | ~3e-8 | ~3e-8 (float32 rounding) |
-| one water-brush pass over dried yellow | — | suspends 4.9% (scrub works) |
-| kept after that scrub + re-dry | 50.6% | 95.2% |
+| one water-brush pass over dried yellow | — | loosens 10.2% |
+| kept after that scrub + re-dry | 50.6% | 89.0% |
+| left under the brush after 1 / 10 / 20 water passes, yellow | — | 89% / 27% / 12% |
+| the same, Quinacridone Rose (staining 5.5) | — | 92% / 39% / 19% |
 
 The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
 0.421 with the rim growing 0.029 → 0.185 in mixed mode, versus
@@ -221,7 +241,7 @@ rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
 - A glaze thinner than the shift ratio (about 8% of the top band at the
   default reactivation) merges into the top band, so its colour can
   shift slightly when it dries from layered to mixed.
-- **Runs cost about 3.4 ms per sim step** on the 216×216 grid with a
+- **Runs cost about 3.5 ms per sim step** on the 216×216 grid with a
   loaded band running (2.1 ms for the first, fixed-column version of this
   release), on top of about 1.2 ms for the rest of the step; nothing when
   runs are off. Most of it is the per-cell scan, which runs once per

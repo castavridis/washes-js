@@ -55,6 +55,7 @@ export function createSimCore(env) {
     _glaze = false, _reactivation = 0.05,
     _gL0 = 1, _gL1 = 1, _gL2 = 1,      // liftability L_k ∈ [0,1]
     _gR0 = 0, _gR1 = 0, _gR2 = 0,      // re-wet release fraction r_k
+    _gS0 = 0, _gS1 = 0, _gS2 = 0,      // water-brush scrub factor s_k
     _gShiftRatio = 0.08;
   function _refreshLive() {
     const s = env.live();
@@ -104,12 +105,31 @@ export function createSimCore(env) {
   //                      The live ratio is max(this, 1.5·r/(1−r)) so a
   //                      clear-water re-wet (which only re-deposits r·top)
   //                      can never shift the order.
-  //   FIXED_LIFT       — dried paint scrubs at this fraction of the fresh
-  //                      rate (× liftability).
+  //   FIXED_LIFT       — the re-wetting verbs (rewet, flood, lift, the
+  //                      splash lift) loosen dried paint at this fraction
+  //                      of the fresh rate (× liftability).
+  //   GLAZE_SCRUB      — the WATER BRUSH loosens dried paint at this
+  //                      fraction of the fresh rate × the scrub
+  //                      liftability SCRUB_FLOOR + (1 − SCRUB_FLOOR)·L, so a
+  //                      staining pigment lifts more slowly, not never (the
+  //                      default Rose and Cerulean have L ≈ 0.2, set by how
+  //                      they behave while wet).
+  //   GLAZE_PICKUP     — share of what a water stamp loosens that leaves
+  //                      with the brush (the rest suspends); the stamp also
+  //                      picks up GLAZE_PICKUP × its lift fraction of the
+  //                      pigment already suspended. So repeated passes
+  //                      carry paint away instead of churning it into a rim.
+  //   GLAZE_STAIN      — the last thin film clings to the fibres: the scrub
+  //                      rate scales by t/(t + GLAZE_STAIN) for a dried
+  //                      total t, so scrubbing slows to a faint ghost.
   const FIXED_MAX = 1.0;
   const GLAZE_MIN_LAYER = 0.004;
   const GLAZE_SHIFT_MIN = 0.08;
   const FIXED_LIFT = 0.5;
+  const GLAZE_SCRUB = 1.2;
+  const SCRUB_FLOOR = 0.7;
+  const GLAZE_PICKUP = 0.7;
+  const GLAZE_STAIN = 0.015;
 
   // ============================================================
   // RUNS (v2.4) — opt-in `runs: true`: water flows downhill
@@ -130,10 +150,17 @@ export function createSimCore(env) {
   //                tilted sheet runs); RUN_HOLD is the trail a drip leaves.
   //   The front    a cell whose downhill neighbour(s) hold less water
   //                (< max(RUN_BODY, RUN_PIN·w)) is a wet edge facing dry
-  //                paper, and surface tension pins it there. RUN_PIN is
-  //                close to 1 so the damp fringe that capillary spread
-  //                pushes ahead of a full edge doesn't unpin it (a lower
-  //                pin let edges creep down a row every few steps).
+  //                paper, and surface tension pins it there. RUN_PIN
+  //                trades two artefacts: lower, and the damp fringe that
+  //                capillary spread pushes ahead of a full edge unpins it
+  //                (the edge creeps down a row every few steps); higher,
+  //                and cells INSIDE a stroke whose downhill neighbour is a
+  //                little drier count as fronts, so their water drifts
+  //                sideways and shears into hard-edged slanted blocks.
+  //   Head         ordinary flow stops once the cell below holds more
+  //                than this cell + RUN_HEAD, so a pool settles into a
+  //                smooth ramp instead of saturated slugs with hard tops
+  //                (whose tide lines showed in the pigment while wet).
   //   Load         every cell's free water plus the load of its uphill
   //                neighbour(s): what presses on a cell at the edge is the
   //                whole contiguous column of free water behind it.
@@ -189,7 +216,8 @@ export function createSimCore(env) {
   const RUN_SPEED_MAX = 0.85;
   const RUN_WET_MAX = 1.0;
   const RUN_BODY = 0.3;
-  const RUN_PIN = 0.97;
+  const RUN_PIN = 0.85;
+  const RUN_HEAD = 0.15;
   const RUN_LATERAL = 0.5;
   const RUN_GATHER = 8;
   const RUN_BEAD_VOL = 30;
@@ -226,6 +254,9 @@ export function createSimCore(env) {
     _gL1 = _liftabilityOf(PIGMENTS[1]);
     _gL2 = _liftabilityOf(PIGMENTS[2]);
     _gR0 = r * _gL0; _gR1 = r * _gL1; _gR2 = r * _gL2;
+    _gS0 = GLAZE_SCRUB * (SCRUB_FLOOR + (1 - SCRUB_FLOOR) * _gL0);
+    _gS1 = GLAZE_SCRUB * (SCRUB_FLOOR + (1 - SCRUB_FLOOR) * _gL1);
+    _gS2 = GLAZE_SCRUB * (SCRUB_FLOOR + (1 - SCRUB_FLOOR) * _gL2);
     let rMax = _gR0 > _gR1 ? _gR0 : _gR1;
     if (_gR2 > rMax) rMax = _gR2;
     const derived = rMax >= 0.999 ? Infinity : (1.5 * rMax) / (1 - rMax);
@@ -317,6 +348,43 @@ export function createSimCore(env) {
         base[i] = nb > 0 ? nb : 0;
       }
       gk[i] += amt;
+    }
+  }
+
+  // The water brush over glaze paint (one stamp, lift fraction frac): the
+  // brush first picks up GLAZE_PICKUP·frac of the pigment already
+  // suspended, then loosens frac·s_k·t/(t + GLAZE_STAIN) of the dried
+  // bands (top first); GLAZE_PICKUP of that leaves with the brush and the
+  // rest suspends, within g's room (what can't fit stays dried).
+  function scrubFixedCell(i, frac) {
+    if (!(frac > 0)) return;
+    let pk = GLAZE_PICKUP * frac;
+    if (pk > 1) pk = 1;
+    for (let k = 0; k < 3; k++) {
+      const gk = g[k];
+      gk[i] -= gk[i] * pk;
+      let fr = frac * (k === 0 ? _gS0 : k === 1 ? _gS1 : _gS2);
+      if (!(fr > 0)) continue;
+      if (fr > 1) fr = 1;
+      const top = ft[k], base = fb[k];
+      const t = top[i], b = base[i], tot = t + b;
+      if (!(tot > 0)) continue;
+      let amt = tot * fr * (tot / (tot + GLAZE_STAIN));
+      let keep = amt * (1 - GLAZE_PICKUP);
+      const room = MAX_PIGMENT - gk[i];
+      if (keep > room) {
+        keep = room > 0 ? room : 0;
+        amt = keep / (1 - GLAZE_PICKUP);
+      }
+      if (!(amt > 0)) continue;
+      if (amt <= t) {
+        top[i] = t - amt;
+      } else {
+        top[i] = 0;
+        const nb = b - (amt - t);
+        base[i] = nb > 0 ? nb : 0;
+      }
+      gk[i] += keep;
     }
   }
 
@@ -2277,6 +2345,14 @@ export function createSimCore(env) {
             }
             const j = ny * GW + nx;
             if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+            // ordinary flow stops once the cell below is fuller than this
+            // one by more than the head gravity sustains, so a pool on a
+            // slope settles into a smooth ramp, not a saturated slug with
+            // a hard top edge (heads and beads fall into drier cells)
+            if (!one) {
+              const cap = w - wt[j] + RUN_HEAD;
+              if (amt > cap) amt = cap;
+            }
             // room as of NOW, so several donors (uphill + sideways) can
             // never fill a cell past RUN_WET_MAX
             const room = RUN_WET_MAX - wet[j];
@@ -2442,9 +2518,9 @@ export function createSimCore(env) {
               const nv = g[k][i] + lift;
               g[k][i] = nv > MAX_PIGMENT ? MAX_PIGMENT : nv;
             }
-            // v2.4 — glaze: the water brush also scrubs dried bands, at
-            // FIXED_LIFT × liftability of the fresh rate.
-            if (_glaze) liftFixedCell(i, liftFrac);
+            // v2.4 — glaze: the water brush also scrubs the dried bands,
+            // and carries most of what it loosens away (scrubFixedCell).
+            if (_glaze) scrubFixedCell(i, liftFrac);
           }
         }
       }
@@ -2652,5 +2728,6 @@ export function createSimCore(env) {
     }),
     settleGlazeCell, liftFixedCell, removeFixedCell, takeSettledRect,
     FIXED_MAX, GLAZE_MIN_LAYER, GLAZE_SHIFT_MIN, FIXED_LIFT,
+    GLAZE_SCRUB, SCRUB_FLOOR, GLAZE_PICKUP, GLAZE_STAIN, scrubFixedCell, scrubFactors: () => [_gS0, _gS1, _gS2],
   };
 }

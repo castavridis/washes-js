@@ -50,8 +50,14 @@ const SETTLE_ANCHORS = [
 const BRUSH_ANCHORS = [
   'if (maskVal > 0.1) break;',
   'float liftGain = min(1.0, 0.18 * params.y / 0.55);',
-  'vec3 fr = min(vec3(f2 * liftGain) * u_fixedLiftK, vec3(1.0));',
-  'amt = min(amt, max(vec3(u_maxPigment) - g, vec3(0.0)));',
+  'float pk = min(u_pickup * frac, 1.0);',
+  'g -= g * pk;',
+  'vec3 fr = min(vec3(frac) * u_scrubK, vec3(1.0));',
+  'vec3 amt = tot * fr * (tot / (tot + vec3(u_stain)));',
+  'vec3 keep = amt * (1.0 - u_pickup);',
+  'vec3 room = max(vec3(u_maxPigment) - g, vec3(0.0));',
+  'amt = mix(amt, room / (1.0 - u_pickup), over);',
+  'g += keep;',
   'vec3 fromTop = min(amt, top);',
   'base = max(base - (amt - fromTop), vec3(0.0));',
   'vec3 fr = min(vec3(0.22 * f2) * u_fixedLiftK, vec3(1.0));',
@@ -107,13 +113,21 @@ function gpuBrush(cell, st, U) {
   const f2 = f32(falloff * falloff);
   if (st.brushType === 1) {
     const liftGain = f32(Math.min(1, (0.18 * st.wetAmount) / 0.55));
-    const fr = vmin(vmul([f32(f2 * liftGain), f32(f2 * liftGain), f32(f2 * liftGain)], U.fixedLiftK), 1);
-    let amt = vmul(vadd(top, base), fr);
-    amt = vmin(amt, vmax(vsub([1, 1, 1], g), 0));
+    const frac = f32(f2 * liftGain);
+    const pk = f32(Math.min(f32(U.pickup * frac), 1));
+    g = vsub(g, vmul(g, pk));
+    const fr = vmin(vmul([frac, frac, frac], U.scrubK), 1);
+    const tot = vadd(top, base);
+    let amt = vmul(vmul(tot, fr), tot.map((t) => f32(t / f32(t + U.stain))));
+    let keep = vmul(amt, f32(1 - U.pickup));
+    const room = vmax(vsub([1, 1, 1], g), 0);
+    for (let k = 0; k < 3; k++) {
+      if (keep[k] > room[k]) { keep[k] = room[k]; amt[k] = f32(room[k] / f32(1 - U.pickup)); }
+    }
     const fromTop = vmin(amt, top);
     top = vsub(top, fromTop);
     base = vmax(vsub(base, vsub(amt, fromTop)), 0);
-    g = vadd(g, amt);
+    g = vadd(g, keep);
   } else if (st.brushType === 2) {
     const fr = vmin(vmul([f32(0.22 * f2), f32(0.22 * f2), f32(0.22 * f2)], U.fixedLiftK), 1);
     const amt = vmul(vadd(top, base), fr);
@@ -166,6 +180,9 @@ const U = {
   reactK: P.release, shiftRatio: P.shiftRatio,
   minLayer: core.GLAZE_MIN_LAYER, fixedMax: core.FIXED_MAX,
   fixedLiftK: P.liftability.map((L) => core.FIXED_LIFT * L),
+  scrubK: P.liftability.map((L) => core.GLAZE_SCRUB * (core.SCRUB_FLOOR + (1 - core.SCRUB_FLOOR) * L)),
+  pickup: core.GLAZE_PICKUP,
+  stain: core.GLAZE_STAIN,
 };
 
 function mulberry32(a) {

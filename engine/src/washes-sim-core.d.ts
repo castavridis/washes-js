@@ -172,6 +172,17 @@ export interface SimCore {
   readonly GLAZE_MIN_LAYER: number;
   readonly GLAZE_SHIFT_MIN: number;
   readonly FIXED_LIFT: number;
+  /** The water brush over glaze paint at one cell (one stamp, lift fraction
+   *  frac): picks up GLAZE_PICKUP·frac of the suspended pigment, loosens
+   *  frac·s_k·t/(t + GLAZE_STAIN) of the dried bands, and carries
+   *  GLAZE_PICKUP of that away (the rest suspends). */
+  scrubFixedCell(i: number, frac: number): void;
+  /** Per-pigment scrub factors s_k = GLAZE_SCRUB·(SCRUB_FLOOR + (1 − SCRUB_FLOOR)·L_k). */
+  scrubFactors(): number[];
+  readonly GLAZE_SCRUB: number;
+  readonly SCRUB_FLOOR: number;
+  readonly GLAZE_PICKUP: number;
+  readonly GLAZE_STAIN: number;
 
   // ---- v2.4 runs ----
   /** One runs step: computes the water load, then 1 + gravityStrength /
