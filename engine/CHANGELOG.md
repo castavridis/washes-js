@@ -95,12 +95,19 @@ Measured headless (the harness `glaze` pattern, natural drying):
     peak alike, so the peak stays put) until its stretch drops below a
     bead's volume. Drips form where the water gathered, at irregular
     spacing; they run in pulses and leave pigment trails.
+  - **Runs flow to eight neighbours, not four.** Water splits between
+    the two of the eight neighbours either side of the gravity direction,
+    weighted so the mean step points exactly along it. With only the
+    four edge neighbours, a front at 30° advanced in coarse
+    two-across-one-down stairs and a ring's rim faceted into an octagon.
+    Flow with one wet and one dry downhill neighbour takes the wet one.
   - **Drip heads run straight at any angle.** A head (a wet patch at
     most about 2.5 reference-scale cells wide along the edge) keeps
     running while it has a little water to spare, and moves whole into
-    one downhill neighbour, picked by a fixed per-cell hash weighted by
-    the gravity direction. Flow with one wet and one dry downhill
-    neighbour takes the wet one.
+    the one of its two downhill cells nearer the straight line along
+    gravity through a point six cells back up its own trail. That draws
+    a digital line step by step, correcting any drift, with no stored
+    state. A per-cell random pick made drips wander into frayed threads.
   - **Any gravity direction**: compass, angle, vector, `'radial'`
     (outward from the centre) and `'radial-in'`. Radial recomputes the
     direction per cell, as `updateVelocity` does.
@@ -150,9 +157,9 @@ Measured headless (the harness `glaze` pattern, natural drying):
     (0 drips), 0.45 → 0.006 (3), 2 → 0.074 (5). The brush caps each cell
     at 1.0, so above about 0.6 extra load mostly widens the saturated
     body behind the edge.
-  - A ring under outward gravity drips at 29°, 71°, 117°, 159°, 201°,
-    230°, 246°, 290° and 331°: placed by where the water gathered, not
-    locked to the axes or diagonals. Inward gravity runs toward the
+  - A ring under outward gravity drips at 25°, 66°, 111°, 158°, 201°,
+    248°, 283°, 300° and 334°: placed by where the water gathered, none
+    on an axis or diagonal. Inward gravity runs toward the
     centre.
   - One pass conserves water (Δ −8e-6) and pigment (Δ −3e-7), compass or
     radial. A flat sheet with runs on is byte-identical to runs off. Near
@@ -241,10 +248,10 @@ rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
 - A glaze thinner than the shift ratio (about 8% of the top band at the
   default reactivation) merges into the top band, so its colour can
   shift slightly when it dries from layered to mixed.
-- **Runs cost about 3.5 ms per sim step** on the 216×216 grid with a
-  loaded band running (2.1 ms for the first, fixed-column version of this
-  release), on top of about 1.2 ms for the rest of the step; nothing when
-  runs are off. Most of it is the per-cell scan, which runs once per
+- **Runs cost about 3.1 ms per sim step** on the 216×216 grid with a
+  loaded band running, and about 5.2 ms under radial gravity (2.1 ms for
+  the first, fixed-column version of this release), on top of about
+  1.2 ms for the rest of the step; nothing when runs are off. Most of it is the per-cell scan, which runs once per
   substep (4 at gravityStrength 0.02).
 - **An edge at an angle to gravity drains along itself.** A horizontal
   band under gravity 30° off vertical runs its water to the low end and
@@ -276,6 +283,12 @@ rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
   the same strokes laid flat (mixed), and 1,337 vs 3,421 (glaze). Not
   changed here: it alters mixed-mode output, so it needs its own
   golden-regenerating fix and browser QA.
+- **Wet edges still step by a cell on slants, with or without runs.**
+  A wet edge packs its pigment into the last cell or two of the wet area,
+  so on a slanted or curved edge the boundary steps one cell at a time
+  until the pigment spreads. That is the engine's own edge (runs off
+  shows the same) and is not changed here. Softening it would change
+  mixed-mode output and its goldens.
 - **Rims are unchanged; the band cap trims them.** How strongly a wash
   pulls its paint to its edge is shared with mixed mode and untouched
   here. Measured uncapped (4.0) on the three demo glazes: the rim was 23×

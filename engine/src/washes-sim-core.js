@@ -188,13 +188,19 @@ export function createSimCore(env) {
   //                RUN_TIP_W reference-scale cells wide is a drip's head
   //                (or a lone bead): it keeps running while it has
   //                RUN_BEAD_TIP to spare.
+  //   Receivers    flow goes to the two of the EIGHT neighbours either
+  //                side of the gravity direction, weighted so the mean step
+  //                points exactly along it (four neighbours made a front at
+  //                30° advance in coarse stairs, and rings facet into
+  //                octagons). Flow that has a wet and a dry downhill
+  //                neighbour takes the wet one: running water follows wet
+  //                paper.
   //   One path     a drip's head and a released bead move whole into ONE
-  //                downhill neighbour, picked by a fixed per-cell hash
-  //                weighted by the direction's split, so drips run along
-  //                the gravity direction at any angle (with a slight
-  //                wander) instead of fanning out and stalling off-axis.
-  //                Flow that has a wet and a dry downhill neighbour takes
-  //                the wet one: running water follows wet paper.
+  //                of the two: the one nearer the straight line along
+  //                gravity through a point RUN_LOOKBACK cells back up its
+  //                own wet trail — a digital line drawn step by step, no
+  //                stored state — so drips run straight at any angle
+  //                instead of wandering into frayed threads.
   //   Direction    compass and vector gravity use one direction; radial
   //                ('radial' outward, 'radial-in' inward) recomputes it per
   //                cell from the sheet's centre, like updateVelocity does.
@@ -218,6 +224,7 @@ export function createSimCore(env) {
   const RUN_BODY = 0.3;
   const RUN_PIN = 0.85;
   const RUN_HEAD = 0.15;
+  const RUN_LOOKBACK = 6;
   const RUN_LATERAL = 0.5;
   const RUN_GATHER = 8;
   const RUN_BEAD_VOL = 30;
@@ -2044,6 +2051,61 @@ export function createSimCore(env) {
       for (let k = 1; k <= R2; k++) { sum += fr[k + R2] - fr[k - 1]; S[k] = sum; }
     }
 
+    // Runs flow to the two of the EIGHT neighbours either side of the
+    // gravity direction (A = the nearer-clockwise of the pair), weighted so
+    // the mean step points exactly along it. With only the four edge
+    // neighbours, a front at 30° could only advance in two-across-one-down
+    // stairs, and a ring's rim faceted into an octagon.
+    const _D8X = [1, 1, 0, -1, -1, -1, 0, 1], _D8Y = [0, 1, 1, 1, 0, -1, -1, -1];
+    let _r8ax = 1, _r8ay = 0, _r8bx = 1, _r8by = 0, _r8wa = 1, _r8wb = 0;
+    function _run8(dx, dy) {
+      // octant k: the direction lies in [k·45°, (k+1)·45°), y down
+      const adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+      let k;
+      if (dy >= 0) {
+        if (dx > 0) k = dy < dx ? 0 : 1;
+        else k = dy > adx ? 2 : 3;
+      } else {
+        if (dx < 0) k = ady < adx ? 4 : 5;
+        else k = ady > dx ? 6 : 7;
+      }
+      const k2 = (k + 1) & 7;
+      const ax = _D8X[k], ay = _D8Y[k], bx = _D8X[k2], by = _D8Y[k2];
+      // wa·A + wb·B parallel to (dx, dy), wa + wb = 1
+      const ca = ax * dy - ay * dx, cb = bx * dy - by * dx;
+      let wb = ca === cb ? 0 : ca / (ca - cb);
+      if (!(wb > 1e-9)) wb = 0; else if (wb > 1 - 1e-9) wb = 1;
+      _r8ax = ax; _r8ay = ay; _r8bx = bx; _r8by = by;
+      _r8wa = 1 - wb; _r8wb = wb;
+    }
+
+    // A drip's head picks between its two downhill cells so the drip stays
+    // a straight line along gravity: walk RUN_LOOKBACK cells back up the
+    // wet trail (the wetter upstream cell each time) to an anchor, then
+    // take the candidate nearer the line through the anchor along
+    // (dx, dy) — a digital line drawn incrementally, correcting any drift,
+    // with no stored state. Ties (and a head with no trail yet) fall back
+    // to the per-cell hash. Returns true for receiver A.
+    function _runHeadPick(x, y, dx, dy) {
+      let ox = x, oy = y;
+      for (let k = 0; k < RUN_LOOKBACK; k++) {
+        const pax = ox - _r8ax, pay = oy - _r8ay, pbx = ox - _r8bx, pby = oy - _r8by;
+        const inA = _r8wa > 0 && pax >= _rgX0 && pax <= _rgX1 && pay >= _rgY0 && pay <= _rgY1;
+        const inB = _r8wb > 0 && pbx >= _rgX0 && pbx <= _rgX1 && pby >= _rgY0 && pby <= _rgY1;
+        const wA = inA ? wet_tmp[pay * GW + pax] : 0, wB = inB ? wet_tmp[pby * GW + pbx] : 0;
+        if (wA <= RUN_FILM && wB <= RUN_FILM) break;
+        if (wA >= wB) { ox = pax; oy = pay; } else { ox = pbx; oy = pby; }
+      }
+      if (ox === x && oy === y) return _runHash(x, y) < _r8wa;
+      // signed distance of each candidate from the anchor's line
+      const ea = (x + _r8ax - ox) * dy - (y + _r8ay - oy) * dx;
+      const eb = (x + _r8bx - ox) * dy - (y + _r8by - oy) * dx;
+      const da = ea < 0 ? -ea : ea, db = eb < 0 ? -eb : eb;
+      if (da < db - 1e-9) return true;
+      if (db < da - 1e-9) return false;
+      return _runHash(x, y) < _r8wa;
+    }
+
     // A fixed uniform [0, 1) per cell (the path a head takes through it).
     function _runHash(x, y) {
       let h = (Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1)) >>> 0;
@@ -2083,16 +2145,14 @@ export function createSimCore(env) {
       _ldX0 = X0; _ldX1 = X1; _ldY0 = Y0; _ldY1 = Y1;
       for (let y = Y0; y <= Y1; y++) L.fill(0, y * GW + X0, y * GW + X1 + 1);
       if (!radial) {
-        const ax = dx0 < 0 ? -dx0 : dx0, ay = dy0 < 0 ? -dy0 : dy0;
-        const sum = ax + ay;
-        const hx = ax > 1e-9 * sum, hy = ay > 1e-9 * sum;
-        const shX = ax / sum, shY = ay / sum;
-        const sx = dx0 > 0 ? 1 : -1, sy = dy0 > 0 ? 1 : -1;
-        const fy = dy0 >= 0 ? 1 : -1, fx = dx0 >= 0 ? 1 : -1;
+        _run8(dx0, dy0);
+        const ax8 = _r8ax, ay8 = _r8ay, bx8 = _r8bx, by8 = _r8by, wa8 = _r8wa, wb8 = _r8wb;
+        // upstream-first: rows against the flow's y, columns against its x
+        const fy = dy0 > 1e-9 ? 1 : dy0 < -1e-9 ? -1 : 1, fx = dx0 > 1e-9 ? 1 : dx0 < -1e-9 ? -1 : 1;
         const yA = fy > 0 ? Y0 : Y1, yB = fy > 0 ? Y1 + 1 : Y0 - 1;
         const xA = fx > 0 ? X0 : X1, xB = fx > 0 ? X1 + 1 : X0 - 1;
         for (let y = yA; y !== yB; y += fy) {
-          const yo = y * GW, uyIn = hy && y - sy >= Y0 && y - sy <= Y1;
+          const yo = y * GW;
           for (let x = xA; x !== xB; x += fx) {
             const i = yo + x;
             const w = wet[i];
@@ -2100,8 +2160,14 @@ export function createSimCore(env) {
             if (maskActive && mask[i] > MASK_THRESHOLD) continue;
             let f = w - RUN_HOLD - (paperH[i] - 0.5) * RUN_PAPER_K;
             if (f < 0) f = 0;
-            if (hx && x - sx >= X0 && x - sx <= X1) f += shX * L[i - sx];
-            if (uyIn) f += shY * L[i - sy * GW];
+            if (wa8 > 0) {
+              const ux = x - ax8, uy = y - ay8;
+              if (ux >= X0 && ux <= X1 && uy >= Y0 && uy <= Y1) f += wa8 * L[uy * GW + ux];
+            }
+            if (wb8 > 0) {
+              const ux = x - bx8, uy = y - by8;
+              if (ux >= X0 && ux <= X1 && uy >= Y0 && uy <= Y1) f += wb8 * L[uy * GW + ux];
+            }
             L[i] = f;
           }
         }
@@ -2133,15 +2199,14 @@ export function createSimCore(env) {
         const rx = x - rcx, ry = y - rcy;
         const rm = Math.sqrt(rx * rx + ry * ry);
         if (rm >= 1) {
-          const dx = (rSign * rx) / rm, dy = (rSign * ry) / rm;
-          const ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, sum = ax + ay;
-          if (ax > 1e-9 * sum) {
-            const ux = x - (dx > 0 ? 1 : -1);
-            if (ux >= X0 && ux <= X1) f += (ax / sum) * L[i - (dx > 0 ? 1 : -1)];
+          _run8((rSign * rx) / rm, (rSign * ry) / rm);
+          if (_r8wa > 0) {
+            const ux = x - _r8ax, uy = y - _r8ay;
+            if (ux >= X0 && ux <= X1 && uy >= Y0 && uy <= Y1) f += _r8wa * L[uy * GW + ux];
           }
-          if (ay > 1e-9 * sum) {
-            const uy = y - (dy > 0 ? 1 : -1);
-            if (uy >= Y0 && uy <= Y1) f += (ay / sum) * L[i - (dy > 0 ? GW : -GW)];
+          if (_r8wb > 0) {
+            const ux = x - _r8bx, uy = y - _r8by;
+            if (ux >= X0 && ux <= X1 && uy >= Y0 && uy <= Y1) f += _r8wb * L[uy * GW + ux];
           }
         }
         L[i] = f;
@@ -2192,6 +2257,7 @@ export function createSimCore(env) {
         let tx = -dy, ty = dx;
         const tm = Math.abs(tx) > Math.abs(ty) ? Math.abs(tx) : Math.abs(ty);
         _runLineOffsets(tx / tm, ty / tm, R);
+        _run8(dx, dy);
       }
 
       // Scan WITH gravity (compass) so each cell's uphill neighbours are
@@ -2222,11 +2288,9 @@ export function createSimCore(env) {
             if (rm < 1) continue; // no pull at the centre
             dx = (rSign * rx) / rm; dy = (rSign * ry) / rm;
           }
-          // donor-cell split between the two downhill neighbours
-          const ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-          const shareX = ax / (ax + ay), shareY = ay / (ax + ay);
-          const sx = shareX > 1e-9 ? (dx > 0 ? 1 : -1) : 0;
-          const sy = shareY > 1e-9 ? (dy > 0 ? 1 : -1) : 0;
+          // donor-cell split between the two downhill neighbours of eight
+          if (radial) _run8(dx, dy);
+          const ax8 = _r8ax, ay8 = _r8ay, bx8 = _r8bx, by8 = _r8by, wa8 = _r8wa, wb8 = _r8wb;
           let free = (w - hold) * speed;
           let one = false; // a head or a released bead: one receiver
 
@@ -2234,13 +2298,12 @@ export function createSimCore(env) {
           // less water. A receiver in the outermost ring is the sheet's
           // edge: the flow below pools or drains there, so no front.
           let wd = 0, wall = false;
-          if (sx !== 0) {
-            const nx = x + sx;
-            if (nx < 1 || nx > GW - 2) wall = true; else wd += shareX * wt[i + sx];
-          }
-          if (sy !== 0) {
-            const ny = y + sy;
-            if (ny < 1 || ny > GH - 2) wall = true; else wd += shareY * wt[i + sy * GW];
+          for (let q = 0; q < 2; q++) {
+            const share = q === 0 ? wa8 : wb8;
+            if (share === 0) continue;
+            const nx = x + (q === 0 ? ax8 : bx8), ny = y + (q === 0 ? ay8 : by8);
+            if (nx < 1 || nx > GW - 2 || ny < 1 || ny > GH - 2) wall = true;
+            else wd += share * wt[ny * GW + nx];
           }
           const pin = RUN_PIN * w > RUN_BODY ? RUN_PIN * w : RUN_BODY;
           if (!wall && wd < pin) {
@@ -2311,30 +2374,28 @@ export function createSimCore(env) {
           // Split between the two downhill neighbours — or, for a head or
           // a bead, all into one; and flow with a wet and a dry receiver
           // takes the wet one.
-          let wX = shareX, wY = shareY;
-          if (sx !== 0 && sy !== 0) {
+          let wA = wa8, wB = wb8;
+          if (wA > 0 && wB > 0) {
             if (one) {
-              if (_runHash(x, y) < shareX) { wX = 1; wY = 0; } else { wX = 0; wY = 1; }
+              if (_runHeadPick(x, y, dx, dy)) { wA = 1; wB = 0; } else { wA = 0; wB = 1; }
             } else if (!wall) {
-              const dryX = wt[i + sx] <= RUN_FILM, dryY = wt[i + sy * GW] <= RUN_FILM;
-              if (dryX && !dryY) { wX = 0; wY = 1; } else if (dryY && !dryX) { wX = 1; wY = 0; }
+              const dryA = wt[(y + ay8) * GW + x + ax8] <= RUN_FILM, dryB = wt[(y + by8) * GW + x + bx8] <= RUN_FILM;
+              if (dryA && !dryB) { wA = 0; wB = 1; } else if (dryB && !dryA) { wA = 1; wB = 0; }
             }
           }
-          for (let axis = 0; axis < 2; axis++) {
-            const share = axis === 0 ? wX : wY;
-            const s = axis === 0 ? sx : sy;
-            if (s === 0 || share === 0) continue;
+          for (let q = 0; q < 2; q++) {
+            const share = q === 0 ? wA : wB;
+            if (share === 0) continue;
             let amt = free * share;
-            const nx = axis === 0 ? x + s : x;
-            const ny = axis === 0 ? y : y + s;
+            const nx = x + (q === 0 ? ax8 : bx8);
+            const ny = y + (q === 0 ? ay8 : by8);
             // The outermost ring is the sheet's edge for runs: wet
             // diffusion reads it but never updates it, so water parked
             // there would feed the interior forever and never dry.
             const offGrid = nx < 1 || nx > GW - 2 || ny < 1 || ny > GH - 2;
             if (offGrid) {
-              const open = axis === 0
-                ? (s > 0 ? _edgeOpenRight : _edgeOpenLeft)
-                : (s > 0 ? _edgeOpenBottom : _edgeOpenTop);
+              const open = (nx < 1 && _edgeOpenLeft) || (nx > GW - 2 && _edgeOpenRight) ||
+                (ny < 1 && _edgeOpenTop) || (ny > GH - 2 && _edgeOpenBottom);
               if (!open) continue; // closed: pools
               // open edge in the flow direction: the run drains off
               const cf = (amt / w) * RUN_CARRY;
