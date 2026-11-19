@@ -243,3 +243,55 @@ console.log(`worker-backend: OK — ${STEPS} steps on a ${GW}×${GH} grid are BI
   console.log(`worker-backend: glaze OK — dried bands BIT-EXACT through the worker ` +
     `(base ${base.toFixed(2)}, top+flags ${top.toFixed(2)})`);
 }
+
+// ---- v2.4 runs: free water flows downhill — same core, same bits ----
+{
+  const LIVE_R = { ...structuredClone(LIVE_INITIAL), evaporationRate: 0.995,
+    edgeMode: 'closed-gravity', gravityDir: 'down', gravityStrength: 0.02,
+    gravityBiasX: 0, gravityBiasY: 0.03, runs: true };
+  const rf = {
+    wet: F(), wet_tmp: F(), u: F(), v: F(), u_new: F(), v_new: F(),
+    pressure: F(), paperH: F(), mask: F(),
+    wetBlur: F(), wetBlurTmp: F(), wetBinary: F(), wetBlurLarge: F(),
+    g: [F(), F(), F()], d: [F(), F(), F()], g_tmp: [F(), F(), F()],
+  };
+  const rl = createSimCore({
+    bindings: () => ({ GW, GH, N, ...BINDINGS, ...rf }),
+    live: () => LIVE_R,
+    markCanvasActive: () => {},
+  });
+  rl.generatePaper();
+  for (let dy = -3; dy <= 3; dy++)
+    for (let dx = -30; dx <= 30; dx++) {
+      const i = (24 + dy) * GW + (48 + dx);
+      rf.wet[i] = 1.0; rf.g[0][i] = 0.6;
+    }
+  const rStart = packState(rf, allocState(N));
+  rl.setActiveRectFull();
+  for (let s = 0; s < 200; s++) rl.simStep();
+  const rLocalEnd = packState(rf, allocState(N));
+  assert.ok(rl.runsMoved() >= 0, 'runs pass ran locally');
+
+  const w3 = new Worker(new URL('../src/washes-sim-worker.js', import.meta.url));
+  const b3 = createWorkerBackend(wrapWorkerPort(w3), {
+    GW, GH, bindings: BINDINGS, live: { ...structuredClone(LIVE_INITIAL), evaporationRate: 0.995,
+      edgeMode: 'closed-gravity', gravityDir: 'down', gravityStrength: 0.02,
+      gravityBiasX: 0, gravityBiasY: 0.03 },
+  });
+  await b3.ready;
+  await b3.stepN(0, undefined, { runs: true });
+  await b3.uploadState(rStart);
+  await b3.stepN(200);
+  const rWorkerEnd = allocState(N);
+  await b3.downloadState(rWorkerEnd);
+  b3.destroy();
+  await new Promise((res) => w3.on('exit', res));
+  for (const plane of ['fluid', 'pigment', 'deposit', 'paper'])
+    assert.equal(Buffer.compare(Buffer.from(rLocalEnd[plane].buffer), Buffer.from(rWorkerEnd[plane].buffer)), 0,
+      `runs: ${plane} BIT-EXACT through the worker`);
+  // and the water really ran: wet below the stroke
+  let below = 0;
+  for (let y = 30; y < GH; y++) for (let x = 0; x < GW; x++) below += rLocalEnd.fluid[(y * GW + x) * 4 + 3] + rLocalEnd.deposit[(y * GW + x) * 4];
+  assert.ok(below > 0.5, `runs carried water/paint below the stroke (${below.toFixed(2)})`);
+  console.log(`worker-backend: runs OK — 200 steps of dripping BIT-EXACT through the worker (below ${below.toFixed(2)})`);
+}

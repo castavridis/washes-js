@@ -2221,6 +2221,8 @@ function initGpuSim(gl, GW, GH) {
     // for them, and the core treats null bands as mixed.
     let _layering = "mixed";
     let _reactivation = 0.05;
+    // v2.4 — runs: free water flows downhill under gravity (sim-core RUNS)
+    let _runs = false;
     let fBase = null; // [3×Float32Array] — every older dried glaze, merged
     let fTop = null;  // [3×Float32Array] — the last glaze to dry
     let fArm = null;  // Uint8Array — 1 = dried since its last re-wetting
@@ -2419,6 +2421,7 @@ function createSimCore(env) {
     fadeEnabled = s.fadeEnabled; dVel = s.dVel;
     VEL_CLAMP = s.VEL_CLAMP; PIGMENTS = s.PIGMENTS;
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
+    _runs = !!s.runs;
     if (_glaze) _refreshGlazeParams(s.reactivation);
   }
 
@@ -2448,6 +2451,83 @@ function createSimCore(env) {
   const GLAZE_MIN_LAYER = 0.004;
   const GLAZE_SHIFT_MIN = 0.08;
   const FIXED_LIFT = 0.5;
+
+  // ============================================================
+  // RUNS (v2.4) — opt-in `runs: true`: water flows downhill
+  // ============================================================
+  // Everywhere else in the core, water only diffuses (capillary spread)
+  // and evaporates; velocity moves pigment through water that is already
+  // there. So on a tilted DRY sheet a wet stroke can't run past its own
+  // footprint — its paint just slides to the stroke's lower edge. With
+  // runs on (and gravity on), FREE water — whatever a cell holds above the
+  // thin film the paper keeps — flows downhill, and a stroke's edge breaks
+  // into DRIPS that run down the sheet leaving pigment trails.
+  //
+  //   Free water   above RUN_HOLD (± RUN_PAPER_K with the paper texture)
+  //                flows to the downhill neighbour(s), donor-cell: a
+  //                fraction RUN_SPEED_BASE + gravityStrength·RUN_SPEED_GAIN
+  //                (≤ RUN_SPEED_MAX) per pass, never past RUN_WET_MAX in
+  //                the receiver. Damp paper runs too (painting into a wet,
+  //                tilted sheet runs); RUN_HOLD is the trail a drip leaves.
+  //   Pinned edge  (axis-aligned gravity) a cell whose downhill neighbour
+  //                holds clearly less water (< max(RUN_BODY, RUN_PIN·w)) is
+  //                a wet edge facing dry paper. Off a DRIP SITE it can't
+  //                step down: standing water (> RUN_BODY) drifts sideways
+  //                (RUN_LATERAL per pass) toward the nearest site, a thin
+  //                edge just holds. Sites are fixed columns where a
+  //                low-frequency noise peaks, ~RUN_SPACING display-scale
+  //                cells apart, so drips run in consistent channels.
+  //   Beads        at a site, standing water releases once it holds
+  //                RUN_BEAD free (a running drip's thin tip needs only
+  //                RUN_BEAD_TIP), and the released bead falls carrying
+  //                RUN_BEAD_SPEED of its free water.
+  //   Pigment      suspended pigment rides with the water at RUN_CARRY of
+  //                its concentration (pigment lags running water), never
+  //                past MAX_PIGMENT in the receiver (the rest waits).
+  //   Speed        1 + gravityStrength / RUN_SUBSTEP_PER passes per step,
+  //                up to RUN_SUBSTEPS_MAX: drips run in seconds while
+  //                washes dry in minutes, and an explicit pass moves water
+  //                at most one cell.
+  // Stateless — derived from the wet field every pass, so save/load stays
+  // exact. Mass-conserving (water and pigment) except where an OPEN edge in
+  // the flow direction lets a run drain off the sheet. Masks are
+  // waterproof. Diagonal gravity skips the edge/bead rules (sheet flow);
+  // radial gravity doesn't run.
+  const RUN_HOLD = 0.12;
+  const RUN_PAPER_K = 0.08;
+  const RUN_SPEED_BASE = 0.5;
+  const RUN_SPEED_GAIN = 20;
+  const RUN_SPEED_MAX = 0.85;
+  const RUN_WET_MAX = 1.0;
+  const RUN_BODY = 0.3;
+  const RUN_PIN = 0.75;
+  const RUN_LATERAL = 0.5;
+  const RUN_SPACING = 14;
+  const RUN_BEAD = 0.2;
+  const RUN_BEAD_TIP = 0.02;
+  const RUN_BEAD_SPEED = 0.95;
+  const RUN_CARRY = 0.5;
+  const RUN_SUBSTEP_PER = 0.006;
+  const RUN_SUBSTEPS_MAX = 5;
+  let _runs = false;
+  let _runMoved = 0; // water moved by the last runWater() call (diagnostic)
+  // Drip-site directions along the edge axis: 0 = a site, ±1 = which way a
+  // bead drifts to reach the nearest one. Cached per grid + axis.
+  let _sites = null, _sitesKey = "";
+  function _runSites(len, axis) {
+    const key = len + ":" + axis + ":" + GW + "x" + GH + ":" + s_scale;
+    if (_sitesKey === key) return _sites;
+    const lattice = Math.max(3, (RUN_SPACING / 2) / (s_scale > 0 ? s_scale : 1));
+    const n = new Float32Array(len);
+    for (let c = 0; c < len; c++) n[c] = smoothNoise(c / lattice + 37.17, axis * 19.3 + 11.3);
+    const dir = new Int8Array(len);
+    for (let c = 0; c < len; c++) {
+      const a = c > 0 ? n[c - 1] : -1, b = c < len - 1 ? n[c + 1] : -1;
+      dir[c] = n[c] >= a && n[c] >= b ? 0 : b > a ? 1 : -1;
+    }
+    _sites = dir; _sitesKey = key;
+    return dir;
+  }
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
   // fresh-paint rule, decoupled so a pigment can flow freely while wet
@@ -4124,6 +4204,187 @@ function createSimCore(env) {
       }
     }
 
+    // Runs happen in seconds, drying in minutes: one explicit pass moves
+    // water at most a cell per step, so the pass substeps (RUN_SUBSTEPS)
+    // to keep a drip ahead of evaporation.
+    function runWater() {
+      _runMoved = 0;
+      let moved = 0;
+      let passes = 1 + Math.floor(_gravityStrength / RUN_SUBSTEP_PER);
+      if (passes > RUN_SUBSTEPS_MAX) passes = RUN_SUBSTEPS_MAX;
+      for (let k = 0; k < passes; k++) {
+        _runWaterPass();
+        moved += _runMoved;
+      }
+      _runMoved = moved;
+    }
+    function _runWaterPass() {
+      _runMoved = 0;
+      if (!_runs || activeRectIsEmpty()) return;
+      if (!(_edgeMode === "gravity" || _edgeMode === "closed-gravity")) return;
+      if (!(_gravityStrength > 0)) return;
+      if (_gravityDir === "radial" || _gravityDir === "radial-in") return; // compass/vector gravity only
+      const bx = _gravityBiasX, by = _gravityBiasY;
+      const bm = Math.sqrt(bx * bx + by * by);
+      if (!(bm > 1e-12)) return;
+      const ax = Math.abs(bx) / bm, ay = Math.abs(by) / bm;
+      // donor-cell split between the two downhill neighbours
+      const shareX = ax / (ax + ay), shareY = ay / (ax + ay);
+      const sx = bx > 1e-12 * bm ? 1 : bx < -1e-12 * bm ? -1 : 0;
+      const sy = by > 1e-12 * bm ? 1 : by < -1e-12 * bm ? -1 : 0;
+      let speed = RUN_SPEED_BASE + _gravityStrength * RUN_SPEED_GAIN;
+      if (speed > RUN_SPEED_MAX) speed = RUN_SPEED_MAX;
+      // Beads only for axis-aligned gravity; the edge runs along the other axis.
+      const beads = sx === 0 || sy === 0;
+      const vertical = sx === 0; // falls along y → the edge runs along x
+      const sites = beads ? (vertical ? _runSites(GW, 0) : _runSites(GH, 1)) : null;
+
+      // Window: the active rect padded by one (receivers), clamped.
+      const wx0 = Math.max(0, activeMinX - 1), wx1 = Math.min(GW - 1, activeMaxX + 1);
+      const wy0 = Math.max(0, activeMinY - 1), wy1 = Math.min(GH - 1, activeMaxY + 1);
+      // Snapshot water + suspended pigment (wet_tmp / g_tmp are free
+      // scratch here: diffuseWet and movePigment are done with them).
+      for (let y = wy0; y <= wy1; y++) {
+        const a = y * GW + wx0, b = y * GW + wx1 + 1;
+        wet_tmp.set(wet.subarray(a, b), a);
+        g_tmp[0].set(g[0].subarray(a, b), a);
+        g_tmp[1].set(g[1].subarray(a, b), a);
+        g_tmp[2].set(g[2].subarray(a, b), a);
+      }
+      const wt = wet_tmp, gt0 = g_tmp[0], gt1 = g_tmp[1], gt2 = g_tmp[2];
+      const g0 = g[0], g1 = g[1], g2 = g[2];
+      const openX = sx > 0 ? _edgeOpenRight : sx < 0 ? _edgeOpenLeft : false;
+      const openY = sy > 0 ? _edgeOpenBottom : sy < 0 ? _edgeOpenTop : false;
+
+      // Scan WITH gravity so each cell's uphill neighbours are decided first.
+      const yA = sy >= 0 ? wy0 : wy1, yB = sy >= 0 ? wy1 + 1 : wy0 - 1, yS = sy >= 0 ? 1 : -1;
+      const xA = sx >= 0 ? wx0 : wx1, xB = sx >= 0 ? wx1 + 1 : wx0 - 1, xS = sx >= 0 ? 1 : -1;
+      let rMinX = GW, rMaxX = -1, rMinY = GH, rMaxY = -1;
+      let moved = 0;
+      for (let y = yA; y !== yB; y += yS) {
+        const yo = y * GW;
+        const rowMaybeMasked = maskActive && y >= maskRectMinY && y <= maskRectMaxY;
+        for (let x = xA; x !== xB; x += xS) {
+          const i = yo + x;
+          if (
+            rowMaybeMasked && x >= maskRectMinX && x <= maskRectMaxX &&
+            mask[i] > MASK_THRESHOLD
+          )
+            continue;
+          if (x < 1 || x > GW - 2 || y < 1 || y > GH - 2) continue;
+          const w = wt[i];
+          if (w <= RUN_HOLD - RUN_PAPER_K) continue;
+          const hold = RUN_HOLD + (paperH[i] - 0.5) * RUN_PAPER_K;
+          if (w <= hold) continue;
+          let free = (w - hold) * speed;
+          if (beads) {
+            // any cell whose downhill neighbour holds no free water (dry, or
+            // just damp from capillary spread) — a stroke's lower edge, or a
+            // drip's tip — holds its water as a bead
+            const fx = vertical ? x : x + sx, fy = vertical ? y + sy : y;
+            const pin = RUN_PIN * w > RUN_BODY ? RUN_PIN * w : RUN_BODY;
+            if (fx >= 1 && fx <= GW - 2 && fy >= 1 && fy <= GH - 2 && wt[fy * GW + fx] < pin) {
+              const dir = sites[vertical ? x : y];
+              // a body of standing water (a stroke's edge) holds a real bead;
+              // a thin running stream only needs a little to keep moving
+              const body = w > RUN_BODY;
+              // off a drip site the edge is PINNED against dry paper: a
+              // thin edge just holds; a body drifts sideways to a site
+              if (dir !== 0 && !body) continue;
+              if (dir !== 0) {
+                // drift sideways toward the nearest drip site
+                const lx = vertical ? x + dir : x, ly = vertical ? y : y + dir;
+                if (lx < 1 || lx > GW - 2 || ly < 1 || ly > GH - 2) continue;
+                const k = ly * GW + lx;
+                if (maskActive && mask[k] > MASK_THRESHOLD) continue;
+                let amt = (w - hold) * RUN_LATERAL;
+                // room as of NOW (earlier donors this pass included)
+                const room = RUN_WET_MAX - wet[k];
+                if (amt > room) amt = room;
+                if (!(amt > 0)) continue;
+                const cf = (amt / w) * RUN_CARRY;
+                wet[i] -= amt; wet[k] += amt;
+                let p = gt0[i] * cf, r2 = MAX_PIGMENT - g0[k];
+                if (p > r2) p = r2 > 0 ? r2 : 0;
+                g0[i] -= p; g0[k] += p;
+                p = gt1[i] * cf; r2 = MAX_PIGMENT - g1[k];
+                if (p > r2) p = r2 > 0 ? r2 : 0;
+                g1[i] -= p; g1[k] += p;
+                p = gt2[i] * cf; r2 = MAX_PIGMENT - g2[k];
+                if (p > r2) p = r2 > 0 ? r2 : 0;
+                g2[i] -= p; g2[k] += p;
+                moved += amt;
+                continue;
+              }
+              // a drip site: a body releases only once its bead is big
+              // enough; a running stream's tip keeps going while it has
+              // RUN_BEAD_TIP to spare
+              if (w - hold < (body ? RUN_BEAD : RUN_BEAD_TIP)) continue;
+              // released: the bead falls with most of its free water
+              free = (w - hold) * RUN_BEAD_SPEED;
+            }
+          }
+          for (let axis = 0; axis < 2; axis++) {
+            const share = axis === 0 ? shareX : shareY;
+            if (share <= 0) continue;
+            const s = axis === 0 ? sx : sy;
+            if (s === 0) continue;
+            let amt = free * share;
+            const nx = axis === 0 ? x + s : x;
+            const ny = axis === 0 ? y : y + s;
+            // The outermost ring is the sheet's edge for runs: wet
+            // diffusion reads it but never updates it, so water parked
+            // there would feed the interior forever and never dry.
+            const offGrid = nx < 1 || nx > GW - 2 || ny < 1 || ny > GH - 2;
+            if (offGrid) {
+              if (!(axis === 0 ? openX : openY)) continue; // closed: pools
+              // open edge in the flow direction: the run drains off
+              const cf = (amt / w) * RUN_CARRY;
+              wet[i] -= amt;
+              g0[i] -= gt0[i] * cf; g1[i] -= gt1[i] * cf; g2[i] -= gt2[i] * cf;
+              moved += amt;
+              continue;
+            }
+            const j = ny * GW + nx;
+            if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+            // room as of NOW, so several donors (uphill + sideways) can
+            // never fill a cell past RUN_WET_MAX
+            const room = RUN_WET_MAX - wet[j];
+            if (amt > room) amt = room;
+            if (!(amt > 0)) continue;
+            const cf = (amt / w) * RUN_CARRY;
+            wet[i] -= amt;
+            wet[j] += amt;
+            // suspended pigment rides along at the water's concentration,
+            // limited by the receiver's room (the rest waits — never lost)
+            let p = gt0[i] * cf, room2 = MAX_PIGMENT - g0[j];
+            if (p > room2) p = room2 > 0 ? room2 : 0;
+            g0[i] -= p; g0[j] += p;
+            p = gt1[i] * cf; room2 = MAX_PIGMENT - g1[j];
+            if (p > room2) p = room2 > 0 ? room2 : 0;
+            g1[i] -= p; g1[j] += p;
+            p = gt2[i] * cf; room2 = MAX_PIGMENT - g2[j];
+            if (p > room2) p = room2 > 0 ? room2 : 0;
+            g2[i] -= p; g2[j] += p;
+            moved += amt;
+            if (nx < rMinX) rMinX = nx;
+            if (nx > rMaxX) rMaxX = nx;
+            if (ny < rMinY) rMinY = ny;
+            if (ny > rMaxY) rMaxY = ny;
+          }
+        }
+      }
+      _runMoved = moved;
+      // a run can outpace the rect's margin between shrink scans — grow it
+      // over everything that just got wet
+      if (rMaxX >= rMinX) {
+        const cx = (rMinX + rMaxX) / 2, cy = (rMinY + rMaxY) / 2;
+        const rad = Math.max(rMaxX - rMinX, rMaxY - rMinY) / 2 + 1;
+        expandActiveRect(cx, cy, rad);
+        markCanvasActive && markCanvasActive();
+      }
+    }
+
     function simStep() {
       // v0.10 — top-level early return when nothing is active. Each sub-step
       // already early-returns on empty rect, but the function-call overhead
@@ -4139,6 +4400,8 @@ function createSimCore(env) {
       if (edgeDarkeningEnabled) applyEdgeDarkening();
       updateVelocity();
       movePigment();
+      // v2.4 — runs: free water flows downhill (no-op unless runs + gravity)
+      if (_runs) runWater();
       // v0.81 — open-boundary outflow drainage. No-op when all edges
       // closed. Runs after movePigment so the drained values include the
       // result of this frame's advection. adt matches movePigment's
@@ -4458,6 +4721,9 @@ function createSimCore(env) {
     // live refresh per call — that would allocate N objects in a whole-
     // sheet verb): call syncLive() once, then the helpers per cell.
     syncLive: _refreshLive,
+    runWater() { _refreshLive(); return runWater(); },
+    runsMoved: () => _runMoved,
+    RUN_HOLD, RUN_BODY, RUN_WET_MAX,
     glazeActive: () => _glaze,
     glazeParams: () => ({
       reactivation: _reactivation,
@@ -11738,7 +12004,7 @@ function _ensureTextureNoise(mode) {
         gravityDir: _gravityDir, gravityStrength: _gravityStrength,
         gravityBiasX: _gravityBiasX, gravityBiasY: _gravityBiasY,
         edgeMode: _edgeMode, fadeEnabled, dVel, VEL_CLAMP, PIGMENTS,
-        layering: _layering, reactivation: _reactivation,
+        layering: _layering, reactivation: _reactivation, runs: _runs,
       }),
       markCanvasActive: () => markCanvasActive(),
       // mask stamps report threshold-crossing cells; the rect bookkeeping
@@ -11894,6 +12160,8 @@ function _ensureTextureNoise(mode) {
       if (isFinite(_r)) _reactivation = _r < 0 ? 0 : _r > 1 ? 1 : _r;
       else console.warn("[washes] create: reactivation must be a number 0..1; got", options.reactivation);
     }
+    // v2.4 — runs (water flows downhill while gravity is on)
+    if (options.runs !== undefined) _runs = !!options.runs;
     if (options.layering !== undefined && options.layering !== "mixed") {
       if (options.layering === "glaze") {
         _ensureGlazeBuffers();
@@ -13562,6 +13830,10 @@ function _ensureTextureNoise(mode) {
             return false;
           }
         };
+        if (_runs && v) {
+          console.warn("Watercolor.gpuSim: runs need the CPU sim — call runs(false) first");
+          return false;
+        }
         // Accept a handle object (duck-type: has .step and .stampBrush)
         if (v && typeof v === "object" && typeof v.step === "function") {
           if (!_glazeHandleOk(v)) return false;
@@ -14287,6 +14559,23 @@ function _ensureTextureNoise(mode) {
       // 0.05) of a dried cell's top band that re-dissolves ONCE when the
       // cell is re-wetted, scaled per pigment by liftability (default
       // 1/staining). Independent of how long the new wash stays wet.
+      // v2.4 — runs(v?) — let FREE water (whatever a cell holds above what
+      // the paper absorbs) flow downhill while gravity is on, carrying its
+      // suspended pigment: a loaded stroke on a tilted sheet drips and runs
+      // instead of pooling at its own lower edge. No effect without gravity
+      // (edgeMode 'gravity'/'closed-gravity' with gravityStrength > 0).
+      // Runs on the CPU sim (the GPU sim is handed back to the CPU).
+      runs(v) {
+        if (v === undefined) return _runs;
+        _runs = !!v;
+        if (_runs && useGpuSim) {
+          _gpuFetchToCpu();
+          useGpuSim = false;
+          console.warn("[washes] runs(true): runs need the CPU sim — GPU sim disabled");
+        }
+        if (_runs) markCanvasActive();
+        return api;
+      },
       reactivation(x) {
         if (x === undefined) return _reactivation;
         const n = +x;
@@ -14985,6 +15274,7 @@ function _ensureTextureNoise(mode) {
           // v2.4 — glaze layering
           layering: _layering,
           reactivation: _reactivation,
+          runs: _runs,
         };
       },
 
@@ -15124,6 +15414,8 @@ function _ensureTextureNoise(mode) {
           // the painting (saveState carries it); a preset applied after
           // loadState must never fold the dried bands.
           reactivation: _reactivation,
+          // v2.4 — runs (a setting, like the gravity it depends on)
+          runs: _runs,
         };
       },
 
@@ -15182,6 +15474,7 @@ function _ensureTextureNoise(mode) {
         if (p.advectionMode !== undefined) api.advectionMode(p.advectionMode);
         // v2.4 — glaze reactivation (layering is deliberately not a preset field)
         if (p.reactivation !== undefined) api.reactivation(p.reactivation);
+        if (p.runs !== undefined) api.runs(p.runs);
         _emit("presetapplied", { preset: p });
         targetEl.dispatchEvent(
           new CustomEvent("presetapplied", { detail: { preset: p } }),
@@ -15239,6 +15532,10 @@ function _ensureTextureNoise(mode) {
     }
     function _tryAutoGpu() {
       if (options.gpu !== true) return;
+      if (_runs) {
+        console.warn("[washes] runs: true needs the CPU sim — gpu:true ignored");
+        return;
+      }
       if (gpuSimHandle || useGpuSim) return;
       if (typeof document === "undefined") return;
       try {
@@ -15313,7 +15610,7 @@ function _ensureTextureNoise(mode) {
       "background", "fadeHalfLife", "autoDryBackground", "canvasScale",
       "quality", "dryness",
       "dryPaperReject", "dryAnisotropy", "dryBrushSkip", "mobile",
-      "cursorPreview", "perf", "layering", "reactivation",
+      "cursorPreview", "perf", "layering", "reactivation", "runs",
     ]);
 
     const v2 = {};
@@ -15602,7 +15899,7 @@ function _ensureTextureNoise(mode) {
     // v1.4 — the 109-method surface, tiered. Start at core; everything in
     // tuning has a sensible default; debug is for diagnosing, not composing.
     // v2.0.0 — COMPLETE (§4): all instance members (118 at 2.0; 120 since
-    // 2.4's layering + reactivation), exactly once each,
+    // 2.4's layering + reactivation + runs), exactly once each,
     // enforced by the api-surface test. destroy and exportImage moved out
     // of debug (they're core lifecycle, not diagnostics).
     tiers: {
@@ -15629,7 +15926,7 @@ function _ensureTextureNoise(mode) {
         "mobile", "mobileDetected", "transparent", "background",
         "rainbowColor", "scale", "canvasScale", "quality",
         "autoPerf", "perfLevel", "remeasure", "displayRect",
-        "layering", "reactivation"],
+        "layering", "reactivation", "runs"],
       debug: ["diagnose", "perf", "perfMetrics", "webgl", "webglAvailable",
         "webglDebugTint", "webglSmokeTest", "webglGpuTextureTest",
         "webglGpuWetTextureTest", "webglGpuVelocityTextureTest",

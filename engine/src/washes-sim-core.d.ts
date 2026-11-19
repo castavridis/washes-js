@@ -67,6 +67,8 @@ export interface SimCoreLive {
   layering?: 'mixed' | 'glaze';
   /** v2.4 — glaze re-wet release share 0..1 (default 0.05). */
   reactivation?: number;
+  /** v2.4 — free water flows downhill while gravity is on (default false). */
+  runs?: boolean;
 }
 
 export interface SimCoreEnv {
@@ -170,6 +172,15 @@ export interface SimCore {
   readonly GLAZE_MIN_LAYER: number;
   readonly GLAZE_SHIFT_MIN: number;
   readonly FIXED_LIFT: number;
+
+  // ---- v2.4 runs ----
+  /** One runs pass (normally inside simStep when live.runs is on). */
+  runWater(): void;
+  /** Water moved by the last runs pass (diagnostic). */
+  runsMoved(): number;
+  readonly RUN_HOLD: number;
+  readonly RUN_KEEP: number;
+  readonly RUN_WET_MAX: number;
 }
 
 export function createSimCore(env: SimCoreEnv): SimCore;

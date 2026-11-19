@@ -53,6 +53,8 @@ jobs:
         run: node tests/glaze.test.mjs
       - name: glaze GPU shaders (GLSL transliteration ≡ CPU core, shader anchors)
         run: node tests/glaze-gpu-parity.test.mjs
+      - name: runs API (v2.4 runs option/setter/state/preset, CPU-only)
+        run: node tests/runs.test.mjs
       - name: npm pack sanity (tarball assembles with declared files)
         run: npm pack --dry-run
       - name: standalone build (classic-script parse + global attach)

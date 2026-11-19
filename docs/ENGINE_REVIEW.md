@@ -19,8 +19,15 @@ packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 > (advisory `tests/browser/glaze-gpu.spec.mjs` is the first real run).
 > Found en route + fixed: `dry()` never redrew (render-dirty box), fade NaN
 > after rescale, GPU `saveState()` stale, four verbs pushing to the GPU
-> without fetching. Demo: `demos/glaze.html`. **Next:** browser QA of the
-> demo + the GPU glaze run; tune `FIXED_LIFT` (scrub strength) by eye.
+> without fetching. Demo: `demos/glaze.html`. Also **runs** (`runs: true`):
+> with gravity on, free water flows downhill — a stroke's edge is pinned
+> against dry paper except at drip sites, beads release, drips run in
+> pulses with pigment trails (CPU sim + worker; GPU falls back). Demo:
+> `demos/glaze-gravity.html`. Found + fixed en route: `clearPaint()` left
+> the glaze bands (old image came back), and runs pooling in the edge ring
+> never dried (diffusion reads that ring but never updates it). **Next:**
+> browser QA of both demos + the GPU glaze run; tune `FIXED_LIFT` (scrub)
+> and the RUN_* constants (drip spacing/length) by eye.
 >
 > **Status (2026-07-12, branch `engine-review-p0` → engine 1.13.0):**
 > **P0 executed.** ✅ #1 shrinkActiveRect wired (criterion refined: wet-aware,

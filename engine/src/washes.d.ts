@@ -509,6 +509,8 @@ export interface Preset {
    * it), so applying a preset can never fold a glaze painting's bands.
    */
   reactivation?: number;
+  /** v2.4 — runs (free water flows downhill under gravity). */
+  runs?: boolean;
   // Forward-compat: unknown keys are preserved through round-trip.
   [key: string]: unknown;
 }
@@ -555,6 +557,8 @@ export interface CreateOptions {
   layering?: LayeringMode;
   /** v2.4 — initial glaze reactivation (0..1, default 0.05). See `reactivation()`. */
   reactivation?: number;
+  /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
+  runs?: boolean;
   /**
    * v1.4 — explicit host size in CSS pixels, overriding measurement. Use for
    * headless/test hosts or hosts created before layout. Without this, a host
@@ -1139,6 +1143,19 @@ export interface WashesInstance {
    */
   reactivation(): number;
   reactivation(x: number): WashesInstance;
+  /**
+   * v2.4 — runs: let FREE water — whatever a cell holds above what the
+   * paper absorbs — flow downhill while gravity is on, carrying its
+   * suspended pigment. A loaded stroke on a tilted sheet drips and runs
+   * (each running cell keeps only a thin trail) instead of pooling at its
+   * own lower edge. Damp paper doesn't run; closed edges pool, open edges
+   * drain. No effect without gravity (`edgeMode('gravity' |
+   * 'closed-gravity')` with `gravityStrength > 0`); speed grows with
+   * `gravityStrength`. CPU sim only — enabling it hands a GPU sim back to
+   * the CPU. Default false.
+   */
+  runs(): boolean;
+  runs(v: boolean): WashesInstance;
 
   /** Show the amber tint over masked cells. Default true. */
   maskTint(): boolean;
@@ -1503,6 +1520,8 @@ export interface WashesInstance {
     layering: LayeringMode;
     /** v2.4 — glaze reactivation. */
     reactivation: number;
+    /** v2.4 — whether runs are on. */
+    runs: boolean;
   };
 
   // -----------------------------------------------------------------------

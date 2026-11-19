@@ -261,6 +261,11 @@ wcGlaze.loadState(glazeSnap);
 void layerMode; void react; void fixedR; void stLayer; void fixedMass;
 // @ts-expect-error — not a layering mode
 wcGlaze.layering('wet-on-dry');
+// runs (v2.4)
+const wcRuns = Washes.create(hostElement, { runs: true });
+wcRuns.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(0.02).runs(false);
+const runsOn: boolean = wcRuns.runs() && wcRuns.state().runs;
+void runsOn;
 
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {

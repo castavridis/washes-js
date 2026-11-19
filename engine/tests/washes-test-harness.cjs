@@ -38,6 +38,10 @@
 //                    glazed over, glazes build up, settling never clips,
 //                    the band order survives clear re-wets, and a single
 //                    dried wash renders identically to mixed mode
+//   runs           — runs:true (v2.4): with gravity, free water flows
+//                    downhill and a loaded stroke drips; a flat sheet is
+//                    untouched; the pass conserves water + pigment; masks
+//                    block runs; an open edge drains them
 //   all            — run all patterns
 
 'use strict';
@@ -1194,13 +1198,161 @@ function runGlaze(libPath) {
   }
 }
 
+// ===========================================================================
+// PATTERN 9 — Runs (v2.4)
+// ===========================================================================
+// runs:true lets free water flow downhill while gravity is on: a loaded
+// stroke on a tilted sheet beads along its lower edge and drips. Mixed and
+// glaze goldens prove runs:false is untouched; these checks prove the
+// runs themselves on a small grid with natural drying.
+// ---------------------------------------------------------------------------
+
+const RUNS_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
+    _debug_runs_wetMax() { let m = 0; for (let i = 0; i < N; i++) if (wet[i] > m) m = wet[i]; return m; },
+    _debug_runs_sums() {
+      let w = 0, p = 0;
+      for (let i = 0; i < N; i++) { w += wet[i]; p += g[0][i] + g[1][i] + g[2][i]; }
+      return { w, p };
+    },
+    _debug_runs_pass() { _simCore.runWater(); return _simCore.runsMoved(); },
+    _debug_runs_paint(k, y) {
+      // a row of pigment (g + d) along y, mean over the band's width
+      let s = 0, n = 0;
+      for (let x = Math.round(GW * 0.15); x <= Math.round(GW * 0.85); x++) { s += g[k][y * GW + x] + d[k][y * GW + x]; n++; }
+      return s / n;
+    },
+    _debug_runs_drips(k, y, th) {
+      // separate clusters of painted cells along row y (drips crossing it)
+      let n = 0, inRun = false;
+      for (let x = Math.round(GW * 0.12); x <= Math.round(GW * 0.88); x++) {
+        const on = g[k][y * GW + x] + d[k][y * GW + x] > th;
+        if (on && !inRun) n++;
+        inRun = on;
+      }
+      return n;
+    },
+    _debug_runs_maskRow(y0, y1) {
+      for (let y = y0; y <= y1; y++) for (let x = 0; x < GW; x++) mask[y * GW + x] = 1;
+      maskActive = true;
+      maskRectMinX = 0; maskRectMaxX = GW - 1; maskRectMinY = y0; maskRectMaxY = y1;
+    },
+    _debug_runs_hash() {
+      let h = 0x811c9dc5;
+      const mix = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; };
+      mix(wet); mix(u); mix(v); mix(g[0]); mix(g[1]); mix(g[2]); mix(d[0]); mix(d[1]); mix(d[2]);
+      return h >>> 0;
+    },`;
+
+function runRuns(libPath) {
+  const Washes = loadLibWithHelpers(libPath, RUNS_INJECT);
+  console.log('\n=== Runs ===');
+  const YELLOW = 1;
+  function make(runs, gravity, evap = 8) {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, runs }),
+      { warn: false });
+    wc.evaporation(evap);
+    wc.waterLoad(2);
+    if (gravity > 0) { wc.edgeMode('closed-gravity'); wc.gravityDirection('down'); wc.gravityStrength(gravity); }
+    wc.dry(); // the virgin sheet starts damp — start from dry paper
+    return wc;
+  }
+  function stroke(wc) {
+    const { GW, GH } = wc._debug_grid();
+    for (let x = 20; x < GW - 20; x += 2) wc.paintAt(x, GH / 2, 10, YELLOW, 0.7);
+  }
+  function dryNaturally(wc, cap = 4000) {
+    let n = 0;
+    while (n < cap) { wc._debug_simStep(25); n += 25; if (wc._debug_runs_wetMax() === 0) return n; }
+    return n;
+  }
+
+  // --- flat sheet: runs on is byte-identical to runs off (no gravity → no runs)
+  {
+    const a = make(false, 0), b = make(true, 0);
+    stroke(a); stroke(b);
+    a._debug_simStep(300); b._debug_simStep(300);
+    check(a._debug_runs_hash() === b._debug_runs_hash(), 'runs: a flat sheet is untouched (runs on ≡ off without gravity)');
+  }
+
+  // --- one pass conserves water and pigment (closed edges)
+  {
+    const wc = make(true, 0.02);
+    stroke(wc);
+    wc._debug_simStep(40);
+    const s0 = wc._debug_runs_sums();
+    const moved = wc._debug_runs_pass();
+    const s1 = wc._debug_runs_sums();
+    console.log(`  one pass moved ${moved.toFixed(2)} water; Δwater ${(s1.w - s0.w).toExponential(1)}, Δpigment ${(s1.p - s0.p).toExponential(1)}`);
+    check(moved > 1, 'runs: water actually moves under gravity');
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-4, 'runs: a pass conserves water');
+    check(Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-4, 'runs: a pass conserves pigment');
+  }
+
+  // --- drips: paint ends up well below the stroke, as separate drips
+  const below = {};
+  for (const runs of [false, true]) {
+    const wc = make(runs, 0.02);
+    const { GH } = wc._debug_grid();
+    stroke(wc);
+    dryNaturally(wc);
+    const yProbe = Math.round(GH / 2 + 10 + 22); // ~22 rows under the stroke's lower edge
+    below[runs] = { paint: wc._debug_runs_paint(YELLOW, yProbe), drips: wc._debug_runs_drips(YELLOW, yProbe, 0.05) };
+  }
+  console.log(`  22 rows under the stroke: runs off paint ${below[false].paint.toFixed(3)} (${below[false].drips} drips) · runs on ${below[true].paint.toFixed(3)} (${below[true].drips} drips)`);
+  check(below[false].paint === 0, 'runs off: gravity only pools paint at the stroke (nothing below)');
+  check(below[true].paint > 0.02, 'runs on: paint runs well below the stroke');
+  check(below[true].drips >= 6, 'runs on: it runs as separate drips, not a sheet');
+
+  // --- masks are waterproof: a masked strip stops the drips
+  {
+    const wc = make(true, 0.02);
+    const { GH } = wc._debug_grid();
+    const y0 = Math.round(GH / 2 + 14);
+    wc._debug_runs_maskRow(y0, y0 + 3);
+    stroke(wc);
+    dryNaturally(wc);
+    const past = wc._debug_runs_paint(YELLOW, y0 + 8);
+    console.log(`  under a masked strip: paint ${past.toFixed(4)}`);
+    check(past === 0, 'runs: a mask stops the runs');
+  }
+
+  // --- an open bottom edge drains runs off the sheet (closed pools them)
+  {
+    const res = {};
+    for (const mode of ['closed-gravity', 'gravity']) {
+      const wc = make(true, 0.03, 2);
+      wc.edgeMode(mode); wc.gravityDirection('down');
+      const { GW, GH } = wc._debug_grid();
+      for (let x = 20; x < GW - 20; x += 2) wc.paintAt(x, GH - 24, 10, YELLOW, 0.7); // near the bottom
+      const s0 = wc._debug_runs_sums().w;
+      wc._debug_simStep(150);
+      res[mode] = wc._debug_runs_sums().w / s0;
+    }
+    console.log(`  water left after 150 steps near the bottom edge: closed ${(100 * res['closed-gravity']).toFixed(1)}% · open ${(100 * res.gravity).toFixed(1)}%`);
+    check(res.gravity < res['closed-gravity'], 'runs: an open edge drains the runs off the sheet');
+  }
+
+  // --- a run that pools against a closed edge still dries. (Regression:
+  // water delivered into the outermost ring fed the interior through wet
+  // diffusion forever — the sheet never dried.)
+  {
+    const wc = make(true, 0.015);
+    const { GW, GH } = wc._debug_grid();
+    for (let y = Math.round(GH * 0.18); y <= Math.round(GH * 0.82); y += 2) wc.paintAt(GW / 2, y, 10.8, 2, 0.7);
+    const steps = dryNaturally(wc, 3000);
+    console.log(`  vertical stroke running into the bottom edge: dry after ${steps} steps`);
+    check(wc._debug_runs_wetMax() === 0, 'runs: a run pooled at a closed edge still dries');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI dispatcher
 // ---------------------------------------------------------------------------
 
 if (!libPath) {
   console.error('usage: node washes-test-harness.cjs <path-to-washes.js> [pattern] [--seed=N] [--golden=write|check]');
-  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | all');
+  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | runs | all');
   process.exit(1);
 }
 if (!fs.existsSync(libPath)) {
@@ -1219,9 +1371,10 @@ const patterns = {
   backend: runBackend,
   'active-rect': runActiveRect,
   glaze: runGlaze,
+  runs: runRuns,
 };
 
-const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze'];
+const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze', 'runs'];
 
 function runPattern(name) {
   installMockDOM();

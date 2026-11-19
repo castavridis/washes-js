@@ -4,9 +4,11 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.4.0] — 2026-11-18
 
-**Glaze layering: `layering: 'glaze'`.** Painting over dried paint now
-behaves like glazing. Opt-in: the default stays `'mixed'`, bit-exact, so
-every existing page, test and saved state is unchanged.
+**Glaze layering (`layering: 'glaze'`) and runs (`runs: true`).**
+Painting over dried paint now behaves like glazing, and on a tilted sheet
+a loaded stroke can drip. Both are opt-in: the defaults stay `'mixed'`
+and no runs, bit-exact, so every existing page, test and saved state is
+unchanged.
 
 Why. Mixed mode keeps one deposit buffer per pigment, so paint that dried
 an hour ago is indistinguishable from paint that settled a moment ago.
@@ -48,6 +50,31 @@ Measured headless (the harness `glaze` pattern, natural drying):
     warning stating the amount clipped.
 - **`reactivation(x?)`** and **`create({ reactivation })`**: 0..1,
   default 0.05.
+- **Runs: `create({ runs: true })` and `runs(v?)`.** Until now water
+  itself never moved: it only diffused and evaporated, and gravity moved
+  pigment through water that was already there. So on a dry tilted sheet
+  a wet stroke could only slide its paint to its own lower edge. With
+  runs on and gravity on (`edgeMode('gravity' | 'closed-gravity')`,
+  `gravityStrength > 0`):
+  - **Free water flows downhill.** That is water above the thin film the
+    paper keeps (0.12 per cell, varied by the paper texture). Transport
+    is donor-cell and mass-conserving, capped at 1.0 per receiving cell.
+  - **A stroke's lower edge is pinned against dry paper** except at
+    **drip sites**: fixed columns from a low-frequency noise, about 14
+    reference-scale cells apart. Standing water along the edge drifts
+    sideways to the nearest site, beads there, and releases once the bead
+    is big enough. The released bead falls carrying most of its water, so
+    drips run in pulses down consistent channels and leave pigment
+    trails.
+  - **Suspended pigment rides along at half the water's concentration**
+    (pigment lags running water), never past 1.0 in the receiver.
+  - **Speed scales with tilt.** The pass runs 1 + gravityStrength / 0.006
+    times per step (up to 5), so a steep sheet runs fast.
+  - **Edges and masks:** closed edges pool, open edges in the flow
+    direction drain the runs off the sheet, and masks are waterproof.
+  - **No new state:** the model is derived from the wet field every pass,
+    so save/load stays exact. Runs are a setting: `state().runs` and the
+    preset field `runs`.
 - **`PigmentSpec.liftability`** (0..1, optional): how readily *dried*
   paint re-dissolves. It defaults to `min(1, 1/staining)`. Setting it
   decouples "flows while wet" from "stays put once dry", which was the
@@ -76,13 +103,23 @@ Measured headless (the harness `glaze` pattern, natural drying):
 - **The worker backend carries glaze.** The codec gains the optional
   band planes, and the worker allocates bands lazily when a step's live
   update asks for 'glaze' or an upload carries them.
+- **Runs, measured** (harness `runs` pattern, 216×216 grid, gravity
+  0.02, natural drying): 22 rows under a loaded yellow stroke, runs off
+  leave 0 paint; runs on leave 0.086 mean yellow, crossing as 9 separate
+  drips. One pass conserves water (Δ −2e-8) and pigment (Δ 7e-7). A
+  flat sheet with runs on is byte-identical to runs off. Near a closed
+  bottom edge 32% of the water is left after 150 steps, versus 10.5% with
+  the edge open.
 - **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
   stroke, in the lab format (every control labelled with its call). An
   Auto demo paints three yellow glazes and then a blue stroke across,
   with live middle/rim read-outs from `sample()`.
-  **`demos/glaze-gravity.html`** is the same pair hung upright
-  (`edgeMode('closed-gravity')`, `gravityDirection('down')`, with a
-  `gravityStrength` slider). Both pages share `demos/glaze-demo.js`.
+  **`demos/glaze-gravity.html`** is the same pair hung upright with runs
+  on: `edgeMode('closed-gravity')`, `gravityDirection('down')`, a
+  `gravityStrength` slider and a `runs(v)` toggle. Strokes bead and drip;
+  on the mixed sheet the drips carry off the re-dissolved glazes, while
+  on the glaze sheet the dried glazes stay put. Both pages share
+  `demos/glaze-demo.js`.
 
 Measured (harness `glaze` pattern, 192×144 grid, natural drying):
 
@@ -143,19 +180,32 @@ The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
 - A glaze thinner than the shift ratio (about 8% of the top band at the
   default reactivation) merges into the top band, so its colour can
   shift slightly when it dries from layered to mixed.
-- **Gravity on dry paper pools; it doesn't run.** The engine moves
-  pigment only through wet cells, and water itself isn't advected, so a
-  wet stroke on a tilted dry sheet can't run past its own footprint. Its
-  paint slides to the stroke's lower edge instead. There, pre-existing
-  behaviour in BOTH modes, suspended pigment piling into the edge cells
-  is clipped at 1.0 by the advection copy-back, so paint is lost. At
-  gravityStrength 0.025, three yellow glazes end with 610 units of
-  pigment on the sheet vs 2,608 for the same strokes laid flat (mixed),
-  and 1,510 vs 3,425 (glaze). Not changed here: it alters
-  mixed-mode output, so it needs its own golden-regenerating fix and
-  browser QA. The gravity demo uses a gentle 0.004, where after three
-  glazes: mixed upper half 0.155 → 0.259 with the lower edge stuck at
-  0.994 (the cap), vs glaze 0.155 → 0.456 and 0.553 → 1.659.
+- **Runs are CPU-only for now.** `runs(true)` hands an active GPU sim
+  back to the CPU, and `gpuSim(handle)` / `gpu: true` are refused while
+  runs are on. The worker backend runs them, bit-exact against the
+  in-process core.
+- **Runs treat the outermost ring of cells as the sheet's edge**: closed
+  edges pool one cell in. Found en route, pre-existing: wet diffusion
+  reads that ring but never updates it, so any water parked there acts
+  as a bottomless reservoir feeding the interior. A run pooled against
+  the bottom edge kept the sheet wet forever before this guard (now a
+  harness check). The same ring is behind the known boundary-pressure
+  leak (CHANGELOG 1.13.0 → Known).
+- **With runs on, damp paper runs too.** A fresh sheet starts at 0.62
+  water, so painting into a wet, tilted sheet drips (realistic), and the
+  untouched fresh sheet drains toward its lower edge. Pages that want dry
+  paper should `dry()` first, as the gravity demo does. How far drips run
+  depends on how fast the sheet dries (`evaporation()`): drips carry a
+  slow-drying stroke's suspended paint further, and a weakly staining
+  pigment can drain much of a very wet stroke into its drips.
+- **Without runs, gravity on dry paper still pools.** Paint slides to the
+  stroke's lower edge, and there, pre-existing behaviour in both modes,
+  suspended pigment piling into the edge cells is clipped at 1.0 by the
+  advection copy-back, so paint is lost. At gravityStrength 0.025, three
+  yellow glazes end with 610 units of pigment on the sheet vs 2,608 for
+  the same strokes laid flat (mixed), and 1,510 vs 3,425 (glaze). Not
+  changed here: it alters mixed-mode output, so it needs its own
+  golden-regenerating fix and browser QA.
 - At realistic glaze thickness (about 0.1–0.2 per cell), order shows as
   a subtle shift; with body it is strong (synthetic cells: blue over
   yellow rgb(84,172,74), yellow over blue rgb(101,175,57), wet mix
