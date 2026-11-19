@@ -284,6 +284,108 @@
     }
   });
 
+  // ---- dryness heat maps: the wet field under each sheet ----
+  // One sequential hue (blue): bone-dry paper recedes into the panel, and
+  // the more water a cell holds the lighter it reads. Sampled every other
+  // grid cell with sample(nx, ny).wetness, eight times a second.
+  const HEAT_RAMP = ['#0d366b', '#104281', '#184f95', '#1c5cab', '#256abf', '#2a78d6',
+    '#3987e5', '#5598e7', '#6da7ec', '#86b6ef', '#9ec5f4', '#b7d3f6', '#cde2fb'];
+  const HEAT_SURFACE = '#16191e';
+  const FILM = 0.12; // what the paper holds: runs move only the water above it
+  const hex = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+  const HEAT_LUT = new Uint8ClampedArray(256 * 3);
+  {
+    const surf = hex(HEAT_SURFACE), ramp = HEAT_RAMP.map(hex);
+    for (let v = 0; v < 256; v++) {
+      const w = v / 255;
+      let c;
+      if (w < 0.004) c = surf; // dry
+      else {
+        const t = w * (ramp.length - 1), k = Math.min(ramp.length - 2, Math.floor(t)), f = t - k;
+        c = ramp[k].map((x, j) => x + (ramp[k + 1][j] - x) * f);
+      }
+      HEAT_LUT[v * 3] = c[0]; HEAT_LUT[v * 3 + 1] = c[1]; HEAT_LUT[v * 3 + 2] = c[2];
+    }
+  }
+  const heatCss = document.createElement('style');
+  heatCss.textContent = `
+    .heat{ margin-top:10px; }
+    .heat .heatlab{ font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); margin:0 0 6px; }
+    .heat .heatbox{ position:relative; }
+    .heat canvas{ display:block; width:100%; aspect-ratio:1/1; background:${HEAT_SURFACE};
+      border:1px solid var(--line); border-radius:14px; }
+    .heat .heattip{ position:absolute; pointer-events:none; padding:4px 7px; border-radius:7px;
+      background:#0e1013e6; border:1px solid var(--line); color:var(--ink);
+      font:11px/1.4 ui-monospace,Menlo,Consolas,monospace; white-space:nowrap; transform:translate(10px,-50%); }
+    .heat .heatkey{ position:relative; height:10px; margin:8px 0 2px; border-radius:5px;
+      background:linear-gradient(90deg, ${HEAT_SURFACE} 0%, ${HEAT_RAMP[0]} 0.4%, ${HEAT_RAMP.join(', ')}); }
+    .heat .heatkey i{ position:absolute; top:-3px; bottom:-3px; width:1px; background:var(--ink); opacity:.55; }
+    .heat .heatticks{ position:relative; height:16px; font:10px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); }
+    .heat .heatticks span{ position:absolute; transform:translateX(-50%); white-space:nowrap; }
+    .heat .heatticks span:first-child{ transform:none; }
+    .heat .heatticks span:last-child{ transform:translateX(-100%); }
+    .heat .heatstat{ font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); }`;
+  document.head.appendChild(heatCss);
+  const heats = [];
+  function makeHeat(wc, afterId) {
+    const after = $(afterId);
+    const wrap = document.createElement('div');
+    wrap.className = 'heat';
+    wrap.innerHTML =
+      '<div class="heatlab">dryness — <code class="api">sample(nx, ny).wetness</code></div>' +
+      '<div class="heatbox"><canvas role="img" aria-label="Wetness heat map of this sheet"></canvas><div class="heattip" hidden></div></div>' +
+      `<div class="heatkey"><i style="left:${FILM * 100}%"></i></div>` +
+      `<div class="heatticks"><span style="left:0">0 dry</span><span style="left:${FILM * 100}%">${FILM} film</span>` +
+      '<span style="left:50%">0.5</span><span style="left:100%">1 saturated</span></div>' +
+      '<div class="heatstat"></div>';
+    after.insertAdjacentElement('afterend', wrap);
+    const canvas = wrap.querySelector('canvas'), tip = wrap.querySelector('.heattip');
+    const h = { wc, canvas, tip, stat: wrap.querySelector('.heatstat'), ctx: canvas.getContext && canvas.getContext('2d'), img: null };
+    // hover: the wetness under the pointer
+    canvas.addEventListener('pointermove', (e) => {
+      const r = canvas.getBoundingClientRect();
+      const nx = (e.clientX - r.left) / r.width, ny = (e.clientY - r.top) / r.height;
+      if (!(nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1)) { tip.hidden = true; return; }
+      const w = wc.sample(nx, ny).wetness;
+      tip.textContent = w < 0.004 ? 'dry' : `wetness ${w.toFixed(2)}` + (w <= FILM ? ' · film' : '');
+      tip.style.left = `${e.clientX - r.left}px`;
+      tip.style.top = `${e.clientY - r.top}px`;
+      tip.hidden = false;
+    });
+    canvas.addEventListener('pointerleave', () => { tip.hidden = true; });
+    heats.push(h);
+  }
+  function drawHeat(h) {
+    const { gridWidth: GW, gridHeight: GH } = h.wc.grid.size();
+    const cols = Math.max(1, GW >> 1), rows = Math.max(1, GH >> 1);
+    if (h.canvas.width !== cols || h.canvas.height !== rows) {
+      h.canvas.width = cols; h.canvas.height = rows;
+      h.img = h.ctx && h.ctx.createImageData ? h.ctx.createImageData(cols, rows) : null;
+    }
+    let damp = 0, water = 0, wettest = 0;
+    const px = h.img && h.img.data;
+    for (let j = 0; j < rows; j++) {
+      const gy = Math.min(GH - 1, j * 2 + 1);
+      for (let i = 0; i < cols; i++) {
+        const w = h.wc.grid.sample(Math.min(GW - 1, i * 2 + 1), gy).wetness;
+        if (w > 0.04) damp++;
+        water += w;
+        if (w > wettest) wettest = w;
+        if (px) {
+          const v = Math.max(0, Math.min(255, Math.round(w * 255))) * 3, o = (j * cols + i) * 4;
+          px[o] = HEAT_LUT[v]; px[o + 1] = HEAT_LUT[v + 1]; px[o + 2] = HEAT_LUT[v + 2]; px[o + 3] = 255;
+        }
+      }
+    }
+    if (h.img) h.ctx.putImageData(h.img, 0, 0);
+    h.stat.textContent = `damp ${(100 * damp / (cols * rows)).toFixed(1)}% of the sheet · ` +
+      `water ≈ ${(water * 4).toFixed(0)} cells' worth · wettest ${wettest.toFixed(2)}`;
+  }
+  makeHeat(mixed, 'readMixed');
+  makeHeat(glaze, 'readGlaze');
+  setInterval(() => { if (!document.hidden) heats.forEach(drawHeat); }, 125);
+  heats.forEach(drawHeat);
+
   selectPig('yellow');
   showReadouts();
   status(`ready — engine ${window.Washes.version} · two sheets, one stroke` +

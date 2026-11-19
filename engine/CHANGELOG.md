@@ -188,7 +188,12 @@ Measured headless (the harness `glaze` pattern, natural drying):
   (`gravityDirection('radial')`, gravityStrength 0.02): the Auto demo
   paints three yellow rings and a blue stroke across, and the read-outs
   become inner half / outer edge / ran outward. All three pages share
-  `demos/glaze-demo.js` (`data-direction` picks the pull).
+  `demos/glaze-demo.js` (`data-direction` picks the pull). Under each sheet, a
+  live **dryness heat map**: the wet field from `sample().wetness` (every
+  other grid cell, eight times a second), one sequential blue from dry
+  paper (which fades into the panel) to saturated, with a legend marking
+  the 0.12 film the paper holds, a damp-area / water / wettest read-out,
+  and the wetness under the pointer on hover.
 
 Measured (harness `glaze` pattern, 192×144 grid, natural drying):
 
