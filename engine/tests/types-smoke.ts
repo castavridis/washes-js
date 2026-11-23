@@ -273,6 +273,13 @@ const lbStrength: number = wcLiftBead.liftBead() + wcLiftBead.state().liftBead;
 void lbStrength;
 // @ts-expect-error — liftBead takes a number, not a boolean
 wcLiftBead.liftBead(true);
+// beading (v2.5)
+const wcBeading = Washes.create(hostElement, { beading: 1 });
+wcBeading.beading(0.5).paint(0.5, 0.5, 0.1, 'blue', 0.8);
+const bdStrength: number = wcBeading.beading() + wcBeading.state().beading;
+void bdStrength;
+// @ts-expect-error — beading takes a number, not a boolean
+wcBeading.beading(true);
 
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {

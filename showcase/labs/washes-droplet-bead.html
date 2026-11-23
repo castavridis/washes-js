@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — droplet beading</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1240px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #sheets{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .stage{ width:100%; aspect-ratio:1/1; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; cursor:crosshair; }
+  .cap{ margin-top:6px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); text-align:center; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  @media (max-width:860px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #sheets{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Droplet beading</h1>
+    <p class="sub">On hard-sized paper a loaded droplet doesn't seep flat — surface tension holds it as a standing bead that gathers itself tight and dries into a compact, concentrated mark. Click to drop a droplet on BOTH sheets; drag to paint a stroke. Only the left sheet beads.</p>
+
+    <div class="grp">
+      <div class="lab">Beading — <code class="api">beading(x)</code>, left sheet</div>
+      <input type="range" id="bd" min="0" max="1" step="0.05" value="1">
+      <div class="mini" id="bdReadout">beading(1.00) — watch the left droplet pull itself round</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Droplet</div>
+      <div class="mini" style="margin:0 0 4px;">Size</div>
+      <input type="range" id="size" min="0.04" max="0.14" step="0.005" value="0.085">
+      <div class="mini" style="margin:8px 0 4px;">Pigment in the water</div>
+      <input type="range" id="ink" min="0" max="1" step="0.05" value="0.6">
+      <div class="mini" id="dropReadout">R 0.085 · ink 0.60</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Pigment — <code class="api">paint(.., name)</code></div>
+      <div class="row">
+        <button class="pill" data-pig="rose">rose</button>
+        <button class="pill" data-pig="yellow">yellow</button>
+        <button class="pill on" data-pig="blue">blue</button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Drying — <code class="api">evaporation(x)</code></div>
+      <input type="range" id="evap" min="2" max="12" step="0.5" value="4">
+      <div class="mini" id="evapReadout">evaporation(4)</div>
+    </div>
+
+    <div class="grp">
+      <div class="row">
+        <button class="pill" id="rain">droplet rain</button>
+        <button class="pill" id="reset">Reset</button>
+      </div>
+      <div class="mini">Rain drops a scatter of droplets on both sheets — beads left, blots right.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="sheets">
+      <div>
+        <div class="stage" id="stageA"></div>
+        <div class="cap" id="capA">beading(1) — the droplet holds and gathers</div>
+      </div>
+      <div>
+        <div class="stage" id="stageB"></div>
+        <div class="cap">beading(0) — the same droplet seeps flat</div>
+      </div>
+    </div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../../engine/dist/washes.standalone.js"></script>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const status = m => { statusEl.textContent = m; };
+
+const mk = (host, beading) => window.Washes.create(host, { gpu:false, pointer:false, canvasScale:1, beading });
+const A = mk($('stageA'), 1);   // the beading sheet
+const B = mk($('stageB'), 0);   // the control
+const BOTH = [A, B];
+for (const wc of BOTH){ wc.paperColor('#fdf3ee'); wc.paintLoad(0.6); wc.waterLoad(2); wc.evaporation(4); }
+
+let pig = 'blue', drag = false;
+
+function settings(){
+  return { bd:Number($('bd').value), R:Number($('size').value),
+           ink:Number($('ink').value), evap:Number($('evap').value) };
+}
+function applySettings(){
+  const s = settings();
+  A.beading(s.bd);
+  for (const wc of BOTH) wc.evaporation(s.evap);
+  $('bdReadout').textContent = 'beading('+s.bd.toFixed(2)+')' + (s.bd === 0 ? ' — off: both sheets match' : '');
+  $('capA').textContent = 'beading('+s.bd.toFixed(2)+') — the droplet holds and gathers';
+  $('dropReadout').textContent = 'R '+s.R.toFixed(3)+' · ink '+s.ink.toFixed(2);
+  $('evapReadout').textContent = 'evaporation('+s.evap+')';
+  return s;
+}
+
+// One droplet: a loaded dome of water with pigment in it (overlapping
+// dabs — the sim caps wet at 1 per cell, so the dome is a footprint,
+// and with beading on the contact line pulls it tight).
+function droplet(nx, ny){
+  const s = applySettings();
+  const k = s.ink;
+  for (const wc of BOTH){
+    for (const [ox, oy, rr, kk] of [[0,0,1,1],[0,0,0.72,0.8],[-0.28,-0.28,0.5,0.5],[0.28,0.28,0.5,0.5]]){
+      const x = nx + ox*s.R, y = ny + oy*s.R, r = rr*s.R;
+      if (k > 0) wc.paint(x, y, r, pig, 0.65*kk*k);
+      wc.paint(x, y, r, 'water', 0.5*kk);
+    }
+  }
+  status('droplet('+nx.toFixed(2)+', '+ny.toFixed(2)+') R '+s.R.toFixed(3)+" '"+pig+"' — same drop on BOTH; the left one beads");
+}
+
+function locate(wc, e){
+  const r = wc.displayRect();
+  return { nx:(e.clientX - r.x) / r.width, ny:(e.clientY - r.y) / r.height };
+}
+let downAt = null;
+function down(wc, e){
+  drag = true; downAt = locate(wc, e);
+}
+function move(wc, e){
+  if (!drag) return;
+  const p = locate(wc, e);
+  if (downAt){ droplet(downAt.nx, downAt.ny); downAt = null; } // the press point
+  const s = settings();
+  for (const w of BOTH) w.stroke(p.nx, p.ny, { pigment:pig, strength:0.7, nradius:s.R*0.45 });
+  status('stroke('+p.nx.toFixed(2)+', '+p.ny.toFixed(2)+') — strokes tighten at their edges too while beading is on');
+}
+function up(){
+  if (!drag) return;
+  drag = false;
+  if (downAt){ droplet(downAt.nx, downAt.ny); downAt = null; } // a clean click = one droplet
+  for (const w of BOTH) w.penUp();
+}
+for (const [el, wc] of [[$('stageA'), A], [$('stageB'), B]]){
+  el.addEventListener('pointerdown', e => { if (el.setPointerCapture) try{ el.setPointerCapture(e.pointerId); }catch(_){} down(wc, e); });
+  el.addEventListener('pointermove', e => move(wc, e));
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointerleave', up);
+  el.addEventListener('pointercancel', up);
+}
+
+document.querySelectorAll('[data-pig]').forEach(b => b.addEventListener('click', ()=>{
+  pig = b.dataset.pig;
+  document.querySelectorAll('[data-pig]').forEach(x=>x.classList.toggle('on', x===b));
+  status('pigment: '+pig);
+}));
+$('bd').addEventListener('input', applySettings);
+$('size').addEventListener('input', applySettings);
+$('ink').addEventListener('input', applySettings);
+$('evap').addEventListener('input', applySettings);
+
+$('rain').addEventListener('click', ()=>{
+  for (let i = 0; i < 7; i++) droplet(0.15 + Math.random()*0.7, 0.15 + Math.random()*0.7);
+  status('droplet rain — beads on the left, blots on the right');
+});
+$('reset').addEventListener('click', ()=>{
+  for (const wc of BOTH){ wc.reset(); wc.paperColor('#fdf3ee'); }
+  applySettings();
+  status('reset — both sheets wiped');
+});
+
+applySettings();
+droplet(0.5, 0.45);
+status('ready — a droplet is already down; watch the left one hold while the right seeps');
+</script>
+</body>
+</html>

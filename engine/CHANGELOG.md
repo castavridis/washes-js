@@ -27,6 +27,27 @@ equivalence and render goldens are unchanged).
   mostly-absorbed stroke's lift is a byte-exact no-op.
 - Carried in `state()`, presets (`getPreset`/`applyPreset`), the v2
   chain, and the typed surface (`washes.d.ts`).
+- **`create({ beading: x })`** and **`beading(x?)`** (getter / chainable
+  setter, 0–1, default 0): droplet beading — hard-sized-paper behavior.
+  Two halves, both in `diffuseWet`'s world: the flux of a diffusion pair
+  that straddles the damp-film threshold (the droplet's contact line) is
+  pinned down to 2%, and once per step every contact-line cell hands
+  `BEAD_TIGHTEN` of its water above the retreat trail to its wettest
+  8-neighbour, pigment riding at 0.85 of concentration (a retreating
+  contact line sweeps its pigment along; at the runs' 0.5 lag the
+  retreat painted tide rings and the dried mark came out LARGER than
+  with beading off). A loaded droplet gathers itself into a tight dome
+  and dries compact and concentrated; strokes painted while beading is
+  on tighten at their edges too. Measured (harness `beading` pattern,
+  360×360, evaporation 4): wet footprint after 100 steps 493 cells vs
+  599 with beading off (−18%); dried peak 0.374 vs 0.265 (+41%); one
+  tighten pass conserves to ~1e-7; masks block the pull. Design note: a
+  first cut only pinned diffusion — bit-identical to off in practice,
+  both because a brush falloff leaves no steep wet-to-dry pair for a
+  standing-water gate to fire on, and because at these rates evaporation,
+  not capillary spread, rules a droplet's life; the active tighten pass
+  is what makes the bead. CPU-only (the GPU wet-diffusion shader has no
+  pin), the same three guards as runs.
 
 Measured headless (the harness `liftbead` pattern, 360×360 sheet,
 `waterLoad(2)`, strength 0.8, 240 steps after the lift):

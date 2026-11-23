@@ -77,6 +77,7 @@ export function createSimCore(env) {
     VEL_CLAMP = s.VEL_CLAMP; PIGMENTS = s.PIGMENTS;
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
     _runs = !!s.runs;
+    _beading = +s.beading || 0;
     if (_glaze) _refreshGlazeParams(s.reactivation, s.scrub, s.wetStain);
   }
 
@@ -333,6 +334,82 @@ export function createSimCore(env) {
   const LIFTB_PRES = 0.9;
   const LIFTB_PULL = 0.22;
   const LIFTB_CARRY = 0.5;
+
+  // ============================================================
+  // DROPLET BEADING (v2.5) — opt-in beading(x), x > 0
+  // ============================================================
+  // On hard-sized paper a loaded droplet doesn't seep flat — surface
+  // tension holds it as a standing bead with a crisp edge, and it dries
+  // into a compact, concentrated mark instead of a pale wash. The sim's
+  // capillary spread (diffuseWet) knows nothing of tension: every wet
+  // cell bleeds into its drier neighbours alike, so a dropped bead
+  // doubles its footprint in a few hundred steps.
+  //
+  //   Contact line with beading on, the flux of each diffusion PAIR is
+  //                scaled down where the pair STRADDLES the damp-film
+  //                threshold: one side part of the wet body (above
+  //                BEAD_FRINGE), the other damp-to-dry paper (below it).
+  //                That straddle IS the droplet's contact line, and it
+  //                exists at any stamp — a first cut gated on standing
+  //                water (>0.3) against near-dry paper never fired,
+  //                because a brush falloff leaves a smooth gradient with
+  //                no such steep pair anywhere (measured: beading 1 was
+  //                bit-identical to 0). The pin ramps with how wet the
+  //                body side is ((hi − FRINGE)/BEAD_RAMP, capped) and
+  //                how dry the far side is ((FRINGE − lo)/FRINGE), and
+  //                the factor is a symmetric function of the two cells'
+  //                water, so both sides of a pair see the same reduced
+  //                flux and the pass stays mass-conserving.
+  //   Interior     two body cells are both above BEAD_FRINGE, so the
+  //                bead keeps equalizing internally and reads as one
+  //                body of water, not a frozen stamp.
+  //   The fringe   the damp halo below BEAD_FRINGE spreads and
+  //                evaporates as before (both sides under the line →
+  //                factor 1), dying quickly — which is what crisps the
+  //                dried edge.
+  //   Release      as the bead evaporates toward BEAD_FRINGE the ramp
+  //                lets go and the last film spreads normally: a nearly-
+  //                dry droplet loses its grip, and runs/gravity can
+  //                still tear a standing bead downhill (runWater has its
+  //                own pinning rules; the two coexist).
+  //   BEAD_PIN     how much of the pair flux the pin removes at
+  //                beading(1): 0.98 leaves 2% seep, enough that the
+  //                contact line reads organic, not stencilled.
+  //   Tightening   the pin alone is nearly invisible (measured: wet
+  //                footprint 533 vs 537 cells at step 150 — evaporation,
+  //                not spread, rules a droplet's life at these rates).
+  //                What makes a real droplet a BEAD is active surface
+  //                tension: the contact line pulls IN. beadWater() runs
+  //                once per step: every contact-line cell (above
+  //                BEAD_FRINGE with a drier-than-fringe 4-neighbour)
+  //                hands BEAD_TIGHTEN·beading of its water above
+  //                BEAD_TRAIL to its wettest 8-neighbour (donor-cell,
+  //                from a snapshot, receiver capped at RUN_WET_MAX so a
+  //                saturated dome just holds), suspended pigment riding
+  //                at BEAD_CARRY of its concentration — 0.85, well above
+  //                the runs' 0.5 lag: a retreating contact line sweeps
+  //                its pigment along, or the retreat paints tide rings
+  //                across the whole original footprint (measured: the
+  //                dried mark came out LARGER than with beading off at
+  //                carry 0.5). BEAD_TRAIL (= RUN_FILM) is the damp trace
+  //                the retreat leaves. The droplet visibly
+  //                gathers itself into a tight dome and dries compact
+  //                and concentrated; a wash painted while beading is on
+  //                tightens at its edges too — hard-sized paper does
+  //                that to strokes as well.
+  // Scaled by the beading knob continuously (0 = off, the exact v2.4
+  // expression — the pinned branch is taken only when the knob is > 0 so
+  // the goldens stay bit-identical). Stateless, derived from the wet
+  // field every pass; masks unchanged (frozen cells already skip).
+  // CPU-only: the GPU wet-diffusion shader doesn't know the pin, so the
+  // host keeps the sim on the CPU while beading is on (runs' rule).
+  const BEAD_RAMP = 0.2;
+  const BEAD_FRINGE = 0.12;
+  const BEAD_PIN = 0.98;
+  const BEAD_TIGHTEN = 0.35;
+  const BEAD_TRAIL = 0.04;
+  const BEAD_CARRY = 0.85;
+  let _beading = 0;
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
   // fresh-paint rule, decoupled so a pigment can flow freely while wet
@@ -2088,7 +2165,99 @@ export function createSimCore(env) {
             wd = wet_tmp[i + GW];
           if (c < 1e-6 && wa < 1e-6 && wb < 1e-6 && wc < 1e-6 && wd < 1e-6)
             continue;
-          wet[i] = c + k * (wa + wb + wc + wd - 4 * c);
+          if (_beading > 0) {
+            // Pairwise flux with the beading pin (see the BEADING block).
+            // The factor is symmetric in (c, neighbour), so each pair
+            // sees one flux from both sides and the pass conserves.
+            wet[i] =
+              c +
+              k *
+                (_beadPair(c, wa) * (wa - c) +
+                  _beadPair(c, wb) * (wb - c) +
+                  _beadPair(c, wc) * (wc - c) +
+                  _beadPair(c, wd) * (wd - c));
+          } else {
+            wet[i] = c + k * (wa + wb + wc + wd - 4 * c);
+          }
+        }
+      }
+    }
+
+    // The beading pin for one diffusion pair — 1 means normal capillary
+    // spread, down to (1 − beading·BEAD_PIN) for a standing-water cell
+    // against near-dry paper. Symmetric in its arguments by construction
+    // (hi/lo), which is what keeps diffuseWet mass-conserving.
+    function _beadPair(a, b) {
+      const hi = a > b ? a : b;
+      if (hi <= BEAD_FRINGE) return 1;
+      const lo = a > b ? b : a;
+      if (lo >= BEAD_FRINGE) return 1;
+      let s1 = (hi - BEAD_FRINGE) / BEAD_RAMP;
+      if (s1 > 1) s1 = 1;
+      const s2 = (BEAD_FRINGE - lo) / BEAD_FRINGE;
+      return 1 - _beading * BEAD_PIN * s1 * s2;
+    }
+
+    // The active half of droplet beading (see the BEADING block): once
+    // per step every contact-line cell hands part of its water above the
+    // retreat trail to its wettest 8-neighbour — the droplet gathers
+    // itself into a dome. Donor decisions read a snapshot (wet_tmp is
+    // free scratch here: diffuseWet and movePigment are done with it, as
+    // runWater's own snapshot already relies on), writes go to the live
+    // field with the receiver capped at RUN_WET_MAX, so the pass is
+    // mass-conserving and order-independent in its choices. Masked cells
+    // neither donate nor receive. Pigment rides the moved water at
+    // BEAD_CARRY of the donor's concentration, capped at MAX_PIGMENT
+    // (the rest waits, as in the runs).
+    function beadWater() {
+      if (activeRectIsEmpty()) return;
+      const x0 = Math.max(1, activeMinX - 1), x1 = Math.min(GW - 2, activeMaxX + 1);
+      const y0 = Math.max(1, activeMinY - 1), y1 = Math.min(GH - 2, activeMaxY + 1);
+      for (let y = y0; y <= y1; y++) {
+        const a = y * GW + Math.max(0, x0 - 1), b = y * GW + Math.min(GW - 1, x1 + 1) + 1;
+        wet_tmp.set(wet.subarray(a, b), a);
+      }
+      const wt = wet_tmp;
+      const rate = BEAD_TIGHTEN * _beading;
+      for (let y = y0; y <= y1; y++) {
+        const yo = y * GW;
+        const rowMaybeMasked = maskActive && y >= maskRectMinY && y <= maskRectMaxY;
+        for (let x = x0; x <= x1; x++) {
+          const i = yo + x;
+          const w = wt[i];
+          if (w <= BEAD_FRINGE) continue;
+          if (rowMaybeMasked && x >= maskRectMinX && x <= maskRectMaxX && mask[i] > MASK_THRESHOLD) continue;
+          // A contact-line cell: a drier-than-fringe 4-neighbour.
+          if (!(wt[i - 1] < BEAD_FRINGE || wt[i + 1] < BEAD_FRINGE ||
+                wt[i - GW] < BEAD_FRINGE || wt[i + GW] < BEAD_FRINGE)) continue;
+          // The wettest 8-neighbour (snapshot) is the body to retreat into.
+          let j = -1, best = w;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nj = i + dy * GW + dx;
+              const nw = wt[nj];
+              if (nw > best) { best = nw; j = nj; }
+            }
+          }
+          if (j < 0) continue; // a local peak IS the bead — it holds
+          if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+          let amt = (w - BEAD_TRAIL) * rate;
+          const room = RUN_WET_MAX - wet[j];
+          if (amt > room) amt = room;
+          if (amt <= 0) continue;
+          wet[i] -= amt;
+          wet[j] += amt;
+          const rideFrac = (amt / w) * BEAD_CARRY;
+          for (let c = 0; c < 3; c++) {
+            let ride = g[c][i] * rideFrac;
+            if (ride <= 0) continue;
+            const roomP = MAX_PIGMENT - g[c][j];
+            if (ride > roomP) ride = roomP;
+            if (ride <= 0) continue;
+            g[c][i] -= ride;
+            g[c][j] += ride;
+          }
         }
       }
     }
@@ -2649,6 +2818,8 @@ export function createSimCore(env) {
       movePigment();
       // v2.4 — runs: free water flows downhill (no-op unless runs + gravity)
       if (_runs) runWater();
+      // v2.5 — droplet beading: the contact line pulls in (BEADING block)
+      if (_beading > 0) beadWater();
       // v0.81 — open-boundary outflow drainage. No-op when all edges
       // closed. Runs after movePigment so the drained values include the
       // result of this frame's advection. adt matches movePigment's
@@ -3107,6 +3278,9 @@ export function createSimCore(env) {
     RUN_HOLD, RUN_BODY, RUN_WET_MAX, RUN_PIN, RUN_BEAD_VOL,
     LIFTB_WET_MIN, LIFTB_WET_FULL, LIFTB_PRES,
     glazeActive: () => _glaze,
+    beadingActive: () => _beading,
+    beadWater() { _refreshLive(); return beadWater(); },
+    BEAD_FRINGE, BEAD_PIN, BEAD_TIGHTEN, BEAD_CARRY,
     glazeParams: () => ({
       reactivation: _reactivation,
       liftability: [_gL0, _gL1, _gL2],
