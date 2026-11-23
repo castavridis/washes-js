@@ -78,6 +78,21 @@
     </div>
 
     <div class="grp">
+      <div class="lab">Gravity — <code class="api">gravityDirection(d).gravityStrength(s)</code></div>
+      <div class="row">
+        <button class="pill on" data-grav="flat">flat</button>
+        <button class="pill" data-grav="down">down</button>
+        <button class="pill" data-grav="radial">radial</button>
+      </div>
+      <div class="mini" style="margin:8px 0 4px;">Strength</div>
+      <input type="range" id="gs" min="0" max="0.03" step="0.001" value="0.015">
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="runsPill">runs</button>
+      </div>
+      <div class="mini" id="gravReadout">flat — both sheets level. With runs on, gravity can tear a standing bead downhill: the left bead holds, then drips; the right just streaks.</div>
+    </div>
+
+    <div class="grp">
       <div class="row">
         <button class="pill" id="rain">droplet rain</button>
         <button class="pill" id="reset">Reset</button>
@@ -114,7 +129,7 @@ const B = mk($('stageB'), 0);   // the control
 const BOTH = [A, B];
 for (const wc of BOTH){ wc.paperColor('#fdf3ee'); wc.paintLoad(0.6); wc.waterLoad(2); wc.evaporation(4); }
 
-let pig = 'blue', drag = false;
+let pig = 'blue', drag = false, grav = 'flat', runsOn = false;
 
 function settings(){
   return { bd:Number($('bd').value), bl:Number($('bl').value), R:Number($('size').value),
@@ -131,6 +146,22 @@ function applySettings(){
   $('dropReadout').textContent = 'R '+s.R.toFixed(3)+' · ink '+s.ink.toFixed(2);
   $('evapReadout').textContent = 'evaporation('+s.evap+')';
   return s;
+}
+
+function applyGravity(){
+  const gs = Number($('gs').value);
+  for (const wc of BOTH){
+    if (grav === 'flat'){
+      wc.edgeMode('closed').gravityStrength(0);
+    } else {
+      wc.edgeMode('closed-gravity').gravityDirection(grav).gravityStrength(gs);
+    }
+    wc.runs(runsOn);
+  }
+  $('gravReadout').textContent = grav === 'flat'
+    ? 'flat — both sheets level' + (runsOn ? ' (runs armed, waiting for gravity)' : '')
+    : "edgeMode('closed-gravity').gravityDirection('"+grav+"').gravityStrength("+gs+")" + (runsOn ? ' + runs(true)' : '');
+  status(grav === 'flat' ? 'gravity: flat' : 'gravity: '+grav+' @ '+gs+(runsOn ? ' with runs' : ''));
 }
 
 // One droplet: a loaded dome of water with pigment in it (overlapping
@@ -188,6 +219,17 @@ document.querySelectorAll('[data-pig]').forEach(b => b.addEventListener('click',
 }));
 $('bd').addEventListener('input', applySettings);
 $('bl').addEventListener('input', applySettings);
+document.querySelectorAll('[data-grav]').forEach(b => b.addEventListener('click', ()=>{
+  grav = b.dataset.grav;
+  document.querySelectorAll('[data-grav]').forEach(x=>x.classList.toggle('on', x===b));
+  applyGravity();
+}));
+$('gs').addEventListener('input', applyGravity);
+$('runsPill').addEventListener('click', ()=>{
+  runsOn = !runsOn;
+  $('runsPill').classList.toggle('on', runsOn);
+  applyGravity();
+});
 $('size').addEventListener('input', applySettings);
 $('ink').addEventListener('input', applySettings);
 $('evap').addEventListener('input', applySettings);
@@ -199,6 +241,7 @@ $('rain').addEventListener('click', ()=>{
 $('reset').addEventListener('click', ()=>{
   for (const wc of BOTH){ wc.reset(); wc.paperColor('#fdf3ee'); }
   applySettings();
+  applyGravity();
   status('reset — both sheets wiped');
 });
 
