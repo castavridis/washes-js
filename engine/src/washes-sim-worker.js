@@ -56,6 +56,21 @@ function makeFields(N) {
   };
 }
 
+// v2.4 — glaze layering: the dried bands are allocated the first time the
+// live state asks for 'glaze' or an uploaded state carries them. Live
+// updates arrive with 'step' (and 'live'/'init'), so check at each. The
+// core treats absent bands as mixed mode.
+function ensureGlazeFields(force) {
+  if (!fields || fields.fb) return;
+  if (!force && !(live && live.layering === 'glaze')) return;
+  const N = dims.N;
+  const F = () => new Float32Array(N);
+  fields.fb = [F(), F(), F()];
+  fields.ft = [F(), F(), F()];
+  fields.fArm = new Uint8Array(N);
+  if (core) core.refreshBindings();
+}
+
 port.on((msg) => {
   switch (msg.t) {
     case 'init': {
@@ -77,16 +92,18 @@ port.on((msg) => {
           if (rMaxY > live.maskRectMaxY) live.maskRectMaxY = rMaxY;
         },
       });
+      ensureGlazeFields();
       if (msg.generatePaper) core.generatePaper();
       port.post({ t: 'ready' });
       break;
     }
     case 'live': {
       Object.assign(live, msg.live);
+      ensureGlazeFields();
       break;
     }
     case 'step': {
-      if (msg.live) Object.assign(live, msg.live);
+      if (msg.live) { Object.assign(live, msg.live); ensureGlazeFields(); }
       const n = msg.n == null ? 1 : msg.n;
       for (let i = 0; i < n; i++) core.simStep(msg.params);
       if (msg.id != null) port.post({ t: 'stepped', id: msg.id, n });
@@ -122,6 +139,7 @@ port.on((msg) => {
       break;
     }
     case 'upload': {
+      ensureGlazeFields(!!(msg.state && msg.state.fixedBase));
       unpackState(msg.state, fields);
       // restored content is unknown to the rect tracker — start full and
       // let the next shrink scan tighten (same policy as the CPU adapter)
@@ -130,7 +148,7 @@ port.on((msg) => {
       break;
     }
     case 'download': {
-      const s = packState(fields, allocState(dims.N));
+      const s = packState(fields, allocState(dims.N, { glaze: !!fields.fb }));
       port.post({ t: 'state', id: msg.id, state: s }, stateTransferList(s));
       break;
     }

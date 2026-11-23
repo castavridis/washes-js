@@ -140,8 +140,13 @@
     }
 
     // Normalize one developer-supplied pigment spec into the engine record
-    // shape {name,K,S,density,staining,granulation}. Accepts either an
-    // explicit {K,S,...} or a {color:'#hex'|css, density?,staining?,granulation?}.
+    // shape {name,K,S,density,staining,granulation,liftability}. Accepts
+    // either an explicit {K,S,...} or a
+    // {color:'#hex'|css, density?,staining?,granulation?,liftability?}.
+    // v2.4 — liftability (0..1, glaze layering only): how readily DRIED
+    // paint re-dissolves when re-wetted or scrubbed. null = derive from
+    // staining (1/staining, capped at 1) — set it to decouple "flows
+    // freely while wet" from "stays put once dry".
     function _normalizePigment(spec, idx) {
       if (!spec || typeof spec !== "object")
         throw new Error("pigments(): entry " + idx + " must be an object");
@@ -161,7 +166,15 @@
         density: spec.density == null ? 0.04 : +spec.density,
         staining: spec.staining == null ? 2.5 : +spec.staining,
         granulation: gran,
+        liftability: _normalizeLiftability(spec.liftability, idx),
       };
+    }
+    function _normalizeLiftability(v, idx) {
+      if (v === undefined || v === null) return null;
+      const n = +v;
+      if (!isFinite(n))
+        throw new Error("pigments(): entry " + idx + " liftability must be a number 0..1 (or null); got " + JSON.stringify(v));
+      return n < 0 ? 0 : n > 1 ? 1 : n;
     }
 
     // Single source of truth for which array is live. Custom palette wins
@@ -198,6 +211,7 @@
         density: 0,
         staining: 0,
         granulation: 0,
+        liftability: null,
       },
       {
         name: "Hansa Yellow (auto)",
@@ -206,6 +220,7 @@
         density: 0,
         staining: 0,
         granulation: 0,
+        liftability: null,
       },
       {
         name: "Cerulean Blue (auto)",
@@ -214,6 +229,7 @@
         density: 0,
         staining: 0,
         granulation: 0,
+        liftability: null,
       },
     ];
 

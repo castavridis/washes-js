@@ -68,6 +68,29 @@ export interface GpuSimParams {
   edgeOpenRight: boolean;
   edgeOpenTop: boolean;
   edgeOpenBottom: boolean;
+  /**
+   * v2.4 — glaze layering (consumed only after `setLayering('glaze')`).
+   * The lib passes `maxPigment: 1e9` in glaze so the transfer pass's dry
+   * fold never clips — the glaze settle pass moves that deposit into the
+   * dried bands.
+   */
+  layering?: 'mixed' | 'glaze';
+  /** Per-pigment re-wet release share r_k = reactivation · liftability. */
+  pigReactK?: [number, number, number];
+  /** Per-pigment dried-band lift factor FIXED_LIFT · liftability (the lift brush). */
+  pigFixedLiftK?: [number, number, number];
+  /** Per-pigment water-brush scrub factor GLAZE_SCRUB · (SCRUB_FLOOR + (1 − SCRUB_FLOOR) · liftability). */
+  pigScrubK?: [number, number, number];
+  /** Share of what the water brush loosens that leaves with the brush (GLAZE_PICKUP). */
+  glazePickup?: number;
+  /** A thin dried film clings: the scrub rate × t / (t + glazeStain). */
+  glazeStain?: number;
+  /** A settling wash must carry ≥ this × the top band to become the new top. */
+  glazeShiftRatio?: number;
+  /** A settling wash below this total merges into the top band. */
+  glazeMinLayer?: number;
+  /** Per-pigment cap of each dried band (the lib passes FIXED_MAX, 1.0). */
+  glazeFixedMax?: number;
 }
 
 /** Float32Array buffers for full-state CPU↔GPU sync. */
@@ -80,6 +103,10 @@ export interface GpuSimState {
   deposit: Float32Array;
   /** (paperH, 0, 0, 0) per cell — N × 4 floats. */
   paper: Float32Array;
+  /** v2.4 — (base0, base1, base2, 0) — glaze only; uploaded/downloaded when present. */
+  fixedBase?: Float32Array;
+  /** v2.4 — (top0, top1, top2, rewetArmed) — glaze only. */
+  fixedTop?: Float32Array;
 }
 
 /**
@@ -103,6 +130,17 @@ export interface GpuSimHandle {
   getFluidTexture(): WebGLTexture;
   /** Get the current deposit texture (read-only handle). */
   getDepositTexture(): WebGLTexture;
+  /**
+   * v2.4 — glaze layering. `'glaze'` lazily allocates the dried-band
+   * textures and compiles the glaze passes (settle after transfer, band
+   * scrub after the brush); throws if they can't be built, in which case
+   * the lib keeps the painting on the CPU sim. `'mixed'` turns them off.
+   */
+  setLayering(mode: 'mixed' | 'glaze'): void;
+  /** v2.4 — the base-band texture while glazing, else null. */
+  getFixedBaseTexture(): WebGLTexture | null;
+  /** v2.4 — the top-band texture (alpha = re-wet flag) while glazing, else null. */
+  getFixedTopTexture(): WebGLTexture | null;
   /** Set rainbow brush weights consumed by stamps with pigIdx=3. */
   setRainbowWeights(w0: number, w1: number, w2: number): void;
   /**

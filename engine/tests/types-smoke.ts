@@ -236,6 +236,37 @@ async function loaderExample() {
 }
 loaderExample();
 
+// --- glaze layering (v2.4) ---
+import type { LayeringMode } from '../src/washes';
+const wcGlaze = Washes.create(hostElement, { layering: 'glaze', reactivation: 0.05 });
+const layerMode: LayeringMode = wcGlaze.layering();
+wcGlaze.layering('mixed').layering('glaze').reactivation(0.1);
+const react: number = wcGlaze.reactivation();
+const fixedR: number = wcGlaze.sample(0.5, 0.5).fixed.r;
+const stLayer: LayeringMode = wcGlaze.state().layering;
+const glazePreset: Preset = { version: 1, reactivation: 0.08 };
+wcGlaze.applyPreset(glazePreset);
+wcGlaze.palette([
+  { color: '#e8457a', liftability: 0.02 },
+  { color: '#f5c518', liftability: null },
+  { color: '#2f7fd1' },
+]);
+const fixedMass: number = wcGlaze.perfMetrics().pigmentFixed;
+const glazeSnap = wcGlaze.saveState();
+if (glazeSnap.format === 'washes-state@2') {
+  const top: Float32Array = glazeSnap.fixedTop; // narrowed to the glaze shape
+  void top;
+}
+wcGlaze.loadState(glazeSnap);
+void layerMode; void react; void fixedR; void stLayer; void fixedMass;
+// @ts-expect-error — not a layering mode
+wcGlaze.layering('wet-on-dry');
+// runs (v2.4)
+const wcRuns = Washes.create(hostElement, { runs: true });
+wcRuns.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(0.02).runs(false);
+const runsOn: boolean = wcRuns.runs() && wcRuns.state().runs;
+void runsOn;
+
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {
   const wc3 = window.Washes.create(hostElement);

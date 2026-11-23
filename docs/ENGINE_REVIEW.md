@@ -5,6 +5,33 @@ map, hot-loop performance, API surface) plus direct inspection of the tests,
 packaging, and GPU paths. Line references are into `engine/src/washes.js` /
 `washes.d.ts` at v1.12.1.*
 
+> **Status (2026-11-18, branch `engine-review-glaze` → engine 2.4.0):**
+> **Glaze layering shipped, opt-in** — `create({ layering: 'glaze' })` /
+> `layering()` / `reactivation()` / `PigmentSpec.liftability`. Dried paint
+> moves into two dried bands (top = last glaze, base = older), re-wetting
+> releases `reactivation × liftability` of the top band ONCE (independent of
+> drying speed), each band holds up to 1.0 per pigment (two glazes stack to
+> 2.0; a 4.0 cap stacked wash rims into hard dark edges), and render stacks the
+> bands as KM layers. Mixed mode bit-exact (all 252 pre-existing harness
+> checks unchanged; 301 total with the new `glaze` and `runs` patterns). Saved state
+> "washes-state@2" for glaze paintings; worker carries the bands bit-exactly;
+> GPU sim + WebGL render ported (settle + band-scrub shaders) — proven by a
+> GLSL-transliteration ≡ CPU parity test, **unvalidated in a browser**
+> (advisory `tests/browser/glaze-gpu.spec.mjs` is the first real run).
+> Found en route + fixed: `dry()` never redrew (render-dirty box), fade NaN
+> after rescale, GPU `saveState()` stale, four verbs pushing to the GPU
+> without fetching. Demo: `demos/glaze.html`. Also **runs** (`runs: true`):
+> with gravity on, free water flows downhill — a stroke's edge is pinned
+> against dry paper, the water pushed against it gathers, and a stretch
+> that collects a bead's volume breaks into a drip (so runs follow the
+> water load); any direction, radial included (CPU sim + worker; GPU
+> falls back). Demos: `demos/glaze-gravity.html`, `demos/glaze-outward.html`. Found + fixed en route: `clearPaint()` left
+> the glaze bands (old image came back), and runs pooling in the edge ring
+> never dried (diffusion reads that ring but never updates it). **Next:**
+> browser QA of the demos + the GPU glaze run; tune the scrub constants
+> (`GLAZE_SCRUB`/`GLAZE_PICKUP`/`GLAZE_STAIN`) and the RUN_* constants (drip
+> spacing/length) by eye.
+>
 > **Status (2026-07-12, branch `engine-review-p0` → engine 1.13.0):**
 > **P0 executed.** ✅ #1 shrinkActiveRect wired (criterion refined: wet-aware,
 > boundary-pressure-blind — see CHANGELOG 1.13.0; headless local-paint

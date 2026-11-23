@@ -2,6 +2,320 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
+## [2.4.0] — 2026-11-18
+
+**Glaze layering (`layering: 'glaze'`) and runs (`runs: true`).**
+Painting over dried paint now behaves like glazing, and on a tilted sheet
+a loaded stroke can drip. Both are opt-in: the defaults stay `'mixed'`
+and no runs, bit-exact, so every existing page, test and saved state is
+unchanged.
+
+Why. Mixed mode keeps one deposit buffer per pigment, so paint that dried
+an hour ago is indistinguishable from paint that settled a moment ago.
+Measured headless (the harness `glaze` pattern, natural drying):
+
+- **Dried paint re-dissolved.** Pick-up depends only on staining, and
+  Hansa Yellow's is 1.0. Under a new Rose wash, a dried yellow band kept
+  only 18–26% of its yellow; the rest flowed out and dried into a rim.
+- **Each pigment clipped at 1.0 when a cell dried**, counting all the
+  paint beneath it, so no number of glazes could take a cell past 1.0. A
+  saturated wash (d + g = 1.7) lost 38.8% at the fold.
+- **Colour was mixed, not layered.** Render ran one KM mixture of
+  everything, so blue over dried yellow looked like blue and yellow mixed
+  wet.
+
+### Added
+- **`create({ layering: 'glaze' })`** and **`layering(mode?)`**
+  (getter / chainable setter). In glaze mode:
+  - When a cell dries, its pigment moves into **two dried bands**: *top*
+    (the last glaze to dry) and *base* (every older glaze). Each band
+    holds up to 1.0 per pigment, the same ceiling mixed mode puts on a
+    drying wash, so two glazes stack to 2.0 where mixed mode stops at
+    1.0. Band interiors (0.1–0.5 per glaze) never reach the cap; rims do.
+    Every wash dries with a rim several times its middle, and with a 4.0
+    cap three glazes on one line stacked their rims into hard ochre
+    edges (measured below). A wash heavy enough relative to the top
+    band shifts the bands; a thin one, or a clear-water re-wet, merges
+    into the top, so the layer order survives.
+  - **Re-wetting releases `reactivation` × liftability of the top band
+    once**, as fresh paint; the rest stays put for the whole wet period.
+    The result doesn't depend on how long the new wash stays wet (a
+    per-step rate would re-dissolve 70–100% of a dried layer within one
+    glaze at default drying).
+  - **Render composites the bands as KM layers**: paper → base → top →
+    the fresh wash. Blue over yellow now differs from yellow over blue,
+    and neither matches the wet mix. A cell with one layer renders
+    byte-identically to mixed mode.
+  - **Scrubbing lifts dried paint, pass by pass, down to a faint
+    trace.** Each water-brush stamp loosens dried paint at 1.2 × the
+    fresh rate × a scrub liftability (0.7 + 0.3 × liftability, so a
+    staining pigment lifts more slowly, not never). The brush carries
+    70% of what it loosens away, and picks up some of the paint already
+    suspended under it. So repeated passes take paint off the sheet
+    instead of churning it into a rim. The last thin film clings to the
+    fibres: the rate scales by t / (t + 0.015) for a dried total t.
+    `rewet()`, `flood()`, `lift()` and the splash lift loosen dried paint
+    at half the fresh rate × liftability, without a pickup. The lift
+    brush blots it; the paper brush erases it.
+  - Switching modes folds the painting. → 'glaze' turns already-dry
+    deposit into the top band, and wet cells keep theirs as fresh paint.
+    → 'mixed' merges the bands back under the 1.0 cap, with a console
+    warning stating the amount clipped.
+- **`reactivation(x?)`** and **`create({ reactivation })`**: 0..1,
+  default 0.05.
+- **Runs: `create({ runs: true })` and `runs(v?)`.** Until now water
+  itself never moved: it only diffused and evaporated, and gravity moved
+  pigment through water that was already there. So on a dry tilted sheet
+  a wet stroke could only slide its paint to its own lower edge. With
+  runs on and gravity on (`edgeMode('gravity' | 'closed-gravity')`,
+  `gravityStrength > 0`):
+  - **Free water flows downhill.** That is water above the thin film the
+    paper keeps (0.12 per cell, varied by the paper texture). Transport
+    is donor-cell and mass-conserving, capped at 1.0 per receiving cell.
+  - **A stroke's downhill edge is pinned against dry paper.** It holds
+    until the paper below holds 85% of the edge's water. Lower, the damp
+    fringe that spreads ahead of a full edge unpins it, and the edge
+    creeps down a row every few steps. Higher, cells inside a stroke
+    whose lower neighbour is slightly drier count as edges, and their
+    water shears sideways into hard-edged slanted blocks.
+  - **Pools settle into smooth ramps.** Ordinary flow stops once the
+    cell below holds more than this cell + 0.15. Without that, water
+    filled the bottom of a stroke cell by cell into saturated slugs with
+    hard tops, and their tide lines showed in the pigment as squiggles
+    and angular shapes while the paint was wet.
+  - **Runs depend on the volume of water pushed against the edge.**
+    Every cell carries a *load*: its own free water plus all the free
+    water uphill of it that presses on it. Along the edge (the line across
+    the gravity direction), standing water drifts sideways toward the
+    point where the most load has gathered within about 8 reference-scale
+    cells. That point breaks into a drip only once its stretch of edge
+    holds a bead's volume (`RUN_BEAD_VOL`). A lightly loaded stroke's edge
+    beads but holds. A loaded one breaks in several places, and keeps
+    feeding those drips (a release lowers every window that holds the
+    peak alike, so the peak stays put) until its stretch drops below a
+    bead's volume. Drips form where the water gathered, at irregular
+    spacing; they run in pulses and leave pigment trails.
+  - **Runs flow to eight neighbours, not four.** Water splits between
+    the two of the eight neighbours either side of the gravity direction,
+    weighted so the mean step points exactly along it. With only the
+    four edge neighbours, a front at 30° advanced in coarse
+    two-across-one-down stairs and a ring's rim faceted into an octagon.
+    Flow with one wet and one dry downhill neighbour takes the wet one.
+  - **Drips stream instead of pulsing.** Inside a drip's channel, water
+    passes on half its free water each pass, with no fullness limit. A
+    cell counts as in a channel when it is narrow (counting only cells
+    holding more than half its water) and so is the cell uphill. Before,
+    each bead moved nearly all its water one cell a pass, or moved fast
+    into drier cells and slowly into wetter ones, which bunched the water
+    into beads a few rows apart. Their pigment read as light lines across
+    the run until it spread: down one channel the pigment went 0.61,
+    0.37, 0.60, 0.31, 0.50, 0.25 row by row, and now falls smoothly
+    (0.44, 0.37, 0.30, 0.25, 0.21, 0.19). The drip's tip still runs at
+    95% a pass.
+  - **Drip heads run straight at any angle.** A head (a wet patch at
+    most about 2.5 reference-scale cells wide along the edge) keeps
+    running while it has a little water to spare, and moves whole into
+    the one of its two downhill cells nearer the straight line along
+    gravity through a point six cells back up its own trail. That draws
+    a digital line step by step, correcting any drift, with no stored
+    state. A per-cell random pick made drips wander into frayed threads.
+  - **Any gravity direction**: compass, angle, vector, `'radial'`
+    (outward from the centre) and `'radial-in'`. Radial recomputes the
+    direction per cell, as `updateVelocity` does.
+  - **Suspended pigment rides along at half the water's concentration**
+    (pigment lags running water), never past 1.0 in the receiver.
+  - **Speed scales with tilt.** The pass runs 1 + gravityStrength / 0.006
+    times per step (up to 5), so a steep sheet runs fast.
+  - **Edges and masks:** closed edges pool, open edges in the flow
+    direction drain the runs off the sheet, and masks are waterproof.
+  - **No new state:** the model is derived from the wet field every pass,
+    so save/load stays exact. Runs are a setting: `state().runs` and the
+    preset field `runs`.
+- **`PigmentSpec.liftability`** (0..1, optional): how readily *dried*
+  paint re-dissolves. It defaults to `min(1, 1/staining)`. Setting it
+  decouples "flows while wet" from "stays put once dry", which was the
+  trade-off of the staining-only workaround.
+- **`"washes-state@2"`**: `saveState()` of a glaze painting adds
+  `layering: 'glaze'` and two band planes, `fixedBase` and `fixedTop`
+  (the top plane's alpha is the re-wet flag). Mixed paintings keep
+  writing `"washes-state@1"` byte-for-byte. `loadState()` accepts both
+  and restores the snapshot's mode **without folding**.
+- `sample().fixed`, `state().layering` / `.reactivation`,
+  `perfMetrics().pigmentFixed` (included in `pigmentTotal`), and the
+  preset field `reactivation`. `layering` is deliberately not a preset
+  field: the mode belongs to the painting, so applying a preset after
+  `loadState()` can never fold a glaze painting's bands.
+- **GPU sim port.** New `glazeSettleFrag` (runs after transfer/evaporate,
+  MRT deposit + both bands) and `glazeBrushFrag` (after the brush when
+  water/lift/paper stamps are present, MRT pigment + both bands).
+  `handle.setLayering(mode)` creates the band textures and programs
+  lazily, so mixed mode never compiles them. `getFixedBaseTexture()` /
+  `getFixedTopTexture()`. GPU module 0.98.0 → **0.99.0**. The lib
+  feature-detects: a glaze painting refuses a handle without
+  `setLayering` (or whose glaze programs fail to build) and stays on the
+  CPU sim.
+- **WebGL render path** composites the bands too: `uGlaze`, a `kmLayer()`
+  helper, and CPU bands uploaded per frame when the CPU sim runs.
+- **The worker backend carries glaze.** The codec gains the optional
+  band planes, and the worker allocates bands lazily when a step's live
+  update asks for 'glaze' or an upload carries them.
+- **Runs, measured** (harness `runs` pattern, 216×216 grid, gravity
+  0.02, natural drying):
+  - 22 rows under a loaded yellow stroke, runs off leave 0 paint; runs on
+    leave 0.079 mean yellow, crossing as 6 separate drips that cover 26%
+    of the row.
+  - By water load, 22 rows under the stroke: waterLoad 0.3 → 0.000
+    (0 drips), 0.45 → 0.005 (2), 2 → 0.079 (6). The brush caps each cell
+    at 1.0, so above about 0.6 extra load mostly widens the saturated
+    body behind the edge.
+  - A ring under outward gravity drips at 12 angles from 25° to 335°,
+    placed by where the water gathered, none on an axis or diagonal. Inward gravity runs toward the
+    centre.
+  - One pass conserves water (Δ −7e-6) and pigment (Δ 4e-7), compass or
+    radial. A flat sheet with runs on is byte-identical to runs off. Near
+    a closed bottom edge 40.8% of the water is left after 150 steps,
+    versus 31.7% with the edge open.
+- **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
+  stroke, in the lab format (every control labelled with its call). An
+  Auto demo paints three yellow glazes and then a blue stroke across,
+  with live middle/rim read-outs from `sample()`.
+  **`demos/glaze-gravity.html`** is the same pair hung upright with runs
+  on: `edgeMode('closed-gravity')`, `gravityDirection('down')`, a
+  `gravityStrength` slider and a `runs(v)` toggle. Strokes bead and drip;
+  on the mixed sheet the drips carry off the re-dissolved glazes, while
+  on the glaze sheet the dried glazes stay put.
+  **`demos/glaze-outward.html`** pulls outward from the centre
+  (`gravityDirection('radial')`, gravityStrength 0.02): the Auto demo
+  paints three yellow rings and a blue stroke across, and the read-outs
+  become inner half / outer edge / ran outward. All three pages share
+  `demos/glaze-demo.js` (`data-direction` picks the pull). Under each sheet, a
+  live **dryness heat map**: the wet field from `sample().wetness` (every
+  other grid cell, eight times a second), one sequential blue from dry
+  paper (which fades into the panel) to saturated, with a legend marking
+  the 0.12 film the paper holds, a damp-area / water / wettest read-out,
+  and the wetness under the pointer on hover.
+
+Measured (harness `glaze` pattern, 192×144 grid, natural drying):
+
+| | mixed | glaze |
+|---|---|---|
+| dried yellow band kept under a Rose glaze — 1× / 7.5× / 20× evaporation | 17.8% / 19.0% / 25.9% | 95.9% / 96.0% / 96.3% |
+| four yellow glazes, band middle per cell | 0.109 → 0.179 → 0.225 → 0.254 (×2.34) | 0.109 → 0.215 → 0.322 → 0.428 (×3.95) |
+| a d + g = 1.7 wash settles to, per cell; then a second one | 1.0; 1.0 | 1.0; 2.0 |
+| loss when a wash under the cap settles | ~3e-8 | ~3e-8 (float32 rounding) |
+| one water-brush pass over dried yellow | — | loosens 10.2% |
+| kept after that scrub + re-dry | 50.6% | 89.0% |
+| left under the brush after 1 / 10 / 20 water passes, yellow | — | 89% / 27% / 12% |
+| the same, Quinacridone Rose (staining 5.5) | — | 92% / 39% / 19% |
+
+The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
+0.421 with the rim growing 0.029 → 0.185 in mixed mode, versus
+0.252 → 0.497 → 0.742 with the rim at 0.092 in glaze mode.
+
+The band cap, measured on the demo's three yellow glazes (216×216 grid,
+evaporation 12), at the darkest row of the rim against the middle:
+mixed 1.0 / 0.057, glaze 2.0 / 0.149. With a 4.0 cap the glaze rim
+reached 3.38. The release rule plays no part: with no release at all the
+rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
+
+### Fixed
+- **`dry()` never redrew.** `dryPaper()` emptied the active rect and
+  then called `render()`, which returns early on an empty rect, so stale
+  "damp paper" pixels lingered until something forced a full redraw.
+  `dryRegion()` only redrew the active rect. Both now mark a render-dirty
+  box (`_markRenderDirty`), which `render()` draws with the active rect;
+  regional dries stay local.
+- **Fade plus rescale produced NaN.** `rebuildScale` reallocated every
+  field except the fade spring's velocities, so after refining the grid,
+  pigmented cells past the old N read undefined velocity. The velocities
+  now follow the grid.
+- **`saveState()` on the GPU sim** packed stale CPU arrays; it now
+  fetches GPU state first.
+- **`lift()`, `flood()`, `blot()` and `stir()`** pushed CPU state to the
+  GPU without fetching it first, wiping GPU-sim paint. They now fetch
+  first.
+- The worker backend's `downloadState()` with no target resolved
+  `undefined`; it now resolves the filled state.
+- CI: `opaque-canvas.test.mjs` (2.3.0) was never wired in, and the tsc
+  step failed under tsc's ES5 default on the existing async examples. It
+  now runs with `--target es2020`.
+
+### Notes
+- **GPU glaze is unvalidated in a real browser** (none in the dev
+  container). What is in place:
+  - `tests/glaze-gpu-parity.test.mjs` (in CI) proves the GLSL math —
+    transliterated, with shader anchor lines so an edit to the shader
+    math fails until the transliteration is updated — equals the CPU
+    core on 400 settles, 60 releases and 6,912 brush cells.
+  - Every shader parses with a GLSL ES 3.0 parser.
+  - `tests/browser/glaze-gpu.spec.mjs` is the first run that compiles
+    and executes the glaze shaders (advisory, SwiftShader).
+- The GPU sim inherits the pre-existing status of its render path: with
+  `{ gpu: true }`, `_tryAutoGpu` creates its own GL context, separate
+  from `initWebGL`'s, so the composite path's texture binding has never
+  been validated (CHANGELOG 1.0.1).
+- The GPU releases one step later than the CPU (in the settle pass,
+  after evaporation, rather than before the exchange). Its scrub of the
+  bands follows the CPU's fractional semantics, while the GPU brush's
+  existing absolute g/d lift is unchanged.
+- In glaze mode, fade decays the bands with the legacy exponential
+  (`fadeFactor`) rather than the spring.
+- A glaze thinner than the shift ratio (about 8% of the top band at the
+  default reactivation) merges into the top band, so its colour can
+  shift slightly when it dries from layered to mixed.
+- **Runs cost about 3.8 ms per sim step** on the 216×216 grid with a
+  loaded band running, and about 5.2 ms under radial gravity (2.1 ms for
+  the first, fixed-column version of this release), on top of about
+  1.2 ms for the rest of the step; nothing when runs are off. Most of it is the per-cell scan, which runs once per
+  substep (4 at gravityStrength 0.02).
+- **An edge at an angle to gravity drains along itself.** A horizontal
+  band under gravity 30° off vertical runs its water to the low end and
+  drips there, rather than along its length. The paint piling at that end
+  meets the pre-existing advection clip noted below and loses pigment.
+- **Runs are CPU-only for now.** `runs(true)` hands an active GPU sim
+  back to the CPU, and `gpuSim(handle)` / `gpu: true` are refused while
+  runs are on. The worker backend runs them, bit-exact against the
+  in-process core.
+- **Runs treat the outermost ring of cells as the sheet's edge**: closed
+  edges pool one cell in. Found en route, pre-existing: wet diffusion
+  reads that ring but never updates it, so any water parked there acts
+  as a bottomless reservoir feeding the interior. A run pooled against
+  the bottom edge kept the sheet wet forever before this guard (now a
+  harness check). The same ring is behind the known boundary-pressure
+  leak (CHANGELOG 1.13.0 → Known).
+- **With runs on, damp paper runs too.** A fresh sheet starts at 0.62
+  water, so painting into a wet, tilted sheet drips (realistic), and the
+  untouched fresh sheet drains toward its lower edge. Pages that want dry
+  paper should `dry()` first, as the gravity demo does. How far drips run
+  depends on how fast the sheet dries (`evaporation()`): drips carry a
+  slow-drying stroke's suspended paint further, and a weakly staining
+  pigment can drain much of a very wet stroke into its drips.
+- **Without runs, gravity on dry paper still pools.** Paint slides to the
+  stroke's lower edge, and there, pre-existing behaviour in both modes,
+  suspended pigment piling into the edge cells is clipped at 1.0 by the
+  advection copy-back, so paint is lost. At gravityStrength 0.025, three
+  yellow glazes end with 610 units of pigment on the sheet vs 2,608 for
+  the same strokes laid flat (mixed), and 1,337 vs 3,421 (glaze). Not
+  changed here: it alters mixed-mode output, so it needs its own
+  golden-regenerating fix and browser QA.
+- **Wet edges still step by a cell on slants, with or without runs.**
+  A wet edge packs its pigment into the last cell or two of the wet area,
+  so on a slanted or curved edge the boundary steps one cell at a time
+  until the pigment spreads. That is the engine's own edge (runs off
+  shows the same) and is not changed here. Softening it would change
+  mixed-mode output and its goldens.
+- **Rims are unchanged; the band cap trims them.** How strongly a wash
+  pulls its paint to its edge is shared with mixed mode and untouched
+  here. Measured uncapped (4.0) on the three demo glazes: the rim was 23×
+  the middle at evaporation 12 (3.38 against 0.149), still 16× with
+  `edgeDarkening(false)` (2.87 against 0.18), and softer and wider at
+  evaporation 3 (9×, 1.98 against 0.21). The cap discards a rim's excess
+  the way mixed mode's fold does.
+- At realistic glaze thickness (about 0.1–0.2 per cell), order shows as
+  a subtle shift; with body it is strong (synthetic cells: blue over
+  yellow rgb(84,172,74), yellow over blue rgb(101,175,57), wet mix
+  rgb(90,173,63)).
+
 ## [2.3.0] — 2026-07-14
 
 **Opaque canvas mode.** The display context has always been created with

@@ -16,8 +16,11 @@
 // Core types
 // =============================================================================
 
-/** A painting snapshot from saveState() (v1.22). */
-export interface WashesStateSnapshot {
+/** Glaze layering mode (v2.4). See {@link CreateOptions.layering}. */
+export type LayeringMode = 'mixed' | 'glaze';
+
+/** A mixed-layering painting snapshot from saveState() (v1.22). */
+export interface WashesStateSnapshotMixed {
   format: 'washes-state@1';
   GW: number;
   GH: number;
@@ -30,6 +33,33 @@ export interface WashesStateSnapshot {
   /** (paperHeight, 0, 0, 0) interleaved */
   paper: Float32Array;
 }
+
+/**
+ * v2.4 — a glaze-layering painting snapshot: the @1 planes plus the two
+ * dried bands. Loading it switches the instance to `layering: 'glaze'`.
+ */
+export interface WashesStateSnapshotGlaze {
+  format: 'washes-state@2';
+  layering: 'glaze';
+  GW: number;
+  GH: number;
+  fluid: Float32Array;
+  pigment: Float32Array;
+  deposit: Float32Array;
+  paper: Float32Array;
+  /** (base0, base1, base2, 0) interleaved — every older dried glaze */
+  fixedBase: Float32Array;
+  /** (top0, top1, top2, rewetArmed) interleaved — the last glaze to dry */
+  fixedTop: Float32Array;
+}
+
+/**
+ * A painting snapshot from saveState(). Mixed paintings are
+ * "washes-state@1" (unchanged since v1.22); glaze paintings (v2.4) are
+ * "washes-state@2". loadState() accepts both and restores the snapshot's
+ * layering mode.
+ */
+export type WashesStateSnapshot = WashesStateSnapshotMixed | WashesStateSnapshotGlaze;
 
 /** Pigment slot index. 0 = quinacridone rose, 1 = hansa yellow, 2 = cerulean blue. */
 export type PigmentIndex = 0 | 1 | 2;
@@ -268,6 +298,14 @@ export interface PigmentSpec {
   staining?: number;
   /** 0..1; higher = more scattering / granular settling. */
   granulation?: number;
+  /**
+   * v2.4 — glaze layering only: how readily this pigment's DRIED paint
+   * re-dissolves when re-wetted or scrubbed, 0..1 (clamped). Omit (or
+   * `null`) to derive it from staining — `min(1, 1/staining)`, the same
+   * rule fresh paint follows. Set it to decouple the two: a pigment can
+   * flow freely while wet yet stay put once dry.
+   */
+  liftability?: number | null;
   name?: string;
 }
 
@@ -280,6 +318,8 @@ export interface PigmentRecord {
   density: number;
   staining: number;
   granulation: number;
+  /** v2.4 — explicit liftability, or `null` (derived from staining). */
+  liftability: number | null;
 }
 
 export interface PaintTextOptions {
@@ -409,7 +449,9 @@ export interface PerfMetrics {
   pigmentSuspended: number;
   /** Deposited-pigment mass across the entire grid. (v0.49) */
   pigmentDeposited: number;
-  /** `pigmentSuspended + pigmentDeposited`. (v0.49) */
+  /** v2.4 — dried glaze-band mass across the grid (0 in mixed layering). */
+  pigmentFixed: number;
+  /** `pigmentSuspended + pigmentDeposited + pigmentFixed`. (v0.49; v2.4 adds fixed) */
   pigmentTotal: number;
   /** JS heap delta in MB since perf was activated. `null` if perf.memory isn't available (non-Chromium). */
   heapDeltaMB: number | null;
@@ -461,6 +503,18 @@ export interface Preset {
   visualizationMode?: VisualizationName;
   // Sim physics
   advectionMode?: AdvectionMode;
+  /**
+   * v2.4 — glaze reactivation (0..1). `layering` itself is deliberately NOT
+   * a preset field: the mode belongs to the painting (saveState carries
+   * it), so applying a preset can never fold a glaze painting's bands.
+   */
+  reactivation?: number;
+  /** v2.5 — glaze scrub-to-lift strength (0..1). See `scrub()`. */
+  scrub?: number;
+  /** v2.5 — glaze wet-stain rate (0..1). See `wetStain()`. */
+  wetStain?: number;
+  /** v2.4 — runs (free water flows downhill under gravity). */
+  runs?: boolean;
   // Forward-compat: unknown keys are preserved through round-trip.
   [key: string]: unknown;
 }
@@ -487,6 +541,32 @@ export interface CreateOptions {
    * are refused with a console warning. Default `false`.
    */
   opaque?: boolean;
+  /**
+   * v2.4 — how new paint relates to paint that has already dried.
+   *
+   * - `'mixed'` (default) — one deposit buffer per pigment: a new wash can
+   *   re-dissolve dried paint (low-staining pigments lift heavily and dry
+   *   into rims), each pigment caps at 1.0 per cell when a cell dries, and
+   *   render mixes everything into one Kubelka–Munk mixture.
+   * - `'glaze'` — when a cell dries its pigment moves into dried bands
+   *   (the last glaze to dry on top, older ones beneath). Re-wetting
+   *   releases only `reactivation` × liftability of the top band, once;
+   *   each band holds up to 1.0 per pigment, so glazes stack to 2.0; and
+   *   render composites the bands as KM layers, so blue over yellow
+   *   differs from yellow over blue.
+   *
+   * Switch later with `layering()`; a saveState() snapshot carries its
+   * mode.
+   */
+  layering?: LayeringMode;
+  /** v2.4 — initial glaze reactivation (0..1, default 0.05). See `reactivation()`. */
+  reactivation?: number;
+  /** v2.5 — initial scrub-to-lift strength (0..1, default 0.3). See `scrub()`. */
+  scrub?: number;
+  /** v2.5 — initial wet-stain rate (0..1, default 0.25). See `wetStain()`. */
+  wetStain?: number;
+  /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
+  runs?: boolean;
   /**
    * v1.4 — explicit host size in CSS pixels, overriding measurement. Use for
    * headless/test hosts or hosts created before layout. Without this, a host
@@ -567,7 +647,9 @@ export interface SampleResult {
   suspended: PigmentSample;
   /** Deposited (settled) pigment. */
   deposited: PigmentSample;
-  /** suspended + deposited. */
+  /** v2.4 — dried glaze bands, both summed (zeros in mixed layering). */
+  fixed: PigmentSample;
+  /** suspended + deposited + fixed. */
   pigment: PigmentSample;
   /** 0..1 ink density (mean of pigment channels, normalized to MAX_PIGMENT). */
   density: number;
@@ -1051,6 +1133,62 @@ export interface WashesInstance {
   edgeDarkening(): boolean;
   edgeDarkening(v: boolean): WashesInstance;
 
+  /**
+   * v2.4 — layering mode ('mixed' | 'glaze'; see {@link CreateOptions.layering}).
+   * Switching folds the painting: → 'glaze' turns already-dry deposit
+   * into the top dried band (wet cells keep theirs as fresh paint);
+   * → 'mixed' merges the bands back under mixed mode's 1.0-per-pigment
+   * cap (console warning with the amount clipped). Throws on any other
+   * value.
+   */
+  layering(): LayeringMode;
+  layering(mode: LayeringMode): WashesInstance;
+  /**
+   * v2.4 — glaze reactivation, 0..1 (clamped; default 0.05): the share of
+   * a dried cell's top band that re-dissolves ONCE when the cell is
+   * re-wetted, scaled per pigment by liftability (default 1/staining).
+   * Independent of how long the new wash stays wet. No effect in 'mixed'.
+   */
+  reactivation(): number;
+  reactivation(x: number): WashesInstance;
+  /**
+   * v2.5 — glaze scrub-to-lift, 0..1 (clamped; default 0.3): how strongly
+   * the pigment and rainbow brushes work dried glazes back into a wet
+   * wash. Scales with brush pressure (and pointer pressure) and paint
+   * load; repeated passes compound. Loosened pigment suspends into the
+   * wash and muddies it — nothing leaves with the brush (unlike the water
+   * brush's scrub). 0 restores the near-inert v2.4 behavior. No effect in
+   * 'mixed'.
+   */
+  scrub(): number;
+  scrub(x: number): WashesInstance;
+  /**
+   * v2.5 — glaze wet stain, 0..1 (clamped; default 0.25): while a cell is
+   * wet, deposited pigment lodges one-way into the top dried band —
+   * quickly for staining pigments, a trickle for liftable ones, scaled by
+   * the paper tooth — so running water (runs) leaves a stain trail
+   * instead of sweeping the paper clean. Recoverable only via the
+   * scrub/lift verbs. 0 = off. No effect in 'mixed'.
+   */
+  wetStain(): number;
+  wetStain(x: number): WashesInstance;
+  /**
+   * v2.4 — runs: let FREE water — whatever a cell holds above what the
+   * paper absorbs — flow downhill while gravity is on, carrying its
+   * suspended pigment. A stroke's downhill edge stays pinned against dry
+   * paper; the water pushed against it gathers into beads, and a stretch
+   * of edge that collects a bead's volume breaks into a drip (each
+   * running cell keeps only a thin trail). So a lightly loaded stroke
+   * just beads, and a loaded one drips where its water gathered. Any
+   * gravity direction, radial included. Damp paper runs too; closed
+   * edges pool, open edges drain. No effect without gravity
+   * (`edgeMode('gravity' | 'closed-gravity')` with `gravityStrength >
+   * 0`); speed grows with `gravityStrength`. CPU sim only — enabling it
+   * hands a GPU sim back to the CPU. Default false.
+   */
+  runs(): boolean;
+  runs(v: boolean): WashesInstance;
+
   /** Show the amber tint over masked cells. Default true. */
   maskTint(): boolean;
   maskTint(v: boolean): WashesInstance;
@@ -1375,6 +1513,8 @@ export interface WashesInstance {
    * v1.22 — restore a saveState() snapshot. Grid dims must match the live
    * instance (throws otherwise — resample-on-load is future work). Rebuilds
    * mask bookkeeping, wakes the sim, resyncs the GPU path when active.
+   * v2.4 — also restores the snapshot's layering mode ("@1" → 'mixed',
+   * "@2" → 'glaze') without folding: the snapshot is the painting.
    */
   loadState(snapshot: WashesStateSnapshot): WashesInstance;
 
@@ -1408,6 +1548,16 @@ export interface WashesInstance {
     fadePainting: boolean;
     pauseDrying: boolean;
     gouacheMode: GouacheMode;
+    /** v2.4 — layering mode. */
+    layering: LayeringMode;
+    /** v2.4 — glaze reactivation. */
+    reactivation: number;
+    /** v2.4 — whether runs are on. */
+    runs: boolean;
+    /** v2.5 — glaze scrub-to-lift strength. */
+    scrub: number;
+    /** v2.5 — glaze wet-stain rate. */
+    wetStain: number;
   };
 
   // -----------------------------------------------------------------------
