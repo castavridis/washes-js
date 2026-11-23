@@ -61,12 +61,14 @@
     </div>
 
     <div class="grp">
-      <div class="lab">Pigment — <code class="api">paint(.., name)</code></div>
+      <div class="lab">Brush — <code class="api">paint(.., name)</code></div>
       <div class="row">
         <button class="pill" data-pig="rose">rose</button>
         <button class="pill" data-pig="yellow">yellow</button>
         <button class="pill on" data-pig="blue">blue</button>
+        <button class="pill" data-pig="water">water</button>
       </div>
+      <div class="mini">The water brush (<code class="api">pigment:'water'</code>) lays clear water and lifts dried paint back into suspension — re-wet a dried bead and watch beading gather it again.</div>
     </div>
 
     <div class="grp">
@@ -136,7 +138,7 @@ function applySettings(){
 // and with beading on the contact line pulls it tight).
 function droplet(nx, ny){
   const s = applySettings();
-  const k = s.ink;
+  const k = pig === 'water' ? 0 : s.ink; // the water brush drops clear water
   for (const wc of BOTH){
     for (const [ox, oy, rr, kk] of [[0,0,1,1],[0,0,0.72,0.8],[-0.28,-0.28,0.5,0.5],[0.28,0.28,0.5,0.5]]){
       const x = nx + ox*s.R, y = ny + oy*s.R, r = rr*s.R;
@@ -180,7 +182,9 @@ for (const [el, wc] of [[$('stageA'), A], [$('stageB'), B]]){
 document.querySelectorAll('[data-pig]').forEach(b => b.addEventListener('click', ()=>{
   pig = b.dataset.pig;
   document.querySelectorAll('[data-pig]').forEach(x=>x.classList.toggle('on', x===b));
-  status('pigment: '+pig);
+  status(pig === 'water'
+    ? "water brush — clear water: drops bead without ink, strokes re-wet and lift dried paint"
+    : 'pigment: '+pig);
 }));
 $('bd').addEventListener('input', applySettings);
 $('bl').addEventListener('input', applySettings);
