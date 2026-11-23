@@ -1222,8 +1222,11 @@ export interface WashesInstance {
    * droplet gathers itself into a tight dome, holds a crisp edge, and
    * dries into a compact mark gathered at its centre instead of seeping
    * into a pale wash (measured: dried pigment within 10 cells of the
-   * centre +51%, wet footprint 15% smaller after 100 steps). Strokes
-   * painted while it is on tighten at their edges too. Opt-in: 0 (default, off) to 1 (full hold). Mass-
+   * centre +53%, wet footprint 15% smaller after 100 steps). Strokes
+   * painted while it is on tighten at their edges too. Where two
+   * retreating fronts meet, pigment leads the water and diffuses
+   * within the wet pool, so the meeting line dries as a soft mound,
+   * not a hard stripe. Opt-in: 0 (default, off) to 1 (full hold). Mass-
    * conserving and stateless. CPU sim only — setting it above 0 hands
    * a GPU sim back to the CPU (the GPU wet-diffusion shader has no
    * pin).

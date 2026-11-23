@@ -2801,14 +2801,36 @@ function createSimCore(env) {
   //                hands BEAD_TIGHTEN·beading of its water above
   //                BEAD_TRAIL to its wettest 8-neighbour (donor-cell,
   //                from a snapshot, receiver capped at RUN_WET_MAX so a
-  //                saturated dome just holds), suspended pigment riding
-  //                at BEAD_CARRY of its concentration — 0.85, well above
-  //                the runs' 0.5 lag: a retreating contact line sweeps
-  //                its pigment along, or the retreat paints tide rings
-  //                across the whole original footprint (measured: the
-  //                dried mark came out LARGER than with beading off at
-  //                carry 0.5). BEAD_TRAIL (= RUN_FILM) is the damp trace
-  //                the retreat leaves. The droplet visibly
+  //                saturated dome just holds). BEAD_TRAIL (= RUN_FILM)
+  //                is the damp trace the retreat leaves.
+  //   Pigment LEADS the retreat: a contact-line cell's suspended
+  //                pigment transfers at BEAD_PIG_LEAD × the INTENDED
+  //                water fraction (per step, capped at BEAD_PIG_MAX,
+  //                and decoupled from the water's room cap, so pigment
+  //                keeps draining into a saturated body the water can't
+  //                enter). At a plain carry ≤ 1 the pigment still riding
+  //                the fronts was dumped wherever two retreating edges
+  //                MET — on a many-edged wet field it settled in hard
+  //                lines along the field's medial axis (user-reported;
+  //                the meeting ridge is a flat peak, so nothing moves
+  //                and it dries in place). Leading the water empties the
+  //                soon-to-collide cells first. (History: carry 0.5,
+  //                the runs' lag, was worse still — the retreat painted
+  //                tide rings and the dried mark came out LARGER than
+  //                with beading off.)
+  //   …and diffuses in the pool: the lead alone still drew a crisp
+  //                medial line (measured: band cross-section peak/mean
+  //                2.25 vs 2.59 unleded) — gathered pigment SITS in the
+  //                nearly-saturated body and the engine deposits
+  //                continuously wherever pigment sits, so the line
+  //                paints itself long before the final fold. So beading
+  //                also diffuses suspended pigment WITHIN the wet body
+  //                (both cells above BEAD_FRINGE, pairwise-symmetric →
+  //                conserving, BEAD_PIG_DIFF·beading per step): the
+  //                gather can't leave the pinned pool, but it equalizes
+  //                inside it, so the fronts' meeting line relaxes into a
+  //                soft mound while wet and dries diffuse ('diffused
+  //                then dried'). The droplet visibly
   //                gathers itself into a tight dome and dries compact
   //                and concentrated; a wash painted while beading is on
   //                tightens at its edges too — hard-sized paper does
@@ -2825,6 +2847,9 @@ function createSimCore(env) {
   const BEAD_TIGHTEN = 0.35;
   const BEAD_TRAIL = 0.04;
   const BEAD_CARRY = 0.85;
+  const BEAD_PIG_LEAD = 1.6;
+  const BEAD_PIG_MAX = 0.6;
+  const BEAD_PIG_DIFF = 0.1;
   let _beading = 0;
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
@@ -4664,6 +4689,11 @@ function createSimCore(env) {
           _run8(gxd, gyd);
           const amt0 = (w - BEAD_TRAIL) * rate;
           if (amt0 <= 0) continue;
+          // Pigment LEADS the water (see the BEADING block): its
+          // fraction comes from the INTENDED move, before the room cap,
+          // so it keeps draining into a saturated body.
+          let pigFrac = (amt0 / w) * BEAD_PIG_LEAD;
+          if (pigFrac > BEAD_PIG_MAX) pigFrac = BEAD_PIG_MAX;
           for (let pick = 0; pick < 2; pick++) {
             const wgt = pick === 0 ? _r8wa : _r8wb;
             if (wgt <= 0) continue;
@@ -4673,10 +4703,11 @@ function createSimCore(env) {
             let amt = amt0 * wgt;
             const room = RUN_WET_MAX - wet[j];
             if (amt > room) amt = room;
-            if (amt <= 0) continue;
-            wet[i] -= amt;
-            wet[j] += amt;
-            const rideFrac = (amt / w) * BEAD_CARRY;
+            if (amt > 0) {
+              wet[i] -= amt;
+              wet[j] += amt;
+            }
+            const rideFrac = pigFrac * wgt;
             for (let c = 0; c < 3; c++) {
               let ride = g[c][i] * rideFrac;
               if (ride <= 0) continue;
@@ -4686,6 +4717,43 @@ function createSimCore(env) {
               g[c][i] -= ride;
               g[c][j] += ride;
             }
+          }
+        }
+      }
+
+      // The pool diffusion (see the BEADING block): suspended pigment
+      // equalizes between body cells (both above BEAD_FRINGE on the
+      // snapshot — a symmetric pair condition, so the pass conserves),
+      // softening the line where retreating fronts meet. g_tmp is free
+      // scratch here for the same reason wet_tmp is.
+      const kd = BEAD_PIG_DIFF * _beading;
+      for (let y = y0; y <= y1; y++) {
+        const a = y * GW + Math.max(0, x0 - 1), b = y * GW + Math.min(GW - 1, x1 + 1) + 1;
+        g_tmp[0].set(g[0].subarray(a, b), a);
+        g_tmp[1].set(g[1].subarray(a, b), a);
+        g_tmp[2].set(g[2].subarray(a, b), a);
+      }
+      for (let y = y0; y <= y1; y++) {
+        const yo = y * GW;
+        const rowMaybeMasked = maskActive && y >= maskRectMinY && y <= maskRectMaxY;
+        for (let x = x0; x <= x1; x++) {
+          const i = yo + x;
+          if (wt[i] <= BEAD_FRINGE) continue;
+          if (rowMaybeMasked && x >= maskRectMinX && x <= maskRectMaxX && mask[i] > MASK_THRESHOLD) continue;
+          const okA = wt[i - 1] > BEAD_FRINGE && !(maskActive && mask[i - 1] > MASK_THRESHOLD);
+          const okB = wt[i + 1] > BEAD_FRINGE && !(maskActive && mask[i + 1] > MASK_THRESHOLD);
+          const okC = wt[i - GW] > BEAD_FRINGE && !(maskActive && mask[i - GW] > MASK_THRESHOLD);
+          const okD = wt[i + GW] > BEAD_FRINGE && !(maskActive && mask[i + GW] > MASK_THRESHOLD);
+          if (!(okA || okB || okC || okD)) continue;
+          for (let c = 0; c < 3; c++) {
+            const gc = g_tmp[c];
+            const gi = gc[i];
+            let dsum = 0;
+            if (okA) dsum += gc[i - 1] - gi;
+            if (okB) dsum += gc[i + 1] - gi;
+            if (okC) dsum += gc[i - GW] - gi;
+            if (okD) dsum += gc[i + GW] - gi;
+            if (dsum !== 0) g[c][i] = gc[i] + kd * dsum;
           }
         }
       }

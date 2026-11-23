@@ -52,8 +52,22 @@ equivalence and render goldens are unchanged).
   also inflated the single-cell peak metric). Measured (harness
   `beading` pattern, 360×360, evaporation 4): wet footprint after 100
   steps 507 cells vs 599 with beading off (−15%); dried pigment within
-  10 cells of the centre +51% (31.8 vs 21.1); one tighten pass
-  conserves to ~1e-6; masks block the pull. Design note: a
+  10 cells of the centre +53% (32.3 vs 21.1); one tighten pass
+  conserves to ~1e-6; masks block the pull. On a many-edged wet field
+  the retreating fronts meet along the field's medial axis, and the
+  pigment still riding them settled there in hard lines that dried in
+  place (user-reported). Two coupled fixes: pigment **leads** the
+  retreat (it transfers at `BEAD_PIG_LEAD` 1.6× the intended water
+  fraction, decoupled from the water's room cap, so it drains into a
+  saturated body the water can't enter), and suspended pigment
+  **diffuses within the wet body** (`BEAD_PIG_DIFF`·beading per step,
+  pairwise above the film line, conserving — the gather can't leave the
+  pinned pool but equalizes inside it). The meeting line now dries as a
+  soft mound: band cross-section peak/mean 1.86 vs 2.59 with beading
+  off (the lead alone only reached 2.25 — gathered pigment SITS in the
+  nearly-saturated pool and deposits continuously, so the line painted
+  itself before the final fold; 'diffused then dried' needs the pool
+  diffusion). Design note: a
   first cut only pinned diffusion — bit-identical to off in practice,
   both because a brush falloff leaves no steep wet-to-dry pair for a
   standing-water gate to fire on, and because at these rates evaporation,

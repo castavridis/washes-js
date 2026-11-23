@@ -1738,6 +1738,16 @@ const BEADING_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
       maskRectMinX = 0; maskRectMaxX = GW - 1; maskRectMinY = y0; maskRectMaxY = y1;
     },
     _debug_bd_rowWet(y) { let s = 0; for (let x = 0; x < GW; x++) s += wet[y * GW + x]; return s; },
+    _debug_bd_xsec(cx, cy, half) {
+      // dried pigment profile across a band (mean over 17 columns)
+      const p = [];
+      for (let y = cy - half; y <= cy + half; y++) {
+        let s = 0;
+        for (let x = cx - 8; x <= cx + 8; x++) s += d[0][y * GW + x] + d[1][y * GW + x] + d[2][y * GW + x];
+        p.push(s / 17);
+      }
+      return p;
+    },
     _debug_bd_hash() {
       let h = 0x811c9dc5;
       const mix = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; };
@@ -1811,6 +1821,30 @@ function runBeading(libPath) {
     console.log(`  wet footprint after 100 steps: beading ${res[1].area100} vs off ${res[0].area100} cells; dried pigment within 10 of centre ${res[1].central.toFixed(2)} vs ${res[0].central.toFixed(2)}`);
     check(res[1].area100 < res[0].area100 * 0.9, 'beading: the droplet contracts (footprint >10% smaller by step 100)');
     check(res[1].central > res[0].central * 1.25, 'beading: the dried mark gathers at the centre (>25% more within 10 cells)');
+  }
+
+  // --- the internal line: on a band, two contact lines retreat onto the
+  // midline. Pigment LEADS the water and diffuses within the pool, so
+  // the fronts' meeting line dries as a soft mound, not a crisp stripe
+  // (user-reported: 'dried in place instead of diffused then dried').
+  {
+    const res = {};
+    for (const bd of [0, 1]) {
+      const wc = make(bd);
+      const { GW, GH } = wc._debug_grid();
+      for (let x = Math.round(GW * 0.28); x <= Math.round(GW * 0.72); x += 4) {
+        wc.paintAt(x, GH / 2, 11, YELLOW, 0.7);
+        wc.paintAt(x, GH / 2, 11, ROSE, 0.35);
+      }
+      dryNaturally(wc);
+      const xs = wc._debug_bd_xsec(Math.round(GW / 2), Math.round(GH / 2), 14);
+      const peak = Math.max(...xs);
+      const interior = xs.filter((v) => v > 0.03);
+      const mean = interior.reduce((a, b) => a + b, 0) / interior.length;
+      res[bd] = peak / mean;
+    }
+    console.log(`  band cross-section peak/mean: beading ${res[1].toFixed(2)} vs off ${res[0].toFixed(2)}`);
+    check(res[1] < res[0] * 0.85, 'beading: the meeting line of two fronts dries diffuse (peak/mean >15% under off)');
   }
 
   // --- masks are waterproof: the bead can't pull water across a mask
