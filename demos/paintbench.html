@@ -73,7 +73,8 @@
       <div class="row">
         <button class="pill" id="fresh">Fresh water</button>
       </div>
-      <div class="mini">Empties the murky glass and refills it clean. You can also tap the pitcher on the bench. (No engine call — the glass lives in the page.)</div>
+      <div class="mini" id="murkReadout">glass — clean water</div>
+      <div class="mini">A live tally of the pigment rinsed into the glass (the <em>cup</em> bar on the bench shows the same). Leave the brush soaking in a murky glass and the murk works back into the bristles — eventually you're painting with dishwater. Fresh water (or the pitcher) empties it. (No engine call — the glass lives in the page.)</div>
     </div>
 
     <div class="grp">
@@ -102,7 +103,7 @@
       <span id="capGlass"><code class="api">waterLoad(x)</code></span>
       <span id="capCakes"><code class="api">paintLoad(x)</code></span>
       <span id="capTap">fresh water</span>
-      <span id="capGauge"><code class="api">waterLoad() · paintLoad()</code></span>
+      <span id="capGauge"><code class="api">waterLoad() · paintLoad()</code> · glass</span>
     </div>
     <div id="status">loading engine…</div>
   </main>

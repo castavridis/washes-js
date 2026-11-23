@@ -104,8 +104,10 @@ test('paintbench: dip, swirl, paint until it fades, glaze dry()', async ({ page 
   // rinse tints the glass; the panel's fresh-water pill resets it
   await page.mouse.move(g.glass.x, g.glass.deepY);
   await page.mouse.down();
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(900);
   await page.mouse.up();
+  await expect(page.locator('#murkReadout')).toContainText('glass pigment');
   await page.click('#fresh');
   await expect(status).toContainText('fresh water');
+  await expect(page.locator('#murkReadout')).toContainText('clean water');
 });

@@ -9,9 +9,9 @@
   // ---- tunables -----------------------------------------------------------
   var T = {
     DIP_RATE: 1.4,            // water/sec at full submersion (scaled by depth)
-    RINSE_RATE: 2.0,          // 1/sec exponential shed of bristle pigment in water
+    RINSE_RATE: 2.0,          // 1/sec exchange rate between bristles and glass water
     MURK_TO_GLASS: 0.9,       // fraction of shed pigment that becomes glass murk
-    MURK_PICKUP: 0.15,        // murk share mixed into water loaded from a dirty glass
+    MURK_EQ: 0.6,             // bristles relax toward murk*this while soaking
     SWIRL_PIG_PER_PX: 0.006,  // pigment gained per CSS px travelled in a cake
     SWIRL_WATER_COST: 0.15,   // water spent per unit pigment actually lifted
     STROKE_WATER_PER_DIST: 0.35, // reservoir spent per normalized unit of paper travel
@@ -77,7 +77,7 @@
   var fadeEchoed = false, deadEchoed = false;
   var prevPaper = null;      // last normalized paper point in the current stretch
   var prevBench = null;      // last bench-local point while swirling
-  var swirlEchoAt = 0, rippleAt = 0;
+  var swirlEchoAt = 0, rippleAt = 0, murkReadAt = 0;
   var ripples = [], wisps = [];
 
   function totalPigs() { return brush.pigs.rose + brush.pigs.yellow + brush.pigs.blue; }
@@ -123,7 +123,7 @@
     }
     x += 14 * s;
     B.tap = { x: x, y: (H - 58) / 2, w: 46 * s, h: 58 };
-    B.gauge = { x: W - 62 * s, y: 14, w: 48 * s, h: H - 28 };
+    B.gauge = { x: W - 68 * s, y: 14, w: 58 * s, h: H - 28 };
     // align the caption row with the bench objects
     $('capGlass').style.width = (B.glass.x + B.glass.w + 8) + 'px';
     $('capCakes').style.width = (B.cakes.blue.x + B.cakes.blue.w - B.cakes.rose.x + 8) + 'px';
@@ -253,7 +253,17 @@
   function freshWater() {
     glass.murk.rose = 0; glass.murk.yellow = 0; glass.murk.blue = 0;
     wisps.length = 0;
+    updateMurkReadout();
     status('// fresh water — glass rinsed (page state, no engine call)');
+  }
+
+  // the panel's live tally of how much pigment the glass water holds
+  function updateMurkReadout() {
+    var m = glass.murk, tot = m.rose + m.yellow + m.blue;
+    $('murkReadout').textContent = tot < 0.005
+      ? 'glass — clean water'
+      : 'glass pigment — rose ' + m.rose.toFixed(2) + ' · yellow ' + m.yellow.toFixed(2)
+        + ' · blue ' + m.blue.toFixed(2) + ' · Σ ' + tot.toFixed(2);
   }
 
   // ---- pointer flow -------------------------------------------------------
@@ -392,25 +402,26 @@
           var dw = Math.min(1 - brush.water, depth * T.DIP_RATE * dt);
           brush.water += dw;
           dip.gained += dw;
-          // murky water carries a little of the glass's pigment back onto the brush
-          for (var i = 0; i < PIGS.length; i++) {
-            var k = PIGS[i];
-            brush.pigs[k] = Math.min(1, brush.pigs[k] + dw * T.MURK_PICKUP * glass.murk[k]);
-          }
-          // rinse: bristle pigment sheds into the glass
-          var shedF = 1 - Math.exp(-T.RINSE_RATE * dt);
+          // bristles relax toward the water's dirtiness: a loaded brush sheds
+          // pigment into the glass, and a brush left soaking in a murky glass
+          // slowly discolors toward murk * MURK_EQ (the glass is big, so its
+          // murk doesn't drop when the brush takes some up)
+          var relaxF = (1 - Math.exp(-T.RINSE_RATE * dt)) * (0.3 + 0.7 * depth);
           for (var j = 0; j < PIGS.length; j++) {
-            var p = PIGS[j], shed = brush.pigs[p] * shedF;
-            if (shed > 0.0004) {
-              brush.pigs[p] -= shed;
-              glass.murk[p] = Math.min(1, glass.murk[p] + shed * T.MURK_TO_GLASS);
-              if (wisps.length < 24) {
+            var p = PIGS[j];
+            var delta = (brush.pigs[p] - glass.murk[p] * T.MURK_EQ) * relaxF;
+            if (delta > 0) {
+              brush.pigs[p] -= delta;
+              glass.murk[p] = Math.min(1, glass.murk[p] + delta * T.MURK_TO_GLASS);
+              if (delta > 0.0004 && wisps.length < 24) {
                 wisps.push({
                   x: c.x + (Math.random() - 0.5) * 8, y: c.y + 4,
                   r: 3 + Math.random() * 4, a: 0.5, vy: 14 + Math.random() * 10,
                   color: hexRgb(COLORS[p])
                 });
               }
+            } else if (delta < 0) {
+              brush.pigs[p] = Math.min(1, brush.pigs[p] - delta);
             }
           }
           if (nowMs - rippleAt > 180) {
@@ -431,6 +442,7 @@
       if (ripples[r].a <= 0) ripples.splice(r, 1);
     }
 
+    if (nowMs - murkReadAt > 250) { murkReadAt = nowMs; updateMurkReadout(); }
     drawBench();
     drawOverlay();
     requestAnimationFrame(tick);
@@ -643,31 +655,30 @@
   }
 
   function drawGauge(ctx) {
-    var b = B.gauge, barW = 11, gap = 14;
-    var x1 = b.x + b.w / 2 - barW - gap / 2, x2 = b.x + b.w / 2 + gap / 2;
-    // tracks
-    ctx.fillStyle = 'rgba(255,255,255,0.07)';
-    roundRect(ctx, x1, b.y, barW, b.h, 5); ctx.fill();
-    roundRect(ctx, x2, b.y, barW, b.h, 5); ctx.fill();
-    // water
-    var wh = b.h * brush.water;
-    if (wh > 1) {
-      roundRect(ctx, x1, b.y + b.h - wh, barW, wh, 5);
-      ctx.fillStyle = 'rgba(110,170,220,0.85)';
-      ctx.fill();
-    }
-    // paint: the current bristle mix
-    var pt = Math.min(1, totalPigs()), ph = b.h * pt;
-    if (ph > 1) {
-      roundRect(ctx, x2, b.y + b.h - ph, barW, ph, 5);
-      ctx.fillStyle = rgba(mixColor(brush.pigs), 0.9);
-      ctx.fill();
-    }
-    ctx.fillStyle = 'rgba(139,143,152,0.9)';
+    var b = B.gauge;
+    var barW = Math.max(6, Math.min(10, b.w * 0.17)), gap = Math.max(3, barW * 0.6);
+    var x0 = b.x + (b.w - (3 * barW + 2 * gap)) / 2;
+    var mk = murkColor();
+    var bars = [
+      { v: brush.water, fill: 'rgba(110,170,220,0.85)', tag: 'wtr' },
+      { v: Math.min(1, totalPigs()), fill: rgba(mixColor(brush.pigs), 0.9), tag: 'pnt' },
+      { v: Math.min(1, mk.tot), fill: rgba(mk.c, Math.max(0.35, mk.alpha)), tag: 'cup' }
+    ];
     ctx.font = '9px ui-monospace,Menlo,Consolas,monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('wtr', x1 + barW / 2, b.y + b.h + 11);
-    ctx.fillText('pnt', x2 + barW / 2, b.y + b.h + 11);
+    for (var i = 0; i < bars.length; i++) {
+      var x = x0 + i * (barW + gap);
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      roundRect(ctx, x, b.y, barW, b.h, 4); ctx.fill();
+      var h = b.h * bars[i].v;
+      if (h > 1) {
+        roundRect(ctx, x, b.y + b.h - h, barW, h, 4);
+        ctx.fillStyle = bars[i].fill;
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(139,143,152,0.9)';
+      ctx.fillText(bars[i].tag, x + barW / 2, b.y + b.h + 11);
+    }
   }
 
   function drawOverlay() {
