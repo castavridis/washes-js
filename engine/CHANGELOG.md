@@ -68,10 +68,12 @@ equivalence and render goldens are unchanged).
   nearly-saturated pool and deposits continuously, so the line painted
   itself before the final fold; 'diffused then dried' needs the pool
   diffusion). The lead is its own knob, **`create({ beadingLead: x })`**
-  / **`beadingLead(x?)`** (0–3, default 1.6): 1 rides with the water,
+  / **`beadingLead(x?)`** (0–5, default 1.6): 1 rides with the water,
   below 1 it lags and the meeting lines harden (band peak/mean back up
-  at lead 0.5), above 1 it empties the fronts faster. No effect while
-  `beading` is 0, so it never gates the GPU by itself. Design note: a
+  at lead 0.5), above 1 it empties the fronts faster, a per-step
+  ceiling (0.95 of a cell's pigment) keeping high leads from
+  overdrawing. No effect while `beading` is 0, so it never gates the
+  GPU by itself. Design note: a
   first cut only pinned diffusion — bit-identical to off in practice,
   both because a brush falloff leaves no steep wet-to-dry pair for a
   standing-water gate to fire on, and because at these rates evaporation,

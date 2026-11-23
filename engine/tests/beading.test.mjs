@@ -56,7 +56,7 @@ function captureWarn(fn) {
   assert.equal(b.beadingLead(), 2.2, 'create({ beadingLead: 2.2 })');
   assert.equal(b.beadingLead(1), b, 'beadingLead(v) chains');
   assert.equal(b.beadingLead(), 1);
-  assert.equal(b.beadingLead(9).beadingLead(), 3, 'clamped to 3');
+  assert.equal(b.beadingLead(9).beadingLead(), 5, 'clamped to 5');
   assert.equal(b.beadingLead(-1).beadingLead(), 0, 'clamped to 0');
   assert.throws(() => b.beadingLead('fast'), /beadingLead/, 'non-numbers throw');
   b.beadingLead(0.8);

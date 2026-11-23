@@ -2844,7 +2844,11 @@ function createSimCore(env) {
   const BEAD_TIGHTEN = 0.35;
   const BEAD_TRAIL = 0.04;
   const BEAD_CARRY = 0.85;
-  const BEAD_PIG_MAX = 0.6;
+  // Per-step ceiling on the led pigment fraction: just under a total
+  // drain, so a contact-line cell can never overdraw its pigment in one
+  // pass. At the default lead 1.6 the fraction stays below ~0.53, so
+  // the ceiling only shapes high leads (the knob runs to 5).
+  const BEAD_PIG_MAX = 0.95;
   const BEAD_PIG_DIFF = 0.1;
   let _beading = 0;
   let _beadLead = 1.6; // beadingLead(x) — see the Pigment LEADS note above
@@ -13318,8 +13322,8 @@ function _ensureTextureNoise(mode) {
     }
     if (options.beadingLead !== undefined) {
       const _bl = +options.beadingLead;
-      if (isFinite(_bl)) _beadingLead = _bl < 0 ? 0 : _bl > 3 ? 3 : _bl;
-      else console.warn("[washes] create: beadingLead must be a number 0..3; got", options.beadingLead);
+      if (isFinite(_bl)) _beadingLead = _bl < 0 ? 0 : _bl > 5 ? 5 : _bl;
+      else console.warn("[washes] create: beadingLead must be a number 0..5; got", options.beadingLead);
     }
     if (options.layering !== undefined && options.layering !== "mixed") {
       if (options.layering === "glaze") {
@@ -15815,16 +15819,16 @@ function _ensureTextureNoise(mode) {
         }
         return api;
       },
-      // v2.5 — the pigment lead at a beading contact line: 0..3, default
+      // v2.5 — the pigment lead at a beading contact line: 0..5, default
       // 1.6. Does nothing while beading is 0, so it never touches the
       // GPU state on its own.
       beadingLead(v) {
         if (v === undefined) return _beadingLead;
         const n = +v;
         if (!isFinite(n)) {
-          throw new Error("beadingLead: expected a number 0..3, got " + JSON.stringify(v));
+          throw new Error("beadingLead: expected a number 0..5, got " + JSON.stringify(v));
         }
-        _beadingLead = n < 0 ? 0 : n > 3 ? 3 : n;
+        _beadingLead = n < 0 ? 0 : n > 5 ? 5 : n;
         return api;
       },
       reactivation(x) {

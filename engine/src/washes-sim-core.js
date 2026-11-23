@@ -452,7 +452,11 @@ export function createSimCore(env) {
   const BEAD_TIGHTEN = 0.35;
   const BEAD_TRAIL = 0.04;
   const BEAD_CARRY = 0.85;
-  const BEAD_PIG_MAX = 0.6;
+  // Per-step ceiling on the led pigment fraction: just under a total
+  // drain, so a contact-line cell can never overdraw its pigment in one
+  // pass. At the default lead 1.6 the fraction stays below ~0.53, so
+  // the ceiling only shapes high leads (the knob runs to 5).
+  const BEAD_PIG_MAX = 0.95;
   const BEAD_PIG_DIFF = 0.1;
   let _beading = 0;
   let _beadLead = 1.6; // beadingLead(x) — see the Pigment LEADS note above
