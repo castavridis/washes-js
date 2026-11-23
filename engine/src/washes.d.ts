@@ -515,6 +515,8 @@ export interface Preset {
   wetStain?: number;
   /** v2.4 — runs (free water flows downhill under gravity). */
   runs?: boolean;
+  /** v2.5 — lift-off bead gather strength (0..1). See `liftBead()`. */
+  liftBead?: number;
   // Forward-compat: unknown keys are preserved through round-trip.
   [key: string]: unknown;
 }
@@ -567,6 +569,8 @@ export interface CreateOptions {
   wetStain?: number;
   /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
   runs?: boolean;
+  /** v2.5 — initial lift-off bead gather strength (0..1, default 0). See `liftBead()`. */
+  liftBead?: number;
   /**
    * v1.4 — explicit host size in CSS pixels, overriding measurement. Use for
    * headless/test hosts or hosts created before layout. Without this, a host
@@ -1189,6 +1193,22 @@ export interface WashesInstance {
   runs(): boolean;
   runs(v: boolean): WashesInstance;
 
+  /**
+   * v2.5 — lift-off bead gather: when the brush leaves the paper
+   * (pointer lift, or `penUp()` on the API path), the water bead the
+   * stroke left contracts toward the lift point — the meniscus snaps
+   * and surface tension gathers water and suspended pigment at the
+   * centre, the inverse of the coffee-ring edge. Opt-in: 0 (default,
+   * off) to 1 (full strength). Only a well-loaded deposit beads — the
+   * effect samples the paper's wetness under the final dab and is a
+   * no-op below a threshold, so dry-brush strokes never gather. The
+   * contraction is transient (it rides the decaying pressure field);
+   * edge darkening re-forms the rim afterwards. CPU sim only —
+   * setting it above 0 hands a GPU sim back to the CPU.
+   */
+  liftBead(): number;
+  liftBead(v: number): WashesInstance;
+
   /** Show the amber tint over masked cells. Default true. */
   maskTint(): boolean;
   maskTint(v: boolean): WashesInstance;
@@ -1558,6 +1578,8 @@ export interface WashesInstance {
     scrub: number;
     /** v2.5 — glaze wet-stain rate. */
     wetStain: number;
+    /** v2.5 — lift-off bead gather strength. */
+    liftBead: number;
   };
 
   // -----------------------------------------------------------------------

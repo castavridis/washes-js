@@ -2,6 +2,53 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
+## [2.5.0] — Unreleased
+
+**Lift-off bead gather (`liftBead`).**
+When a well-loaded brush lifts off real paper, the brush–paper meniscus
+snaps and surface tension contracts the freed water bead inward —
+suspended pigment rides the contraction and gathers at the centre of
+the lift point. The engine modeled nothing at brush lift
+(`pointerup`/`penUp()` only cleared flags), and its one rim mechanic,
+edge darkening, pushes pigment the opposite way (out to the coffee-ring
+edge). Opt-in: the default `liftBead(0)` is bit-exact with 2.4 (the
+equivalence and render goldens are unchanged).
+
+### Added
+- **`create({ liftBead: x })`** and **`liftBead(x?)`** (getter /
+  chainable setter, 0–1, default 0). At stroke end — pointer
+  up/cancel/leave, or `penUp()` on the API path — the final deposit dab
+  fires a one-shot `'liftoff'` stamp: a negative-pressure dimple (the
+  sign-inverse of edge darkening's rim term, decaying on the existing
+  `×0.94`/step pressure decay, half-life ≈ 11 steps) plus a
+  mass-conserving inward shift of the outer footprint's water, pigment
+  riding at half concentration. The stamp gates itself on the
+  falloff-weighted mean wetness under the final dab, so a dry-brush or
+  mostly-absorbed stroke's lift is a byte-exact no-op.
+- Carried in `state()`, presets (`getPreset`/`applyPreset`), the v2
+  chain, and the typed surface (`washes.d.ts`).
+
+Measured headless (the harness `liftbead` pattern, 360×360 sheet,
+`waterLoad(2)`, strength 0.8, 240 steps after the lift):
+
+- **Pigment within r/2 of the lift point: +170%** vs the same stroke
+  with `liftBead(0)` (7.32 vs 2.71).
+- **A left-to-right stroke's centre of mass shifts 0.9 cells toward
+  the lift point** (x 99.83 vs 98.95, lift at x 130).
+- **The lift-off stamp conserves:** Δwater −8.4e-9, Δpigment 6.5e-8 on
+  closed edges.
+- **The wet gate holds:** a `waterLoad(0.3)` blob (falloff-weighted
+  mean wet 0.21 under the stamp) lifts with no field change (hash
+  equal); edge darkening re-forms the rim as the dimple decays.
+
+CPU sim only, same rule as runs: `liftBead(x > 0)` hands a GPU sim back
+to the CPU with a warning, `gpuSim(handle)` is refused while it is on,
+and `gpu: true` is ignored at create.
+
+Also in this release: **`scrub(x)`**, **`wetStain(x)`** and the
+strength-scaled water-brush lift (glaze pigment permanence — see the
+2.4 glaze notes; they shipped on this branch after 2.4.0 was cut).
+
 ## [2.4.0] — 2026-11-18
 
 **Glaze layering (`layering: 'glaze'`) and runs (`runs: true`).**

@@ -2263,6 +2263,11 @@ function initGpuSim(gl, GW, GH) {
     let _wetStain = 0.25;
     // v2.4 — runs: free water flows downhill under gravity (sim-core RUNS)
     let _runs = false;
+    // v2.5 — lift-off bead gather: at stroke end (pointer lift / penUp),
+    // a well-loaded deposit contracts toward the lift point (sim-core
+    // LIFTB block — the meniscus-snap inverse of edge darkening).
+    // 0 = off (default, bit-exact with v2.4); 0..1 = stamp strength.
+    let _liftBead = 0;
     let fBase = null; // [3×Float32Array] — every older dried glaze, merged
     let fTop = null;  // [3×Float32Array] — the last glaze to dry
     let fArm = null;  // Uint8Array — 1 = dried since its last re-wetting
@@ -2666,6 +2671,62 @@ function createSimCore(env) {
   let _runs = false;
   let _runMoved = 0; // water moved by the last runWater() call (diagnostic)
   const RUN_FILM = RUN_HOLD - RUN_PAPER_K; // below this a cell is dry paper
+
+  // ============================================================
+  // LIFT-OFF BEAD GATHER (v2.5) — opt-in liftBead(x), x > 0
+  // ============================================================
+  // When a well-loaded brush lifts off real paper, the brush–paper
+  // meniscus necks and snaps, and surface tension contracts the freed
+  // water bead inward — suspended pigment rides the contraction and
+  // gathers at the centre of the lift point. The sim's only rim
+  // mechanic, edge darkening, pushes the OTHER way (it lowers pressure
+  // at the wet rim every step, so flow runs outward and pigment piles
+  // at the edge — the coffee ring). This stamp is its one-shot inverse:
+  //
+  //   Gate         the stamp samples mean wet over its own unmasked
+  //                footprint, weighted by the stamp falloff — the bead
+  //                is the water directly under where the brush left, so
+  //                the centre counts most and the dry paper inside the
+  //                circle past a stroke's END doesn't veto the gather.
+  //                Below LIFTB_WET_MIN it is a no-op (a dry-brush or
+  //                mostly-absorbed stroke has no bead to contract),
+  //                ramping linearly to full effect at LIFTB_WET_FULL.
+  //                Gating on the PAPER, not the brush
+  //                settings, means a textured stroke that deposited
+  //                little water correctly never beads — and a worker
+  //                host that mistimes the stamp degrades to a no-op.
+  //   Dimple       pressure[i] -= LIFTB_PRES·k·falloff²: a negative
+  //                pressure dimple, the sign-inverse of edge darkening's
+  //                rim term. updateVelocity turns the gradient into
+  //                inward flow and movePigment drags g with it. The
+  //                existing decay (pressure *= 0.94/step, half-life
+  //                ~11 steps ≈ half a second) makes the snap naturally
+  //                transient — no timers, no new per-cell state, and
+  //                VEL_CLAMP bounds whatever gradient the dimple makes.
+  //                One-shot depth is calibrated against the rim: EDGE_ETA
+  //                is small (0.045) but applies every step, so the
+  //                dimple gathers first and the rim re-forms as it
+  //                decays.
+  //   Wet pull     the dimple only moves pigment through water already
+  //                in place; the visible bead also MOUNDS. Outer-half
+  //                cells (d > r/2) shift a share of their water one cell
+  //                toward the centre (donor-cell, ramped from nothing at
+  //                r/2 to LIFTB_PULL at the rim), pigment riding at
+  //                LIFTB_CARRY of its concentration (= RUN_CARRY:
+  //                pigment lags moving water), receivers capped at
+  //                RUN_WET_MAX / MAX_PIGMENT by shrinking the move, so
+  //                both fields conserve exactly. Deltas accumulate in
+  //                wet_tmp/g_tmp first and apply after (no order-
+  //                dependent double moves; the buffers are free scratch
+  //                outside simStep, same as runWater's snapshot).
+  // Stateless and self-contained: the host decides WHEN (stroke end)
+  // and how strong (the liftBead knob as stamp strength); masks are
+  // waterproof; save/load stays exact.
+  const LIFTB_WET_MIN = 0.45;
+  const LIFTB_WET_FULL = 0.85;
+  const LIFTB_PRES = 0.9;
+  const LIFTB_PULL = 0.22;
+  const LIFTB_CARRY = 0.5;
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
   // fresh-paint rule, decoupled so a pigment can flow freely while wet
@@ -5017,13 +5078,15 @@ function createSimCore(env) {
   // in a worker.
   //
   //   stamp = {
-  //     kind: 'pigment'|'rainbow'|'water'|'lift'|'paper'|'mask',
+  //     kind: 'pigment'|'rainbow'|'water'|'lift'|'paper'|'mask'|'liftoff',
   //     cx, cy, radius,            // grid units, already canvas-scaled
   //     strength,
   //     // pigment:  channel, depositMult, wetGain, presGain, texture|null
   //     // rainbow:  weights [w0,w1,w2], depositMult, wetGain, presGain
   //     // water:    wetGain, presGain, liftGain
   //     // paper:    wetGain
+  //     // liftoff:  no extras — the brush-lift bead gather (LIFTB block);
+  //     //           self-gated on sampled wetness, so a stray one no-ops
   //     // texture:  { field, baseThresh, bandHalf, anisoK, paperWeight,
   //     //             bristleK, motionX, motionY }
   //   }
@@ -5137,6 +5200,119 @@ function createSimCore(env) {
             d[k][i] *= keep;
           }
           if (_glaze) removeFixedCell(i, subFrac);
+        }
+      }
+      return;
+    }
+
+    if (stamp.kind === "liftoff") {
+      // Lift-off bead gather — see the LIFTB block for the physics.
+      // Pass 1: the wet gate — mean wet over the unmasked footprint,
+      // WEIGHTED by the stamp falloff: the bead is the water directly
+      // under where the brush left, so the centre counts most and the
+      // dry paper past a stroke's end (inside the circle but outside
+      // the stroke) doesn't veto the gather.
+      let wetSum = 0;
+      let wetWeight = 0;
+      for (let py = minY; py <= maxY; py++) {
+        for (let px = minX; px <= maxX; px++) {
+          const dx = px - gx,
+            dy = py - gy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          const i = py * GW + px;
+          if (maskActive && mask[i] > MASK_THRESHOLD) continue;
+          const wgt = 1 - Math.sqrt(d2) / r;
+          wetSum += wet[i] * wgt;
+          wetWeight += wgt;
+        }
+      }
+      if (wetWeight <= 0) return;
+      const meanWet = wetSum / wetWeight;
+      if (meanWet < LIFTB_WET_MIN) return;
+      let wetScale = (meanWet - LIFTB_WET_MIN) / (LIFTB_WET_FULL - LIFTB_WET_MIN);
+      if (wetScale > 1) wetScale = 1;
+      const k = strength * wetScale;
+      if (k <= 0) return;
+
+      // Pass 2: the pressure dimple (inverse of edge darkening's rim term).
+      for (let py = minY; py <= maxY; py++) {
+        for (let px = minX; px <= maxX; px++) {
+          const dx = px - gx,
+            dy = py - gy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          const i = py * GW + px;
+          if (maskActive && mask[i] > MASK_THRESHOLD) continue;
+          const falloff = 1 - Math.sqrt(d2) / r;
+          pressure[i] -= LIFTB_PRES * k * falloff * falloff;
+        }
+      }
+
+      // Pass 3: the mass-conserving inward wet pull. Deltas accumulate
+      // in wet_tmp/g_tmp (free scratch outside simStep), then apply —
+      // donations read the untouched fields, so order can't double-move,
+      // and every receiver is strictly nearer the centre than its donor,
+      // so it lies inside the same footprint box.
+      const halfR = r / 2;
+      for (let py = minY; py <= maxY; py++) {
+        const row = py * GW;
+        for (let px = minX; px <= maxX; px++) {
+          const i = row + px;
+          wet_tmp[i] = 0;
+          g_tmp[0][i] = 0;
+          g_tmp[1][i] = 0;
+          g_tmp[2][i] = 0;
+        }
+      }
+      for (let py = minY; py <= maxY; py++) {
+        for (let px = minX; px <= maxX; px++) {
+          const dx = px - gx,
+            dy = py - gy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          const dist = Math.sqrt(d2);
+          if (dist <= halfR) continue;
+          const i = py * GW + px;
+          if (maskActive && mask[i] > MASK_THRESHOLD) continue;
+          const w = wet[i];
+          if (w < 1e-4) continue;
+          // The 8-neighbour nearest the centre: step each axis toward
+          // (gx, gy) when this cell is off it by at least half a cell.
+          const sx = gx - px > 0.5 ? 1 : px - gx > 0.5 ? -1 : 0;
+          const sy = gy - py > 0.5 ? 1 : py - gy > 0.5 ? -1 : 0;
+          if (sx === 0 && sy === 0) continue;
+          const nx = px + sx,
+            ny = py + sy;
+          if (nx < 0 || nx >= GW || ny < 0 || ny >= GH) continue;
+          const j = ny * GW + nx;
+          if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+          let amt = w * LIFTB_PULL * k * ((dist - halfR) / halfR);
+          const room = RUN_WET_MAX - (wet[j] + wet_tmp[j]);
+          if (amt > room) amt = room;
+          if (amt <= 0) continue;
+          wet_tmp[i] -= amt;
+          wet_tmp[j] += amt;
+          const rideFrac = (amt / w) * LIFTB_CARRY;
+          for (let c = 0; c < 3; c++) {
+            let ride = g[c][i] * rideFrac;
+            if (ride <= 0) continue;
+            const roomP = MAX_PIGMENT - (g[c][j] + g_tmp[c][j]);
+            if (ride > roomP) ride = roomP;
+            if (ride <= 0) continue;
+            g_tmp[c][i] -= ride;
+            g_tmp[c][j] += ride;
+          }
+        }
+      }
+      for (let py = minY; py <= maxY; py++) {
+        const row = py * GW;
+        for (let px = minX; px <= maxX; px++) {
+          const i = row + px;
+          wet[i] += wet_tmp[i];
+          g[0][i] += g_tmp[0][i];
+          g[1][i] += g_tmp[1][i];
+          g[2][i] += g_tmp[2][i];
         }
       }
       return;
@@ -5323,6 +5499,7 @@ function createSimCore(env) {
     runWater() { _refreshLive(); return runWater(); },
     runsMoved: () => _runMoved,
     RUN_HOLD, RUN_BODY, RUN_WET_MAX, RUN_PIN, RUN_BEAD_VOL,
+    LIFTB_WET_MIN, LIFTB_WET_FULL, LIFTB_PRES,
     glazeActive: () => _glaze,
     glazeParams: () => ({
       reactivation: _reactivation,
@@ -6144,6 +6321,16 @@ function createSimCore(env) {
       gridRadius *= _canvasScale;
       markCanvasActive(); // wake the sim if it was idle
       expandActiveRect(gx, gy, gridRadius); // grow active region to cover this stamp
+
+      // v2.5 — lift-off bead gather: remember the last deposit dab
+      // (pigment, rainbow, or water — a loaded clear-water dab beads
+      // too; the core's wet gate decides). Shared preamble placement
+      // covers the CPU branches AND the GPU path below.
+      if (pigmentIdx >= 0 || pigmentIdx === WATER_INDEX || pigmentIdx === RAINBOW_INDEX) {
+        _liftLastX = gx;
+        _liftLastY = gy;
+        _liftLastR = gridRadius;
+      }
 
       // GPU sim path: forward brush stamp and skip CPU deposit
       if (useGpuSim && gpuSimHandle) {
@@ -9477,6 +9664,15 @@ function _gpuPushBrushField() {
     let _lastStampX = -1;
     let _lastStampY = -1;
     let _lastStampT = 0;
+    // v2.5 — lift-off bead gather anchor: the last DEPOSIT dab of the
+    // current stroke (pigment/rainbow/water — not lift/mask/paper), with
+    // its radius. Deliberately separate from _lastStampX/Y above: that
+    // one only tracks the pigment/GPU branches, carries no radius, and
+    // brushMode() resets it mid-session. Cleared (without firing) by
+    // everything that lifts the pen silently — reset(), clearPaint().
+    let _liftLastX = -1;
+    let _liftLastY = -1;
+    let _liftLastR = 0;
     // Per-texture noise fields. Generated lazily — paying the cost
     // only for textures the user actually selects. Each field is
     // tuned to give a distinctive visual character:
@@ -12786,6 +12982,12 @@ function _ensureTextureNoise(mode) {
     }
     // v2.4 — runs (water flows downhill while gravity is on)
     if (options.runs !== undefined) _runs = !!options.runs;
+    // v2.5 — lift-off bead gather
+    if (options.liftBead !== undefined) {
+      const _lb = +options.liftBead;
+      if (isFinite(_lb)) _liftBead = _lb < 0 ? 0 : _lb > 1 ? 1 : _lb;
+      else console.warn("[washes] create: liftBead must be a number 0..1; got", options.liftBead);
+    }
     if (options.layering !== undefined && options.layering !== "mixed") {
       if (options.layering === "glaze") {
         _ensureGlazeBuffers();
@@ -12897,10 +13099,37 @@ function _ensureTextureNoise(mode) {
       _pendingPaintY = gy;
     }
 
+    // v2.5 — lift-off bead gather trigger. Fired by every way the brush
+    // leaves the paper (pointer up/cancel/leave, penUp()); the knob-off
+    // path clears tracking and touches NO fields, so defaults stay
+    // bit-exact. The stamp radius covers the bead's spread a little
+    // beyond the final dab. The core's wet gate does the rest — a
+    // dry-brush stroke's end is a no-op there.
+    function _fireLiftBead() {
+      if (_liftBead <= 0 || _liftLastX < 0) {
+        _liftLastX = -1;
+        _liftLastY = -1;
+        return;
+      }
+      const r = _liftLastR * 1.4;
+      markCanvasActive();
+      expandActiveRect(_liftLastX, _liftLastY, r);
+      applyStamp({
+        kind: "liftoff",
+        cx: _liftLastX,
+        cy: _liftLastY,
+        radius: r,
+        strength: _liftBead,
+      });
+      _liftLastX = -1;
+      _liftLastY = -1;
+    }
+
     function _onPointerUp(e) {
       if (!_isPainting) return;
       // Only end painting when the active pointer ends.
       if (_activePointerId !== null && e.pointerId !== _activePointerId) return;
+      _fireLiftBead();
       _isPainting = false;
       _activePointerId = null;
       _activePointerType = null;
@@ -13700,6 +13929,8 @@ function _ensureTextureNoise(mode) {
         resetSim();
         _lastStrokeX = null;
         _lastStrokeY = null;
+        _liftLastX = -1; // silent pen lift — no bead on a wiped sheet
+        _liftLastY = -1;
         return api;
       },
 
@@ -13848,6 +14079,7 @@ function _ensureTextureNoise(mode) {
         return api.strokeTo(nx * GW, ny * GH, o);
       },
       penUp() {
+        _fireLiftBead(); // v2.5 — the API stroke's brush leaves the paper
         _lastStrokeX = null;
         _lastStrokeY = null;
         return api;
@@ -13865,6 +14097,8 @@ function _ensureTextureNoise(mode) {
         clearPaintBuffers();
         _lastStrokeX = null;
         _lastStrokeY = null;
+        _liftLastX = -1; // silent pen lift — no bead on a cleared sheet
+        _liftLastY = -1;
         return api;
       },
 
@@ -14456,6 +14690,10 @@ function _ensureTextureNoise(mode) {
         };
         if (_runs && v) {
           console.warn("Watercolor.gpuSim: runs need the CPU sim — call runs(false) first");
+          return false;
+        }
+        if (_liftBead > 0 && v) {
+          console.warn("Watercolor.gpuSim: the lift-off gather needs the CPU sim — call liftBead(0) first");
           return false;
         }
         // Accept a handle object (duck-type: has .step and .stampBrush)
@@ -15200,6 +15438,26 @@ function _ensureTextureNoise(mode) {
         if (_runs) markCanvasActive();
         return api;
       },
+      // v2.5 — lift-off bead gather: 0 (off, default) .. 1. At stroke end
+      // (pointer lift or penUp()) a well-loaded deposit contracts toward
+      // the lift point — the meniscus-snap inverse of edge darkening; the
+      // rim re-forms as the dimple decays. The gate samples the PAPER, so
+      // dry-brush strokes never bead. Needs the CPU sim (the gate reads
+      // the CPU wet field), same rule as runs.
+      liftBead(v) {
+        if (v === undefined) return _liftBead;
+        const n = +v;
+        if (!isFinite(n)) {
+          throw new Error("liftBead: expected a number 0..1, got " + JSON.stringify(v));
+        }
+        _liftBead = n < 0 ? 0 : n > 1 ? 1 : n;
+        if (_liftBead > 0 && useGpuSim) {
+          _gpuFetchToCpu();
+          useGpuSim = false;
+          console.warn("[washes] liftBead(x): the lift-off gather needs the CPU sim — GPU sim disabled");
+        }
+        return api;
+      },
       reactivation(x) {
         if (x === undefined) return _reactivation;
         const n = +x;
@@ -15928,6 +16186,8 @@ function _ensureTextureNoise(mode) {
           // v2.5 — pigment permanence
           scrub: _pigmentScrub,
           wetStain: _wetStain,
+          // v2.5 — lift-off bead gather
+          liftBead: _liftBead,
         };
       },
 
@@ -16072,6 +16332,8 @@ function _ensureTextureNoise(mode) {
           wetStain: _wetStain,
           // v2.4 — runs (a setting, like the gravity it depends on)
           runs: _runs,
+          // v2.5 — lift-off bead gather (a setting, same rule as runs)
+          liftBead: _liftBead,
         };
       },
 
@@ -16133,6 +16395,7 @@ function _ensureTextureNoise(mode) {
         if (p.scrub !== undefined) api.scrub(p.scrub);
         if (p.wetStain !== undefined) api.wetStain(p.wetStain);
         if (p.runs !== undefined) api.runs(p.runs);
+        if (p.liftBead !== undefined) api.liftBead(p.liftBead);
         _emit("presetapplied", { preset: p });
         targetEl.dispatchEvent(
           new CustomEvent("presetapplied", { detail: { preset: p } }),
@@ -16192,6 +16455,10 @@ function _ensureTextureNoise(mode) {
       if (options.gpu !== true) return;
       if (_runs) {
         console.warn("[washes] runs: true needs the CPU sim — gpu:true ignored");
+        return;
+      }
+      if (_liftBead > 0) {
+        console.warn("[washes] liftBead needs the CPU sim — gpu:true ignored");
         return;
       }
       if (gpuSimHandle || useGpuSim) return;
@@ -16269,7 +16536,7 @@ function _ensureTextureNoise(mode) {
       "quality", "dryness",
       "dryPaperReject", "dryAnisotropy", "dryBrushSkip", "mobile",
       "cursorPreview", "perf", "layering", "reactivation", "runs",
-      "scrub", "wetStain",
+      "scrub", "wetStain", "liftBead",
     ]);
 
     const v2 = {};
@@ -16558,8 +16825,8 @@ function _ensureTextureNoise(mode) {
     // v1.4 — the 109-method surface, tiered. Start at core; everything in
     // tuning has a sensible default; debug is for diagnosing, not composing.
     // v2.0.0 — COMPLETE (§4): all instance members (118 at 2.0; 120 since
-    // 2.4's layering + reactivation + runs; 122 since 2.5's scrub +
-    // wetStain), exactly once each,
+    // 2.4's layering + reactivation + runs; 123 since 2.5's scrub +
+    // wetStain + liftBead), exactly once each,
     // enforced by the api-surface test. destroy and exportImage moved out
     // of debug (they're core lifecycle, not diagnostics).
     tiers: {
@@ -16586,7 +16853,8 @@ function _ensureTextureNoise(mode) {
         "mobile", "mobileDetected", "transparent", "background",
         "rainbowColor", "scale", "canvasScale", "quality",
         "autoPerf", "perfLevel", "remeasure", "displayRect",
-        "layering", "reactivation", "runs", "scrub", "wetStain"],
+        "layering", "reactivation", "runs", "scrub", "wetStain",
+        "liftBead"],
       debug: ["diagnose", "perf", "perfMetrics", "webgl", "webglAvailable",
         "webglDebugTint", "webglSmokeTest", "webglGpuTextureTest",
         "webglGpuWetTextureTest", "webglGpuVelocityTextureTest",

@@ -109,6 +109,7 @@
     "test:glaze": "node tests/glaze.test.mjs",
     "test:glaze-gpu": "node tests/glaze-gpu-parity.test.mjs",
     "test:runs": "node tests/runs.test.mjs",
+    "test:liftbead": "node tests/liftbead.test.mjs",
     "snapshot:v1": "node scripts/snapshot-v1-surface.mjs"
   },
   "sideEffects": [

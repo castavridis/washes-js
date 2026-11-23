@@ -266,6 +266,13 @@ const wcRuns = Washes.create(hostElement, { runs: true });
 wcRuns.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(0.02).runs(false);
 const runsOn: boolean = wcRuns.runs() && wcRuns.state().runs;
 void runsOn;
+// liftBead (v2.5)
+const wcLiftBead = Washes.create(hostElement, { liftBead: 0.8 });
+wcLiftBead.liftBead(1).penUp();
+const lbStrength: number = wcLiftBead.liftBead() + wcLiftBead.state().liftBead;
+void lbStrength;
+// @ts-expect-error — liftBead takes a number, not a boolean
+wcLiftBead.liftBead(true);
 
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {

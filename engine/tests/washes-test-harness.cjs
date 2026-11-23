@@ -1533,13 +1533,183 @@ function runRuns(libPath) {
   }
 }
 
+// ===========================================================================
+// PATTERN 11 — Lift-off bead gather (liftBead)
+// ===========================================================================
+// liftBead(x) fires a 'liftoff' stamp when the brush leaves the paper:
+// a negative-pressure dimple (the inverse of edge darkening) plus a
+// mass-conserving inward wet pull, gated in the core on sampled mean
+// wetness under the final dab. The goldens prove liftBead 0 is
+// untouched; these checks prove the gather itself.
+// ---------------------------------------------------------------------------
+
+const LIFTBEAD_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
+    _debug_lb_sums() {
+      let w = 0, p = 0;
+      for (let i = 0; i < N; i++) { w += wet[i]; p += g[0][i] + g[1][i] + g[2][i] + d[0][i] + d[1][i] + d[2][i]; }
+      return { w, p };
+    },
+    _debug_lb_within(k, cx, cy, r) {
+      // pigment (g + d) within radius r of a point
+      let s = 0;
+      const r2 = r * r;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        const i = y * GW + x;
+        s += g[k][i] + d[k][i];
+      }
+      return s;
+    },
+    _debug_lb_meanWet(cx, cy, r) {
+      let s = 0, n = 0;
+      const r2 = r * r;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        s += wet[y * GW + x]; n++;
+      }
+      return n ? s / n : 0;
+    },
+    _debug_lb_com(k) {
+      // centre of mass of pigment (g + d)
+      let sx = 0, sy = 0, m = 0;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const i = y * GW + x;
+        const p = g[k][i] + d[k][i];
+        sx += x * p; sy += y * p; m += p;
+      }
+      return m > 0 ? { x: sx / m, y: sy / m, m } : { x: 0, y: 0, m: 0 };
+    },
+    _debug_lb_hash() {
+      let h = 0x811c9dc5;
+      const mix = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; };
+      mix(wet); mix(u); mix(v); mix(g[0]); mix(g[1]); mix(g[2]); mix(d[0]); mix(d[1]); mix(d[2]);
+      return h >>> 0;
+    },`;
+
+function runLiftBead(libPath) {
+  const Washes = loadLibWithHelpers(libPath, LIFTBEAD_INJECT);
+  console.log('\n=== Lift-off bead gather ===');
+  const YELLOW = 1;
+  function make(opts) {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), Object.assign(
+        { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1 }, opts)),
+      { warn: false });
+    wc.waterLoad(2);
+    wc.dry(); // the virgin sheet starts damp — start from dry paper
+    return wc;
+  }
+  function blob(wc, cx, cy) {
+    // a well-loaded puddle: overlapping dabs around (cx, cy)
+    for (const [ox, oy] of [[0, 0], [-4, 0], [4, 0], [0, -4], [0, 4], [-3, -3], [3, 3], [-3, 3], [3, -3]]) {
+      wc.paintAt(cx + ox, cy + oy, 10, YELLOW, 0.8);
+    }
+  }
+
+  // --- knob off: penUp() touches nothing (byte-identical to never lifting)
+  {
+    const a = make({}), b = make({});
+    const { GW, GH } = a._debug_grid();
+    blob(a, GW / 2, GH / 2); blob(b, GW / 2, GH / 2);
+    a.penUp();
+    a._debug_simStep(300); b._debug_simStep(300);
+    check(a._debug_lb_hash() === b._debug_lb_hash(), 'liftBead off: penUp() is untouched (≡ never lifting the pen)');
+  }
+
+  // --- the trigger stamp conserves water and pigment (closed edges)
+  {
+    const wc = make({ liftBead: 1 });
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    const s0 = wc._debug_lb_sums();
+    wc.penUp();
+    const s1 = wc._debug_lb_sums();
+    console.log(`  the lift-off stamp: Δwater ${(s1.w - s0.w).toExponential(1)}, Δpigment ${(s1.p - s0.p).toExponential(1)}`);
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-6, 'liftBead: the lift-off stamp conserves water');
+    check(Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6, 'liftBead: the lift-off stamp conserves pigment');
+  }
+
+  // --- the gather: pigment bunches toward the lift point
+  {
+    const res = {};
+    for (const lb of [0, 1]) {
+      const wc = make({ liftBead: lb });
+      const { GW, GH } = wc._debug_grid();
+      blob(wc, GW / 2, GH / 2);
+      wc.penUp();
+      wc._debug_simStep(240);
+      res[lb] = wc._debug_lb_within(YELLOW, GW / 2, GH / 2, 7); // inner r/2 of the 14-cell stamp
+    }
+    const gain = res[1] / res[0];
+    console.log(`  pigment within r/2 of the lift point after 240 steps: off ${res[0].toFixed(2)} · on ${res[1].toFixed(2)} (${((gain - 1) * 100).toFixed(0)}% more)`);
+    check(res[1] > res[0] * 1.05, 'liftBead: pigment gathers at the lift point (>5% over knob off)');
+  }
+
+  // --- direction: a stroke's paint drifts toward where the brush LEFT
+  {
+    const res = {};
+    let liftX = 0;
+    for (const lb of [0, 1]) {
+      const wc = make({ liftBead: lb });
+      const { GW, GH } = wc._debug_grid();
+      // a left-to-right stroke lifting at x1 — dab like applyPendingPaint does
+      const y = GH / 2, x0 = Math.round(GW * 0.32), x1 = Math.round(GW * 0.6);
+      liftX = x1;
+      for (let x = x0; x <= x1; x += 4) wc.paintAt(x, y, 10, YELLOW, 0.8);
+      wc.penUp();
+      wc._debug_simStep(240);
+      res[lb] = wc._debug_lb_com(YELLOW).x;
+    }
+    console.log(`  stroke centre of mass after 240 steps: off x ${res[0].toFixed(2)} · on x ${res[1].toFixed(2)} (lift point at x ${liftX})`);
+    check(res[1] > res[0] + 0.1, 'liftBead: the stroke\'s paint drifts toward the lift point');
+  }
+
+  // --- the wet gate: a dry-ish stroke's lift is a no-op
+  {
+    const wc = make({ liftBead: 1 });
+    wc.waterLoad(0.3); // a textured/dry-brush deposit — mean wet under the dab stays low
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    const mw = wc._debug_lb_meanWet(GW / 2, GH / 2, 14);
+    const h0 = wc._debug_lb_hash();
+    wc.penUp();
+    const h1 = wc._debug_lb_hash();
+    console.log(`  dry-ish blob (mean wet ${mw.toFixed(2)} under the stamp): lift-off ${h0 === h1 ? 'no-ops' : 'CHANGED FIELDS'}`);
+    check(h0 === h1, 'liftBead: below the wet gate the lift-off is a no-op');
+  }
+
+  // --- coexistence: glaze mode and runs don't throw, and still conserve
+  {
+    const wc = make({ liftBead: 1, layering: 'glaze' });
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    const s0 = wc._debug_lb_sums();
+    wc.penUp();
+    const s1 = wc._debug_lb_sums();
+    wc._debug_simStep(60);
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-6 && Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6,
+      'liftBead: glaze mode lift-off conserves');
+  }
+  {
+    const wc = make({ liftBead: 1, runs: true });
+    wc.edgeMode('closed-gravity'); wc.gravityDirection('down'); wc.gravityStrength(0.02);
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    wc.penUp();
+    wc._debug_simStep(120);
+    check(true, 'liftBead: runs + gravity lift-off steps without throwing');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI dispatcher
 // ---------------------------------------------------------------------------
 
 if (!libPath) {
   console.error('usage: node washes-test-harness.cjs <path-to-washes.js> [pattern] [--seed=N] [--golden=write|check]');
-  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | runs | all');
+  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | runs | liftbead | all');
   process.exit(1);
 }
 if (!fs.existsSync(libPath)) {
@@ -1559,9 +1729,10 @@ const patterns = {
   'active-rect': runActiveRect,
   glaze: runGlaze,
   runs: runRuns,
+  liftbead: runLiftBead,
 };
 
-const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze', 'runs'];
+const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze', 'runs', 'liftbead'];
 
 function runPattern(name) {
   installMockDOM();
