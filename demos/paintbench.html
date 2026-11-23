@@ -54,6 +54,21 @@
     </div>
 
     <div class="grp">
+      <div class="lab">Hanging — <code class="api">gravityDirection(dir) · gravityStrength(s)</code></div>
+      <div class="row">
+        <button class="pill on" id="gravFlat">flat</button>
+        <button class="pill" id="gravDown">hang ↓</button>
+        <button class="pill" id="gravRadial">pull outward</button>
+      </div>
+      <input type="range" id="grav" min="0" max="0.03" step="0.001" value="0.015">
+      <div class="mini" id="gravReadout">gravityStrength(0) — flat on the table</div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="runsToggle">runs(false)</button>
+      </div>
+      <div class="mini">Hang the sheet (<code class="api">edgeMode('closed-gravity')</code>) and wet paint slides; with <code class="api">runs(true)</code>, free water streams downhill and loaded strokes drip. Pull outward (<code class="api">gravityDirection('radial')</code>) and rings run toward the rim. Paint that has dried stays where it dried.</div>
+    </div>
+
+    <div class="grp">
       <div class="lab">Water glass — page state</div>
       <div class="row">
         <button class="pill" id="fresh">Fresh water</button>

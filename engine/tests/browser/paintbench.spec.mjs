@@ -88,6 +88,19 @@ test('paintbench: dip, swirl, paint until it fades, glaze dry()', async ({ page 
   await page.click('#dryNow');
   await expect(status).toHaveText('dry()');
 
+  // hang the sheet with runs on, stroke, then lie flat again
+  await page.click('#gravDown');
+  await expect(status).toContainText("gravityDirection('down')");
+  await page.click('#runsToggle');
+  await expect(status).toContainText('runs(true)');
+  await page.mouse.move(g.paper.x - 60, g.paper.y);
+  await page.mouse.down();
+  await page.mouse.move(g.paper.x + 60, g.paper.y);
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  await page.click('#gravFlat');
+  await expect(status).toContainText('gravityStrength(0)');
+
   // rinse tints the glass; the panel's fresh-water pill resets it
   await page.mouse.move(g.glass.x, g.glass.deepY);
   await page.mouse.down();

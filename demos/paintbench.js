@@ -336,8 +336,42 @@
     status('clearPaint() → dry()');
   });
   $('reset').addEventListener('click', function () {
-    wc.reset(); setupSheet();
+    wc.reset(); setupSheet(); applyGravity(false);
     status('reset() → dry()');
+  });
+
+  // ---- gravity + runs -----------------------------------------------------
+  var gravDir = 'flat', runsOn = false;
+  var gravEl = $('grav'), gravRead = $('gravReadout');
+  var DIR_PILLS = { flat: $('gravFlat'), down: $('gravDown'), radial: $('gravRadial') };
+
+  function applyGravity(echo) {
+    var s = Number(gravEl.value);
+    if (gravDir === 'flat') {
+      wc.gravityStrength(0).edgeMode('closed');
+      gravRead.textContent = 'gravityStrength(0) — flat on the table';
+      if (echo) status('gravityStrength(0).edgeMode(\'closed\') — the sheet lies flat');
+    } else {
+      wc.edgeMode('closed-gravity').gravityDirection(gravDir).gravityStrength(s);
+      gravRead.textContent = 'gravityDirection(\'' + gravDir + '\').gravityStrength(' + s.toFixed(3) + ')';
+      if (echo) status('edgeMode(\'closed-gravity\').gravityDirection(\'' + gravDir + '\').gravityStrength(' + s.toFixed(3) + ')');
+    }
+  }
+  Object.keys(DIR_PILLS).forEach(function (d) {
+    DIR_PILLS[d].addEventListener('click', function () {
+      gravDir = d;
+      for (var k in DIR_PILLS) DIR_PILLS[k].classList.toggle('on', k === d);
+      applyGravity(true);
+    });
+  });
+  gravEl.addEventListener('input', function () { applyGravity(true); });
+  $('runsToggle').addEventListener('click', function () {
+    runsOn = !runsOn;
+    wc.runs(runsOn);
+    $('runsToggle').textContent = 'runs(' + runsOn + ')';
+    status('runs(' + runsOn + ')' + (runsOn
+      ? ' — free water streams downhill, loaded strokes drip'
+      : ' — water stays where the brush put it'));
   });
 
   // ---- the rAF tick: glass physics + all bench drawing --------------------
