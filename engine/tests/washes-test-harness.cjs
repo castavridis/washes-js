@@ -1759,9 +1759,10 @@ function runBeading(libPath) {
   const Washes = loadLibWithHelpers(libPath, BEADING_INJECT);
   console.log('\n=== Droplet beading ===');
   const YELLOW = 1, ROSE = 0;
-  function make(beading) {
+  function make(beading, extra) {
     const wc = Washes.compat1(
-      Washes.create(makeEl('div'), { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, beading }),
+      Washes.create(makeEl('div'), Object.assign(
+        { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, beading }, extra)),
       { warn: false });
     wc.evaporation(4);
     wc.waterLoad(2);
@@ -1829,8 +1830,8 @@ function runBeading(libPath) {
   // (user-reported: 'dried in place instead of diffused then dried').
   {
     const res = {};
-    for (const bd of [0, 1]) {
-      const wc = make(bd);
+    for (const [key, bd, extra] of [['off', 0, null], ['on', 1, null], ['lag', 1, { beadingLead: 0.5 }]]) {
+      const wc = make(bd, extra);
       const { GW, GH } = wc._debug_grid();
       for (let x = Math.round(GW * 0.28); x <= Math.round(GW * 0.72); x += 4) {
         wc.paintAt(x, GH / 2, 11, YELLOW, 0.7);
@@ -1841,10 +1842,11 @@ function runBeading(libPath) {
       const peak = Math.max(...xs);
       const interior = xs.filter((v) => v > 0.03);
       const mean = interior.reduce((a, b) => a + b, 0) / interior.length;
-      res[bd] = peak / mean;
+      res[key] = peak / mean;
     }
-    console.log(`  band cross-section peak/mean: beading ${res[1].toFixed(2)} vs off ${res[0].toFixed(2)}`);
-    check(res[1] < res[0] * 0.85, 'beading: the meeting line of two fronts dries diffuse (peak/mean >15% under off)');
+    console.log(`  band cross-section peak/mean: beading ${res.on.toFixed(2)} vs off ${res.off.toFixed(2)} vs lagging lead(0.5) ${res.lag.toFixed(2)}`);
+    check(res.on < res.off * 0.85, 'beading: the meeting line of two fronts dries diffuse (peak/mean >15% under off)');
+    check(res.lag > res.on, 'beading: a lagging beadingLead hardens the meeting line (the knob works)');
   }
 
   // --- masks are waterproof: the bead can't pull water across a mask

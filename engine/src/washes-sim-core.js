@@ -78,6 +78,7 @@ export function createSimCore(env) {
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
     _runs = !!s.runs;
     _beading = +s.beading || 0;
+    _beadLead = s.beadingLead === undefined ? 1.6 : +s.beadingLead || 0;
     if (_glaze) _refreshGlazeParams(s.reactivation, s.scrub, s.wetStain);
   }
 
@@ -405,11 +406,14 @@ export function createSimCore(env) {
   //                saturated dome just holds). BEAD_TRAIL (= RUN_FILM)
   //                is the damp trace the retreat leaves.
   //   Pigment LEADS the retreat: a contact-line cell's suspended
-  //                pigment transfers at BEAD_PIG_LEAD × the INTENDED
+  //                pigment transfers at beadingLead(x) × the INTENDED
   //                water fraction (per step, capped at BEAD_PIG_MAX,
   //                and decoupled from the water's room cap, so pigment
   //                keeps draining into a saturated body the water can't
-  //                enter). At a plain carry ≤ 1 the pigment still riding
+  //                enter). The lead is its own knob (default 1.6): 1
+  //                rides with the water, below 1 it lags and the
+  //                meeting lines harden, above 1 it empties the fronts
+  //                faster. At a plain carry ≤ 1 the pigment still riding
   //                the fronts was dumped wherever two retreating edges
   //                MET — on a many-edged wet field it settled in hard
   //                lines along the field's medial axis (user-reported;
@@ -448,10 +452,10 @@ export function createSimCore(env) {
   const BEAD_TIGHTEN = 0.35;
   const BEAD_TRAIL = 0.04;
   const BEAD_CARRY = 0.85;
-  const BEAD_PIG_LEAD = 1.6;
   const BEAD_PIG_MAX = 0.6;
   const BEAD_PIG_DIFF = 0.1;
   let _beading = 0;
+  let _beadLead = 1.6; // beadingLead(x) — see the Pigment LEADS note above
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
   // fresh-paint rule, decoupled so a pigment can flow freely while wet
@@ -2293,7 +2297,7 @@ export function createSimCore(env) {
           // Pigment LEADS the water (see the BEADING block): its
           // fraction comes from the INTENDED move, before the room cap,
           // so it keeps draining into a saturated body.
-          let pigFrac = (amt0 / w) * BEAD_PIG_LEAD;
+          let pigFrac = (amt0 / w) * _beadLead;
           if (pigFrac > BEAD_PIG_MAX) pigFrac = BEAD_PIG_MAX;
           for (let pick = 0; pick < 2; pick++) {
             const wgt = pick === 0 ? _r8wa : _r8wb;
@@ -3423,6 +3427,7 @@ export function createSimCore(env) {
     LIFTB_WET_MIN, LIFTB_WET_FULL, LIFTB_PRES,
     glazeActive: () => _glaze,
     beadingActive: () => _beading,
+    beadLeadActive: () => _beadLead,
     beadWater() { _refreshLive(); return beadWater(); },
     BEAD_FRINGE, BEAD_PIN, BEAD_TIGHTEN, BEAD_CARRY,
     glazeParams: () => ({

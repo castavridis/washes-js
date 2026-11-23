@@ -2273,6 +2273,10 @@ function initGpuSim(gl, GW, GH) {
     // so a loaded droplet holds as a bead and dries compact instead of
     // seeping flat. 0 = off (default, bit-exact); 0..1 = pin strength.
     let _beading = 0;
+    // v2.5 — how fast suspended pigment outruns the retreating water at a
+    // beading contact line (sim-core 'Pigment LEADS' note): 1 rides with
+    // the water, below 1 lags (meeting lines harden), above 1 leads.
+    let _beadingLead = 1.6;
     let fBase = null; // [3×Float32Array] — every older dried glaze, merged
     let fTop = null;  // [3×Float32Array] — the last glaze to dry
     let fArm = null;  // Uint8Array — 1 = dried since its last re-wetting
@@ -2477,6 +2481,7 @@ function createSimCore(env) {
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
     _runs = !!s.runs;
     _beading = +s.beading || 0;
+    _beadLead = s.beadingLead === undefined ? 1.6 : +s.beadingLead || 0;
     if (_glaze) _refreshGlazeParams(s.reactivation, s.scrub, s.wetStain);
   }
 
@@ -2804,11 +2809,14 @@ function createSimCore(env) {
   //                saturated dome just holds). BEAD_TRAIL (= RUN_FILM)
   //                is the damp trace the retreat leaves.
   //   Pigment LEADS the retreat: a contact-line cell's suspended
-  //                pigment transfers at BEAD_PIG_LEAD × the INTENDED
+  //                pigment transfers at beadingLead(x) × the INTENDED
   //                water fraction (per step, capped at BEAD_PIG_MAX,
   //                and decoupled from the water's room cap, so pigment
   //                keeps draining into a saturated body the water can't
-  //                enter). At a plain carry ≤ 1 the pigment still riding
+  //                enter). The lead is its own knob (default 1.6): 1
+  //                rides with the water, below 1 it lags and the
+  //                meeting lines harden, above 1 it empties the fronts
+  //                faster. At a plain carry ≤ 1 the pigment still riding
   //                the fronts was dumped wherever two retreating edges
   //                MET — on a many-edged wet field it settled in hard
   //                lines along the field's medial axis (user-reported;
@@ -2847,10 +2855,10 @@ function createSimCore(env) {
   const BEAD_TIGHTEN = 0.35;
   const BEAD_TRAIL = 0.04;
   const BEAD_CARRY = 0.85;
-  const BEAD_PIG_LEAD = 1.6;
   const BEAD_PIG_MAX = 0.6;
   const BEAD_PIG_DIFF = 0.1;
   let _beading = 0;
+  let _beadLead = 1.6; // beadingLead(x) — see the Pigment LEADS note above
 
   // Liftability L_k: explicit spec.liftability, else 1/staining — the
   // fresh-paint rule, decoupled so a pigment can flow freely while wet
@@ -4692,7 +4700,7 @@ function createSimCore(env) {
           // Pigment LEADS the water (see the BEADING block): its
           // fraction comes from the INTENDED move, before the room cap,
           // so it keeps draining into a saturated body.
-          let pigFrac = (amt0 / w) * BEAD_PIG_LEAD;
+          let pigFrac = (amt0 / w) * _beadLead;
           if (pigFrac > BEAD_PIG_MAX) pigFrac = BEAD_PIG_MAX;
           for (let pick = 0; pick < 2; pick++) {
             const wgt = pick === 0 ? _r8wa : _r8wb;
@@ -5822,6 +5830,7 @@ function createSimCore(env) {
     LIFTB_WET_MIN, LIFTB_WET_FULL, LIFTB_PRES,
     glazeActive: () => _glaze,
     beadingActive: () => _beading,
+    beadLeadActive: () => _beadLead,
     beadWater() { _refreshLive(); return beadWater(); },
     BEAD_FRINGE, BEAD_PIN, BEAD_TIGHTEN, BEAD_CARRY,
     glazeParams: () => ({
@@ -13136,7 +13145,7 @@ function _ensureTextureNoise(mode) {
         gravityBiasX: _gravityBiasX, gravityBiasY: _gravityBiasY,
         edgeMode: _edgeMode, fadeEnabled, dVel, VEL_CLAMP, PIGMENTS,
         layering: _layering, reactivation: _reactivation, runs: _runs,
-        beading: _beading,
+        beading: _beading, beadingLead: _beadingLead,
         scrub: _pigmentScrub, wetStain: _wetStain,
       }),
       markCanvasActive: () => markCanvasActive(),
@@ -13317,6 +13326,11 @@ function _ensureTextureNoise(mode) {
       const _bd = +options.beading;
       if (isFinite(_bd)) _beading = _bd < 0 ? 0 : _bd > 1 ? 1 : _bd;
       else console.warn("[washes] create: beading must be a number 0..1; got", options.beading);
+    }
+    if (options.beadingLead !== undefined) {
+      const _bl = +options.beadingLead;
+      if (isFinite(_bl)) _beadingLead = _bl < 0 ? 0 : _bl > 3 ? 3 : _bl;
+      else console.warn("[washes] create: beadingLead must be a number 0..3; got", options.beadingLead);
     }
     if (options.layering !== undefined && options.layering !== "mixed") {
       if (options.layering === "glaze") {
@@ -15812,6 +15826,18 @@ function _ensureTextureNoise(mode) {
         }
         return api;
       },
+      // v2.5 — the pigment lead at a beading contact line: 0..3, default
+      // 1.6. Does nothing while beading is 0, so it never touches the
+      // GPU state on its own.
+      beadingLead(v) {
+        if (v === undefined) return _beadingLead;
+        const n = +v;
+        if (!isFinite(n)) {
+          throw new Error("beadingLead: expected a number 0..3, got " + JSON.stringify(v));
+        }
+        _beadingLead = n < 0 ? 0 : n > 3 ? 3 : n;
+        return api;
+      },
       reactivation(x) {
         if (x === undefined) return _reactivation;
         const n = +x;
@@ -16544,6 +16570,7 @@ function _ensureTextureNoise(mode) {
           liftBead: _liftBead,
           // v2.5 — droplet beading
           beading: _beading,
+          beadingLead: _beadingLead,
         };
       },
 
@@ -16692,6 +16719,7 @@ function _ensureTextureNoise(mode) {
           liftBead: _liftBead,
           // v2.5 — droplet beading (a setting, same rule as runs)
           beading: _beading,
+          beadingLead: _beadingLead,
         };
       },
 
@@ -16755,6 +16783,7 @@ function _ensureTextureNoise(mode) {
         if (p.runs !== undefined) api.runs(p.runs);
         if (p.liftBead !== undefined) api.liftBead(p.liftBead);
         if (p.beading !== undefined) api.beading(p.beading);
+        if (p.beadingLead !== undefined) api.beadingLead(p.beadingLead);
         _emit("presetapplied", { preset: p });
         targetEl.dispatchEvent(
           new CustomEvent("presetapplied", { detail: { preset: p } }),
@@ -16899,7 +16928,7 @@ function _ensureTextureNoise(mode) {
       "quality", "dryness",
       "dryPaperReject", "dryAnisotropy", "dryBrushSkip", "mobile",
       "cursorPreview", "perf", "layering", "reactivation", "runs",
-      "scrub", "wetStain", "liftBead", "beading",
+      "scrub", "wetStain", "liftBead", "beading", "beadingLead",
     ]);
 
     const v2 = {};
@@ -17188,8 +17217,8 @@ function _ensureTextureNoise(mode) {
     // v1.4 — the 109-method surface, tiered. Start at core; everything in
     // tuning has a sensible default; debug is for diagnosing, not composing.
     // v2.0.0 — COMPLETE (§4): all instance members (118 at 2.0; 120 since
-    // 2.4's layering + reactivation + runs; 124 since 2.5's scrub +
-    // wetStain + liftBead + beading), exactly once each,
+    // 2.4's layering + reactivation + runs; 125 since 2.5's scrub +
+    // wetStain + liftBead + beading + beadingLead), exactly once each,
     // enforced by the api-surface test. destroy and exportImage moved out
     // of debug (they're core lifecycle, not diagnostics).
     tiers: {
@@ -17217,7 +17246,7 @@ function _ensureTextureNoise(mode) {
         "rainbowColor", "scale", "canvasScale", "quality",
         "autoPerf", "perfLevel", "remeasure", "displayRect",
         "layering", "reactivation", "runs", "scrub", "wetStain",
-        "liftBead", "beading"],
+        "liftBead", "beading", "beadingLead"],
       debug: ["diagnose", "perf", "perfMetrics", "webgl", "webglAvailable",
         "webglDebugTint", "webglSmokeTest", "webglGpuTextureTest",
         "webglGpuWetTextureTest", "webglGpuVelocityTextureTest",

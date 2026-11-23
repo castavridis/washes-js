@@ -280,6 +280,13 @@ const bdStrength: number = wcBeading.beading() + wcBeading.state().beading;
 void bdStrength;
 // @ts-expect-error — beading takes a number, not a boolean
 wcBeading.beading(true);
+// beadingLead (v2.5)
+const wcBeadLead = Washes.create(hostElement, { beading: 1, beadingLead: 2 });
+wcBeadLead.beadingLead(0.8);
+const blLead: number = wcBeadLead.beadingLead() + wcBeadLead.state().beadingLead;
+void blLead;
+// @ts-expect-error — beadingLead takes a number, not a string
+wcBeadLead.beadingLead('fast');
 
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {

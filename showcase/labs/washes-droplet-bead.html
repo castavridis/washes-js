@@ -46,6 +46,9 @@
       <div class="lab">Beading — <code class="api">beading(x)</code>, left sheet</div>
       <input type="range" id="bd" min="0" max="1" step="0.05" value="1">
       <div class="mini" id="bdReadout">beading(1.00) — watch the left droplet pull itself round</div>
+      <div class="mini" style="margin:8px 0 4px;">Pigment lead — <code class="api">beadingLead(x)</code></div>
+      <input type="range" id="bl" min="0" max="3" step="0.1" value="1.6">
+      <div class="mini" id="blReadout">beadingLead(1.6) — below 1 pigment lags the drying and internal lines harden; above 1 it leads and they dry diffuse</div>
     </div>
 
     <div class="grp">
@@ -112,14 +115,16 @@ for (const wc of BOTH){ wc.paperColor('#fdf3ee'); wc.paintLoad(0.6); wc.waterLoa
 let pig = 'blue', drag = false;
 
 function settings(){
-  return { bd:Number($('bd').value), R:Number($('size').value),
+  return { bd:Number($('bd').value), bl:Number($('bl').value), R:Number($('size').value),
            ink:Number($('ink').value), evap:Number($('evap').value) };
 }
 function applySettings(){
   const s = settings();
   A.beading(s.bd);
+  A.beadingLead(s.bl);
   for (const wc of BOTH) wc.evaporation(s.evap);
   $('bdReadout').textContent = 'beading('+s.bd.toFixed(2)+')' + (s.bd === 0 ? ' — off: both sheets match' : '');
+  $('blReadout').textContent = 'beadingLead('+s.bl.toFixed(1)+')' + (s.bl < 1 ? ' — pigment lags: internal lines harden' : s.bl > 1 ? ' — pigment leads: internal lines dry diffuse' : ' — pigment rides with the water');
   $('capA').textContent = 'beading('+s.bd.toFixed(2)+') — the droplet holds and gathers';
   $('dropReadout').textContent = 'R '+s.R.toFixed(3)+' · ink '+s.ink.toFixed(2);
   $('evapReadout').textContent = 'evaporation('+s.evap+')';
@@ -178,6 +183,7 @@ document.querySelectorAll('[data-pig]').forEach(b => b.addEventListener('click',
   status('pigment: '+pig);
 }));
 $('bd').addEventListener('input', applySettings);
+$('bl').addEventListener('input', applySettings);
 $('size').addEventListener('input', applySettings);
 $('ink').addEventListener('input', applySettings);
 $('evap').addEventListener('input', applySettings);

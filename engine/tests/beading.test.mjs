@@ -47,6 +47,32 @@ function captureWarn(fn) {
   assert.ok(w.some((s) => /beading/.test(s)), 'create warns on a bad beading');
 }
 
+// beadingLead — the pigment lead as its own knob
+{
+  const a = headless();
+  assert.equal(a.beadingLead(), 1.6, 'beadingLead default 1.6');
+  assert.equal(a.state().beadingLead, 1.6);
+  const b = headless({ beadingLead: 2.2 });
+  assert.equal(b.beadingLead(), 2.2, 'create({ beadingLead: 2.2 })');
+  assert.equal(b.beadingLead(1), b, 'beadingLead(v) chains');
+  assert.equal(b.beadingLead(), 1);
+  assert.equal(b.beadingLead(9).beadingLead(), 3, 'clamped to 3');
+  assert.equal(b.beadingLead(-1).beadingLead(), 0, 'clamped to 0');
+  assert.throws(() => b.beadingLead('fast'), /beadingLead/, 'non-numbers throw');
+  b.beadingLead(0.8);
+  assert.equal(b.getPreset().beadingLead, 0.8, 'getPreset carries beadingLead');
+  a.applyPreset({ version: 1, beadingLead: 0.8 });
+  assert.equal(a.beadingLead(), 0.8, 'applyPreset sets beadingLead');
+  const w = captureWarn(() => headless({ beadingLead: 'lots' }));
+  assert.ok(w.some((s) => /beadingLead/.test(s)), 'create warns on a bad beadingLead');
+  // it never touches the GPU on its own
+  const handle = () => ({ step() {}, stampBrush() {}, uploadState() {}, downloadState() {}, setLayering() {} });
+  const c = headless();
+  assert.equal(c.gpuSim(handle()), true);
+  c.beadingLead(2.5);
+  assert.equal(c.gpuSim(), true, 'beadingLead leaves the GPU sim alone (beading itself gates)');
+}
+
 // painting with beading on steps without throwing (glaze and runs too)
 {
   const a = headless({ beading: 1 });

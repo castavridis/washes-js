@@ -519,6 +519,8 @@ export interface Preset {
   liftBead?: number;
   /** v2.5 — droplet beading strength (0..1). See `beading()`. */
   beading?: number;
+  /** v2.5 — beading pigment lead (0..3). See `beadingLead()`. */
+  beadingLead?: number;
   // Forward-compat: unknown keys are preserved through round-trip.
   [key: string]: unknown;
 }
@@ -575,6 +577,8 @@ export interface CreateOptions {
   liftBead?: number;
   /** v2.5 — initial droplet beading strength (0..1, default 0). See `beading()`. */
   beading?: number;
+  /** v2.5 — initial beading pigment lead (0..3, default 1.6). See `beadingLead()`. */
+  beadingLead?: number;
   /**
    * v1.4 — explicit host size in CSS pixels, overriding measurement. Use for
    * headless/test hosts or hosts created before layout. Without this, a host
@@ -1234,6 +1238,16 @@ export interface WashesInstance {
   beading(): number;
   beading(v: number): WashesInstance;
 
+  /**
+   * v2.5 — how fast suspended pigment outruns the retreating water at a
+   * beading contact line: 1 rides with the water, below 1 it lags (the
+   * meeting lines of two drying fronts harden), above 1 it leads and
+   * empties the fronts before they collide (softer internal edges).
+   * 0–3, default 1.6. No effect while `beading()` is 0.
+   */
+  beadingLead(): number;
+  beadingLead(v: number): WashesInstance;
+
   /** Show the amber tint over masked cells. Default true. */
   maskTint(): boolean;
   maskTint(v: boolean): WashesInstance;
@@ -1607,6 +1621,8 @@ export interface WashesInstance {
     liftBead: number;
     /** v2.5 — droplet beading strength. */
     beading: number;
+    /** v2.5 — beading pigment lead. */
+    beadingLead: number;
   };
 
   // -----------------------------------------------------------------------
