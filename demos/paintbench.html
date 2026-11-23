@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — painting bench</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1100px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #table{ position:relative; cursor:none; touch-action:none; overscroll-behavior:none; }
+  .papercap{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin:0 0 6px; }
+  #paper{ width:100%; max-width:640px; aspect-ratio:4/3; margin:0 auto; background:#fdf3ee;
+    border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  #bench{ display:block; width:100%; height:150px; margin-top:12px; border-radius:12px; }
+  #brushLayer{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:30; }
+  .benchcaps{ display:flex; gap:8px; margin-top:6px; font-size:11px; color:var(--dim);
+    text-transform:uppercase; letter-spacing:.5px; }
+  .benchcaps span{ text-transform:none; letter-spacing:0; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:36px; word-break:break-word; white-space:pre-wrap; }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Painting bench — <code class="api">layering: 'glaze'</code></h1>
+    <p class="sub">A real watercolor setup. Dip the brush in the glass — how deep you push it sets how fast water loads, and the brush only holds so much. Swirl it in a cake to pick up pigment, then paint. Rinsing a dirty brush tints the glass, and a thirsty brush fades out to nothing until you dip again. Every move is echoed below as the engine call it makes.</p>
+
+    <div class="grp">
+      <div class="lab">Drying — <code class="api">dry()</code></div>
+      <div class="row">
+        <button class="pill" id="dryNow">Hairdryer</button>
+      </div>
+      <div class="mini">The glaze fix: once dried, paint stays put and the next wash layers over it instead of mixing in. Re-wetting runs at the defaults — <code class="api">reactivation(0.05) · scrub(0.3) · wetStain(0.25)</code>.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Hanging — <code class="api">gravityDirection(dir) · gravityStrength(s)</code></div>
+      <div class="row">
+        <button class="pill on" id="gravFlat">flat</button>
+        <button class="pill" id="gravDown">hang ↓</button>
+        <button class="pill" id="gravRadial">pull outward</button>
+      </div>
+      <input type="range" id="grav" min="0" max="0.03" step="0.001" value="0.015">
+      <div class="mini" id="gravReadout">gravityStrength(0) — flat on the table</div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="runsToggle">runs(false)</button>
+      </div>
+      <div class="mini">Hang the sheet (<code class="api">edgeMode('closed-gravity')</code>) and wet paint slides; with <code class="api">runs(true)</code>, free water streams downhill and loaded strokes drip. Pull outward (<code class="api">gravityDirection('radial')</code>) and rings run toward the rim. Paint that has dried stays where it dried.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Water glass — page state</div>
+      <div class="row">
+        <button class="pill" id="fresh">Fresh water</button>
+      </div>
+      <div class="mini" id="murkReadout">glass — clean water</div>
+      <div class="mini">A live tally of the pigment rinsed into the glass (the <em>cup</em> bar on the bench shows the same). Leave the brush soaking in a murky glass and the murk works back into the bristles — eventually you're painting with dishwater. Fresh water (or the pitcher) empties it. (No engine call — the glass lives in the page.)</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Sheet — <code class="api">clearPaint() · reset()</code></div>
+      <div class="row">
+        <button class="pill" id="clear">clearPaint()</button>
+        <button class="pill" id="reset">reset()</button>
+      </div>
+      <div class="mini">Both leave the sheet dry and ready to glaze; <code class="api">reset()</code> also regenerates the paper.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">How the bench maps to the API</div>
+      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code> · paper → <code class="api">stroke(nx, ny, { pigment })</code> · a parched brush fades — <code class="api">waterLoad(x)</code> and stroke strength sink to zero · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code>.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="table">
+      <div class="papercap">Paper — <code class="api">stroke(nx, ny, { pigment }) · penUp()</code></div>
+      <div id="paper"></div>
+      <canvas id="bench"></canvas>
+      <canvas id="brushLayer"></canvas>
+    </div>
+    <div class="benchcaps" id="benchcaps">
+      <span id="capGlass"><code class="api">waterLoad(x)</code></span>
+      <span id="capCakes"><code class="api">paintLoad(x)</code></span>
+      <span id="capTap">fresh water</span>
+      <span id="capGauge"><code class="api">waterLoad() · paintLoad()</code> · glass</span>
+    </div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="paintbench.js"></script>
+</body>
+</html>
