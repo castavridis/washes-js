@@ -56,6 +56,9 @@ export function createSimCore(env) {
     _gL0 = 1, _gL1 = 1, _gL2 = 1,      // liftability L_k ∈ [0,1]
     _gR0 = 0, _gR1 = 0, _gR2 = 0,      // re-wet release fraction r_k
     _gS0 = 0, _gS1 = 0, _gS2 = 0,      // water-brush scrub factor s_k
+    _pigScrubGain = 0,                 // v2.5 — pigment-brush scrub gain
+    _wetStain = 0,                     // v2.5 — wet stain knob (0..1)
+    _gW0 = 0, _gW1 = 0, _gW2 = 0,      // v2.5 — wet stick rate W_k /step
     _gShiftRatio = 0.08;
   function _refreshLive() {
     const s = env.live();
@@ -74,7 +77,7 @@ export function createSimCore(env) {
     VEL_CLAMP = s.VEL_CLAMP; PIGMENTS = s.PIGMENTS;
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
     _runs = !!s.runs;
-    if (_glaze) _refreshGlazeParams(s.reactivation);
+    if (_glaze) _refreshGlazeParams(s.reactivation, s.scrub, s.wetStain);
   }
 
   // ============================================================
@@ -109,7 +112,8 @@ export function createSimCore(env) {
   //                      splash lift) loosen dried paint at this fraction
   //                      of the fresh rate (× liftability).
   //   GLAZE_SCRUB      — the WATER BRUSH loosens dried paint at this
-  //                      fraction of the fresh rate × the scrub
+  //                      fraction of the fresh rate × stamp strength
+  //                      (v2.5: pressure matters, see the water branch) × the scrub
   //                      liftability SCRUB_FLOOR + (1 − SCRUB_FLOOR)·L, so a
   //                      staining pigment lifts more slowly, not never (the
   //                      default Rose and Cerulean have L ≈ 0.2, set by how
@@ -122,6 +126,28 @@ export function createSimCore(env) {
   //   GLAZE_STAIN      — the last thin film clings to the fibres: the scrub
   //                      rate scales by t/(t + GLAZE_STAIN) for a dried
   //                      total t, so scrubbing slows to a faint ghost.
+  //   PIGMENT_SCRUB    — v2.5: the PIGMENT (and rainbow) brush works dried
+  //                      paint back INTO the wash at this fraction of the
+  //                      fresh rate × effective strength × the scrub()
+  //                      knob, through the same _gS_k liftability and
+  //                      GLAZE_STAIN ghost curve as the water brush — but
+  //                      with pickup 0: everything loosened suspends and
+  //                      muddies the wash, nothing leaves with the brush.
+  //                      0.18 equals the water brush's base liftGain, so
+  //                      scrub(1) at full strength loosens at exactly the
+  //                      water brush's rate.
+  //   STICK_RATE,      — v2.5: wet staining. While a cell is wet, deposit
+  //   STICK_FLOOR        lodges ONE-WAY into the top dried band at
+  //                      wetStain·STICK_RATE·(STICK_FLOOR +
+  //                      (1−STICK_FLOOR)·(1−L_k))·(1 − paperH·γ_k) per
+  //                      step — staining pigments fix fast, liftable ones
+  //                      slowly but never never (the floor, same idea as
+  //                      SCRUB_FLOOR). So running water (runs) leaves a
+  //                      stain trail instead of sweeping the paper clean,
+  //                      recoverable only by the band verbs. A long-wet
+  //                      staining wash mostly fixes before drying, which
+  //                      can turn settle's shift into a merge — coherent:
+  //                      it has become part of the layer below it.
   const FIXED_MAX = 1.0;
   const GLAZE_MIN_LAYER = 0.004;
   const GLAZE_SHIFT_MIN = 0.08;
@@ -130,6 +156,9 @@ export function createSimCore(env) {
   const SCRUB_FLOOR = 0.7;
   const GLAZE_PICKUP = 0.7;
   const GLAZE_STAIN = 0.015;
+  const PIGMENT_SCRUB = 0.18;
+  const STICK_RATE = 0.008;
+  const STICK_FLOOR = 0.15;
 
   // ============================================================
   // RUNS (v2.4) — opt-in `runs: true`: water flows downhill
@@ -262,11 +291,21 @@ export function createSimCore(env) {
     if (!(L > 0)) return 0;
     return L > 1 ? 1 : L;
   }
-  function _refreshGlazeParams(reactivation) {
+  function _refreshGlazeParams(reactivation, scrub, wetStain) {
     let r = +reactivation;
     if (!(r >= 0)) r = 0;
     else if (r > 1) r = 1;
     _reactivation = r;
+    // v2.5 — both new knobs clamp like reactivation; a missing value is 0
+    // (inert), so live snapshots from older embedders stay bit-identical.
+    let ps = +scrub;
+    if (!(ps >= 0)) ps = 0;
+    else if (ps > 1) ps = 1;
+    _pigScrubGain = PIGMENT_SCRUB * ps;
+    let ws = +wetStain;
+    if (!(ws >= 0)) ws = 0;
+    else if (ws > 1) ws = 1;
+    _wetStain = ws;
     _gL0 = _liftabilityOf(PIGMENTS[0]);
     _gL1 = _liftabilityOf(PIGMENTS[1]);
     _gL2 = _liftabilityOf(PIGMENTS[2]);
@@ -274,6 +313,10 @@ export function createSimCore(env) {
     _gS0 = GLAZE_SCRUB * (SCRUB_FLOOR + (1 - SCRUB_FLOOR) * _gL0);
     _gS1 = GLAZE_SCRUB * (SCRUB_FLOOR + (1 - SCRUB_FLOOR) * _gL1);
     _gS2 = GLAZE_SCRUB * (SCRUB_FLOOR + (1 - SCRUB_FLOOR) * _gL2);
+    const wBase = ws * STICK_RATE;
+    _gW0 = wBase * (STICK_FLOOR + (1 - STICK_FLOOR) * (1 - _gL0));
+    _gW1 = wBase * (STICK_FLOOR + (1 - STICK_FLOOR) * (1 - _gL1));
+    _gW2 = wBase * (STICK_FLOOR + (1 - STICK_FLOOR) * (1 - _gL2));
     let rMax = _gR0 > _gR1 ? _gR0 : _gR1;
     if (_gR2 > rMax) rMax = _gR2;
     const derived = rMax >= 0.999 ? Infinity : (1.5 * rMax) / (1 - rMax);
@@ -369,13 +412,16 @@ export function createSimCore(env) {
   }
 
   // The water brush over glaze paint (one stamp, lift fraction frac): the
-  // brush first picks up GLAZE_PICKUP·frac of the pigment already
-  // suspended, then loosens frac·s_k·t/(t + GLAZE_STAIN) of the dried
-  // bands (top first); GLAZE_PICKUP of that leaves with the brush and the
-  // rest suspends, within g's room (what can't fit stays dried).
-  function scrubFixedCell(i, frac) {
+  // brush first picks up pickup·frac of the pigment already suspended,
+  // then loosens frac·s_k·t/(t + GLAZE_STAIN) of the dried bands (top
+  // first); pickup of that leaves with the brush and the rest suspends,
+  // within g's room (what can't fit stays dried). pickup defaults to
+  // GLAZE_PICKUP (the water brush carries paint away); the pigment brush
+  // passes 0 — everything loosened joins the wash and muddies it.
+  function scrubFixedCell(i, frac, pickup) {
     if (!(frac > 0)) return;
-    let pk = GLAZE_PICKUP * frac;
+    const p = pickup === undefined ? GLAZE_PICKUP : pickup;
+    let pk = p * frac;
     if (pk > 1) pk = 1;
     for (let k = 0; k < 3; k++) {
       const gk = g[k];
@@ -387,11 +433,11 @@ export function createSimCore(env) {
       const t = top[i], b = base[i], tot = t + b;
       if (!(tot > 0)) continue;
       let amt = tot * fr * (tot / (tot + GLAZE_STAIN));
-      let keep = amt * (1 - GLAZE_PICKUP);
+      let keep = amt * (1 - p);
       const room = MAX_PIGMENT - gk[i];
       if (keep > room) {
         keep = room > 0 ? room : 0;
-        amt = keep / (1 - GLAZE_PICKUP);
+        amt = p < 1 ? keep / (1 - p) : amt;
       }
       if (!(amt > 0)) continue;
       if (amt <= t) {
@@ -1667,6 +1713,10 @@ export function createSimCore(env) {
       const r0 = _gR0,
         r1 = _gR1,
         r2 = _gR2;
+      // v2.5 — wet stain: one-way d→top-band stick rate per step (0 = off).
+      const w0 = _gW0,
+        w1 = _gW1,
+        w2 = _gW2;
       const y0 = Math.max(0, activeMinY);
       const y1 = Math.min(GH - 1, activeMaxY);
       const x0 = Math.max(0, activeMinX);
@@ -1734,6 +1784,15 @@ export function createSimCore(env) {
           if (gi + up > 1) up = 1 - gi > 0 ? 1 - gi : 0;
           d0[i] = di + down - up;
           g0[i] = gi + up - down;
+          if (w0 > 0) {
+            // v2.5 — wet stain: deposit lodges one-way in the fibres
+            // (top band only), scaled by the deposition tooth factor hg.
+            let amt = d0[i] * w0 * hg0;
+            const room = FIXED_MAX - ft0[i];
+            if (amt > room) amt = room > 0 ? room : 0;
+            ft0[i] += amt;
+            d0[i] -= amt;
+          }
 
           // pigment 1
           gi = g1[i];
@@ -1746,6 +1805,13 @@ export function createSimCore(env) {
           if (gi + up > 1) up = 1 - gi > 0 ? 1 - gi : 0;
           d1[i] = di + down - up;
           g1[i] = gi + up - down;
+          if (w1 > 0) {
+            let amt = d1[i] * w1 * hg1;
+            const room = FIXED_MAX - ft1[i];
+            if (amt > room) amt = room > 0 ? room : 0;
+            ft1[i] += amt;
+            d1[i] -= amt;
+          }
 
           // pigment 2
           gi = g2[i];
@@ -1758,6 +1824,13 @@ export function createSimCore(env) {
           if (gi + up > 1) up = 1 - gi > 0 ? 1 - gi : 0;
           d2[i] = di + down - up;
           g2[i] = gi + up - down;
+          if (w2 > 0) {
+            let amt = d2[i] * w2 * hg2;
+            const room = FIXED_MAX - ft2[i];
+            if (amt > room) amt = room > 0 ? room : 0;
+            ft2[i] += amt;
+            d2[i] -= amt;
+          }
         }
       }
     }
@@ -2617,7 +2690,13 @@ export function createSimCore(env) {
     if (stamp.kind === "water") {
       const wetGain = stamp.wetGain;
       const presGain = stamp.presGain;
-      const liftGain = stamp.liftGain;
+      // v2.5 — the lift scales with stamp strength (pressure), like the
+      // pigment brush's scrub: a light pass or the held-cursor drip
+      // (continuous flow, strength 0.12) loosens gently; pressing or
+      // repeated deliberate passes strip. Also converges the CPU with the
+      // GPU brush pass, which always scaled its lift by strength.
+      const liftScale = strength > 1 ? 1 : strength > 0 ? strength : 0;
+      const liftGain = stamp.liftGain * liftScale;
       for (let py = minY; py <= maxY; py++) {
         for (let px = minX; px <= maxX; px++) {
           const dx = px - gx,
@@ -2717,6 +2796,11 @@ export function createSimCore(env) {
       const wetGain = stamp.wetGain;
       const presGain = stamp.presGain;
       const depositMult = stamp.depositMult;
+      // v2.5 — glaze: the loaded brush works dried paint back into the
+      // wash, scaled by effective strength (pressure × load); pickup 0 —
+      // everything loosened suspends and muddies, nothing leaves.
+      const rainbowScrub = _glaze && _pigScrubGain > 0
+        ? _pigScrubGain * Math.min(1, strength * depositMult) : 0;
       for (let py = minY; py <= maxY; py++) {
         for (let px = minX; px <= maxX; px++) {
           const dx = px - gx,
@@ -2740,6 +2824,7 @@ export function createSimCore(env) {
           const ww = wet[i] + wetGain * falloff;
           wet[i] = ww > 1 ? 1 : ww;
           pressure[i] += presGain * f2;
+          if (rainbowScrub > 0) scrubFixedCell(i, rainbowScrub * f2, 0);
         }
       }
       return;
@@ -2761,6 +2846,9 @@ export function createSimCore(env) {
     const effPigWetGain = stamp.wetGain;
     const effPigPresGain = stamp.presGain;
     const rInv = r > 0 ? 1 / r : 0;
+    // v2.5 — glaze: scrub-to-lift (see the rainbow branch's note).
+    const pigScrub = _glaze && _pigScrubGain > 0
+      ? _pigScrubGain * Math.min(1, strength * pigDepositMult) : 0;
 
     for (let py = minY; py <= maxY; py++) {
       for (let px = minX; px <= maxX; px++) {
@@ -2803,6 +2891,10 @@ export function createSimCore(env) {
           wet[i] + effPigWetGain * falloff * (textureActive ? textureMul : 1);
         wet[i] = ww > 1 ? 1 : ww;
         pressure[i] += effPigPresGain * f2 * (textureActive ? textureMul : 1);
+        if (pigScrub > 0) {
+          const sfrac = pigScrub * f2 * (textureActive ? textureMul : 1);
+          if (sfrac > 0) scrubFixedCell(i, sfrac, 0);
+        }
       }
     }
   }
@@ -2848,9 +2940,13 @@ export function createSimCore(env) {
       liftability: [_gL0, _gL1, _gL2],
       release: [_gR0, _gR1, _gR2],
       shiftRatio: _gShiftRatio,
+      pigmentScrubGain: _pigScrubGain,
+      stick: [_gW0, _gW1, _gW2],
+      wetStain: _wetStain,
     }),
     settleGlazeCell, liftFixedCell, removeFixedCell, takeSettledRect,
     FIXED_MAX, GLAZE_MIN_LAYER, GLAZE_SHIFT_MIN, FIXED_LIFT,
     GLAZE_SCRUB, SCRUB_FLOOR, GLAZE_PICKUP, GLAZE_STAIN, scrubFixedCell, scrubFactors: () => [_gS0, _gS1, _gS2],
+    PIGMENT_SCRUB, STICK_RATE, STICK_FLOOR,
   };
 }

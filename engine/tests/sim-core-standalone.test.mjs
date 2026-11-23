@@ -148,7 +148,70 @@ console.log(`sim-core-standalone: OK — physics ran with no host at all ` +
   const top1 = gf.ft[0][i1];
   gcore.transferPigment();
   assert.equal(gf.ft[0][i1], top1, 'glaze: no second release while still wet');
+  // (the two assertions above also prove a live snapshot WITHOUT
+  // scrub/wetStain keeps v2.4 behavior bit-identical: stick off)
+
+  // v2.5 — wet stain: one wet transfer step moves exactly d·W·hg into the
+  // top band, where W = wetStain·STICK_RATE·(floor + (1−floor)·(1−L)).
+  // Start the exchange at equilibrium (up == down) so the stick is the
+  // only thing that changes d.
+  const i2 = 12 * GW + 18;
+  const L2 = Math.min(1, 1 / pigment.staining);
+  const h2 = gf.paperH[i2];
+  const hg2 = 1 - h2 * pigment.granulation;
+  const hu2 = 1 + (h2 - 1) * pigment.granulation;
+  live.wetStain = 0.4;
+  const W = 0.4 * gcore.STICK_RATE *
+    (gcore.STICK_FLOOR + (1 - gcore.STICK_FLOOR) * (1 - L2));
+  const d0v = 0.5;
+  gf.wet[i2] = 0.5; gf.fArm[i2] = 0;
+  gf.d[0][i2] = d0v;
+  gf.g[0][i2] = (d0v * hu2) / (pigment.staining * hg2); // exchange equilibrium
+  const ftB = gf.ft[0][i2];
+  gcore.transferPigment();
+  const expectStick = d0v * W * hg2;
+  assert.ok(expectStick > 0, 'stick: a wet cell with deposit sticks');
+  assert.ok(Math.abs(gf.ft[0][i2] - (ftB + expectStick)) < 1e-6, 'stick: ft += d·W·hg');
+  assert.ok(Math.abs(gf.d[0][i2] - (d0v - expectStick)) < 1e-6, 'stick: d -= the same (mass-conserving)');
+  const ft1b = gf.ft[0][i2], d1b = gf.d[0][i2];
+  gcore.transferPigment();
+  assert.ok(gf.ft[0][i2] > ft1b && gf.d[0][i2] < d1b, 'stick: compounds while the cell stays wet');
+  gf.ft[0][i2] = gcore.FIXED_MAX;
+  gcore.transferPigment();
+  assert.equal(gf.ft[0][i2], gcore.FIXED_MAX, 'stick: a full top band takes no more (the rest stays in d)');
+  live.wetStain = 0;
+
+  // v2.5 — scrub-to-lift: a pigment stamp works the dried bands back into
+  // the wash with pickup 0 (everything loosened joins g; mass on the
+  // sheet is conserved). The exact per-cell math is covered by
+  // glaze-gpu-parity; this is the behavioral contract.
+  live.scrub = 0.6;
+  const cx3 = 16, cy3 = 12, i3 = cy3 * GW + cx3;
+  const mkStamp = () => ({ kind: 'pigment', cx: cx3, cy: cy3, radius: 2, strength: 0.7,
+    channel: 0, depositMult: 1, wetGain: 0.45, presGain: 0.18, texture: null });
+  gf.ft[0][i3] = 0.8; gf.fb[0][i3] = 0.2; gf.g[0][i3] = 0; gf.d[0][i3] = 0;
+  const bandsB = gf.ft[0][i3] + gf.fb[0][i3];
+  gcore.applyStamp(mkStamp());
+  const loosened = bandsB - (gf.ft[0][i3] + gf.fb[0][i3]);
+  assert.ok(loosened > 0, 'scrub: a pigment stamp loosens the dried bands');
+  assert.ok(Math.abs(gf.g[0][i3] - (0.7 + loosened)) < 1e-6,
+    'scrub pickup 0: deposit + ALL loosened pigment joins the wash');
+  // A saturated wash has no room to suspend into (the g cap binds), so a
+  // second pass on the full wash leaves the bands alone…
+  const bands1 = gf.ft[0][i3] + gf.fb[0][i3];
+  gcore.applyStamp(mkStamp());
+  assert.equal(gf.ft[0][i3] + gf.fb[0][i3], bands1,
+    'scrub: a saturated wash cannot take up more');
+  // …but once the wash thins (pigment moved/settled), passes keep lifting.
+  gf.g[0][i3] = 0;
+  gcore.applyStamp(mkStamp());
+  assert.ok(gf.ft[0][i3] + gf.fb[0][i3] < bands1, 'scrub: repeated passes keep lifting');
+  live.scrub = 0;
+  const bands2 = gf.ft[0][i3] + gf.fb[0][i3];
+  gcore.applyStamp(mkStamp());
+  assert.equal(gf.ft[0][i3] + gf.fb[0][i3], bands2, 'scrub 0: bands inert (the v2.4 behavior)');
 
   console.log(`sim-core-standalone: glaze OK — settled ${fixed1.toFixed(3)} into the bands, ` +
-    `release r=${r.toFixed(4)} once, bands capped at 1.0`);
+    `release r=${r.toFixed(4)} once, bands capped at 1.0, ` +
+    `stick W=${W.toExponential(2)}/step, scrub loosened ${loosened.toFixed(4)}/stamp`);
 }

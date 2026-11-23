@@ -66,6 +66,20 @@
     </div>
 
     <div class="grp">
+      <div class="lab">Scrubbing — <code class="api">scrub(x)</code> · glaze sheet</div>
+      <input type="range" id="scrub" min="0" max="1" step="0.01" value="0.3">
+      <div class="mini" id="scrubReadout">scrub(0.30)</div>
+      <div class="mini">How hard the loaded brush works dried glazes back into a wet wash. Pressing harder or repeating passes pulls more of the underlayer up and muddies the glaze; what comes loose stays in the wash (only the <code class="api">water</code> brush carries paint away). 0 keeps glazes perfectly clean.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Wet staining — <code class="api">wetStain(x)</code> · glaze sheet</div>
+      <input type="range" id="stain" min="0" max="1" step="0.01" value="0.25">
+      <div class="mini" id="stainReadout">wetStain(0.25)</div>
+      <div class="mini">While the paper is wet, deposited pigment lodges one-way in the fibres — staining pigments fast, liftable ones slowly — so running water leaves a stain trail behind it instead of sweeping the paper clean. Rub it out with the brush, or set 0 for free-flowing paint.</div>
+    </div>
+
+    <div class="grp">
       <div class="lab">Drying — <code class="api">evaporation(mult) · dry()</code></div>
       <input type="range" id="evap" min="1" max="30" step="0.5" value="12">
       <div class="mini" id="evapReadout">evaporation(12)</div>

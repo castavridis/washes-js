@@ -1198,17 +1198,29 @@ function runGlaze(libPath) {
 
   // --- identity: one light wash, dried, renders byte-identically in both
   // modes (single-layer cells run mixed mode's exact arithmetic).
+  // v2.5 — only with the wet stain off: with wetStain > 0, pigment stuck
+  // mid-wash leaves the g↔d exchange, so the drying dynamics (and the
+  // dried distribution) intentionally diverge from mixed mode.
   {
     const hashes = {};
     for (const mode of ['mixed', 'glaze']) {
       const wc = make(mode, 7.5);
+      wc.wetStain(0);
       band(wc, BLUE, R, 0.3);
       wc._debug_simStep(120);
       wc.dry();
       hashes[mode] = wc._debug_renderHash();
     }
     console.log(`  identity: render hash mixed ${hashes.mixed.toString(16)} · glaze ${hashes.glaze.toString(16)}`);
-    check(hashes.mixed === hashes.glaze, 'glaze identity: a single dried wash renders identically to mixed mode');
+    check(hashes.mixed === hashes.glaze, 'glaze identity: a single dried wash renders identically to mixed mode (wetStain 0)');
+
+    // …and the default wet stain really does change the drying dynamics.
+    const wc = make('glaze', 7.5);
+    band(wc, BLUE, R, 0.3);
+    wc._debug_simStep(120);
+    wc.dry();
+    const stained = wc._debug_renderHash();
+    check(stained !== hashes.glaze, 'glaze wet stain: the default wetStain alters a drying wash (v2.5)');
   }
 
   // --- layered render: identical band CONTENTS in swapped ORDER render

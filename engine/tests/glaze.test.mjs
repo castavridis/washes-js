@@ -74,6 +74,26 @@ function gridSum(wc, field) {
   assert.equal(g.reactivation(), 0, 'reactivation clamps to 0');
   assert.throws(() => g.reactivation('lots'), /reactivation/);
 
+  // v2.5 — pigment permanence knobs follow the reactivation pattern.
+  assert.equal(m.scrub(), 0.3, 'default scrub 0.3');
+  assert.equal(m.wetStain(), 0.25, 'default wetStain 0.25');
+  const p = headless({ layering: 'glaze', scrub: 0.8, wetStain: 0.1 });
+  assert.equal(p.scrub(), 0.8, 'create({ scrub })');
+  assert.equal(p.wetStain(), 0.1, 'create({ wetStain })');
+  assert.equal(p.state().scrub, 0.8);
+  assert.equal(p.state().wetStain, 0.1);
+  assert.equal(p.scrub(3), p, 'scrub(x) chains');
+  assert.equal(p.scrub(), 1, 'scrub clamps to 1');
+  p.scrub(-1);
+  assert.equal(p.scrub(), 0, 'scrub clamps to 0');
+  assert.throws(() => p.scrub('lots'), /scrub/);
+  assert.equal(p.wetStain(3), p, 'wetStain(x) chains');
+  assert.equal(p.wetStain(), 1, 'wetStain clamps to 1');
+  p.wetStain(-1);
+  assert.equal(p.wetStain(), 0, 'wetStain clamps to 0');
+  assert.throws(() => p.wetStain('lots'), /wetStain/);
+  p.destroy();
+
   assert.equal(m.layering('glaze'), m, 'layering(mode) chains');
   assert.equal(m.layering(), 'glaze');
   assert.throws(() => m.layering('wet-on-dry'), /layering/);
@@ -160,8 +180,13 @@ function gridSum(wc, field) {
   assert.equal(preset.reactivation, 0.05, 'getPreset carries reactivation');
   assert.ok(!('layering' in preset), 'getPreset does NOT carry layering (it belongs to the painting)');
   const other = headless({ layering: 'glaze' });
-  other.applyPreset({ version: 1, reactivation: 0.3, layering: 'mixed' });
+  assert.equal(preset.scrub, 0.3, 'getPreset carries scrub');
+  assert.equal(preset.wetStain, 0.25, 'getPreset carries wetStain');
+  other.applyPreset({ version: 1, reactivation: 0.3, layering: 'mixed',
+    scrub: 0.9, wetStain: 0.4 });
   assert.equal(other.reactivation(), 0.3, 'applyPreset sets reactivation');
+  assert.equal(other.scrub(), 0.9, 'applyPreset sets scrub');
+  assert.equal(other.wetStain(), 0.4, 'applyPreset sets wetStain');
   assert.equal(other.layering(), 'glaze', 'applyPreset never switches (and folds) layering');
 }
 

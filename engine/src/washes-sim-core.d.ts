@@ -67,6 +67,10 @@ export interface SimCoreLive {
   layering?: 'mixed' | 'glaze';
   /** v2.4 — glaze re-wet release share 0..1 (default 0.05). */
   reactivation?: number;
+  /** v2.5 — glaze pigment/rainbow-brush scrub knob 0..1 (absent = 0: inert). */
+  scrub?: number;
+  /** v2.5 — glaze wet-stain knob 0..1 (absent = 0: off). */
+  wetStain?: number;
   /** v2.4 — free water flows downhill while gravity is on (default false). */
   runs?: boolean;
 }
@@ -156,6 +160,11 @@ export interface SimCore {
     liftability: [number, number, number];
     release: [number, number, number];
     shiftRatio: number;
+    /** v2.5 — PIGMENT_SCRUB × the scrub knob. */
+    pigmentScrubGain: number;
+    /** v2.5 — per-pigment wet-stain stick rate W_k per step. */
+    stick: [number, number, number];
+    wetStain: number;
   };
   /** Settle one cell into the dried bands (it just dried). Mass-conserving
    *  below FIXED_MAX; arms the cell's re-wet release. */
@@ -172,17 +181,24 @@ export interface SimCore {
   readonly GLAZE_MIN_LAYER: number;
   readonly GLAZE_SHIFT_MIN: number;
   readonly FIXED_LIFT: number;
-  /** The water brush over glaze paint at one cell (one stamp, lift fraction
-   *  frac): picks up GLAZE_PICKUP·frac of the suspended pigment, loosens
-   *  frac·s_k·t/(t + GLAZE_STAIN) of the dried bands, and carries
-   *  GLAZE_PICKUP of that away (the rest suspends). */
-  scrubFixedCell(i: number, frac: number): void;
+  /** A brush over glaze paint at one cell (one stamp, lift fraction frac):
+   *  picks up pickup·frac of the suspended pigment, loosens
+   *  frac·s_k·t/(t + GLAZE_STAIN) of the dried bands, and carries pickup
+   *  of that away (the rest suspends). pickup defaults to GLAZE_PICKUP
+   *  (the water brush); the pigment brush passes 0 — all loosened pigment
+   *  joins the wash. */
+  scrubFixedCell(i: number, frac: number, pickup?: number): void;
   /** Per-pigment scrub factors s_k = GLAZE_SCRUB·(SCRUB_FLOOR + (1 − SCRUB_FLOOR)·L_k). */
   scrubFactors(): number[];
   readonly GLAZE_SCRUB: number;
   readonly SCRUB_FLOOR: number;
   readonly GLAZE_PICKUP: number;
   readonly GLAZE_STAIN: number;
+  /** v2.5 — base rate of the pigment/rainbow brush's dried-band scrub. */
+  readonly PIGMENT_SCRUB: number;
+  /** v2.5 — wet-stain base rate per step and its liftable-pigment floor. */
+  readonly STICK_RATE: number;
+  readonly STICK_FLOOR: number;
 
   // ---- v2.4 runs ----
   /** One runs step: computes the water load, then 1 + gravityStrength /

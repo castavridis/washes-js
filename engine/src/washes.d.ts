@@ -509,6 +509,10 @@ export interface Preset {
    * it), so applying a preset can never fold a glaze painting's bands.
    */
   reactivation?: number;
+  /** v2.5 — glaze scrub-to-lift strength (0..1). See `scrub()`. */
+  scrub?: number;
+  /** v2.5 — glaze wet-stain rate (0..1). See `wetStain()`. */
+  wetStain?: number;
   /** v2.4 — runs (free water flows downhill under gravity). */
   runs?: boolean;
   // Forward-compat: unknown keys are preserved through round-trip.
@@ -557,6 +561,10 @@ export interface CreateOptions {
   layering?: LayeringMode;
   /** v2.4 — initial glaze reactivation (0..1, default 0.05). See `reactivation()`. */
   reactivation?: number;
+  /** v2.5 — initial scrub-to-lift strength (0..1, default 0.3). See `scrub()`. */
+  scrub?: number;
+  /** v2.5 — initial wet-stain rate (0..1, default 0.25). See `wetStain()`. */
+  wetStain?: number;
   /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
   runs?: boolean;
   /**
@@ -1144,6 +1152,27 @@ export interface WashesInstance {
   reactivation(): number;
   reactivation(x: number): WashesInstance;
   /**
+   * v2.5 — glaze scrub-to-lift, 0..1 (clamped; default 0.3): how strongly
+   * the pigment and rainbow brushes work dried glazes back into a wet
+   * wash. Scales with brush pressure (and pointer pressure) and paint
+   * load; repeated passes compound. Loosened pigment suspends into the
+   * wash and muddies it — nothing leaves with the brush (unlike the water
+   * brush's scrub). 0 restores the near-inert v2.4 behavior. No effect in
+   * 'mixed'.
+   */
+  scrub(): number;
+  scrub(x: number): WashesInstance;
+  /**
+   * v2.5 — glaze wet stain, 0..1 (clamped; default 0.25): while a cell is
+   * wet, deposited pigment lodges one-way into the top dried band —
+   * quickly for staining pigments, a trickle for liftable ones, scaled by
+   * the paper tooth — so running water (runs) leaves a stain trail
+   * instead of sweeping the paper clean. Recoverable only via the
+   * scrub/lift verbs. 0 = off. No effect in 'mixed'.
+   */
+  wetStain(): number;
+  wetStain(x: number): WashesInstance;
+  /**
    * v2.4 — runs: let FREE water — whatever a cell holds above what the
    * paper absorbs — flow downhill while gravity is on, carrying its
    * suspended pigment. A stroke's downhill edge stays pinned against dry
@@ -1525,6 +1554,10 @@ export interface WashesInstance {
     reactivation: number;
     /** v2.4 — whether runs are on. */
     runs: boolean;
+    /** v2.5 — glaze scrub-to-lift strength. */
+    scrub: number;
+    /** v2.5 — glaze wet-stain rate. */
+    wetStain: number;
   };
 
   // -----------------------------------------------------------------------

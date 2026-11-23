@@ -164,6 +164,27 @@
     $('reactReadout').textContent = `reactivation(${x.toFixed(2)})`;
     status(`glaze.reactivation(${x.toFixed(2)}) — reads back ${glaze.reactivation().toFixed(2)}`);
   });
+  // v2.5 — pigment permanence: slider values start from the live getters.
+  if ($('scrub')) {
+    $('scrub').value = String(glaze.scrub());
+    $('scrubReadout').textContent = `scrub(${glaze.scrub().toFixed(2)})`;
+    $('scrub').addEventListener('input', (e) => {
+      const x = Number(e.target.value);
+      glaze.scrub(x);
+      $('scrubReadout').textContent = `scrub(${x.toFixed(2)})`;
+      status(`glaze.scrub(${x.toFixed(2)}) — reads back ${glaze.scrub().toFixed(2)}`);
+    });
+  }
+  if ($('stain')) {
+    $('stain').value = String(glaze.wetStain());
+    $('stainReadout').textContent = `wetStain(${glaze.wetStain().toFixed(2)})`;
+    $('stain').addEventListener('input', (e) => {
+      const x = Number(e.target.value);
+      glaze.wetStain(x);
+      $('stainReadout').textContent = `wetStain(${x.toFixed(2)})`;
+      status(`glaze.wetStain(${x.toFixed(2)}) — reads back ${glaze.wetStain().toFixed(2)}`);
+    });
+  }
   $('evap').addEventListener('input', (e) => {
     const m = Number(e.target.value);
     for (const wc of both) wc.evaporation(m);

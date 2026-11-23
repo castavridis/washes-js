@@ -43,13 +43,18 @@ const SETTLE_ANCHORS = [
   'top = min(d, vec3(u_fixedMax));',
   'top = min(top + d, vec3(u_fixedMax));',
   'arm = 1.0;',
-  '} else if (arm > 0.5 && wet >= 0.04) {',
+  '} else if (wet >= 0.04) {',
+  'if (arm > 0.5) {',
   'vec3 want = top * u_reactK;',
   'want = min(want, max(vec3(1.0) - d, vec3(0.0)));',
+  // v2.5 — wet stain
+  'vec3 hg = vec3(1.0) - texture(u_paper, uv).r * u_granulation;',
+  'vec3 amt = min(d * u_stickK * hg, max(vec3(u_fixedMax) - top, vec3(0.0)));',
 ];
 const BRUSH_ANCHORS = [
   'if (maskVal > 0.1) break;',
   'float liftGain = min(1.0, 0.18 * params.y / 0.55);',
+  'float frac = f2 * min(strength, 1.0) * liftGain;',
   'float pk = min(u_pickup * frac, 1.0);',
   'g -= g * pk;',
   'vec3 fr = min(vec3(frac) * u_scrubK, vec3(1.0));',
@@ -62,6 +67,10 @@ const BRUSH_ANCHORS = [
   'base = max(base - (amt - fromTop), vec3(0.0));',
   'vec3 fr = min(vec3(0.22 * f2) * u_fixedLiftK, vec3(1.0));',
   'float keep = max(0.0, 1.0 - strength * f2);',
+  // v2.5 — pigment/rainbow scrub (pickup 0)
+  'float frac = f2 * min(strength, 1.0) * u_pigmentScrub * textureMul;',
+  'amt = min(amt, max(vec3(u_maxPigment) - g, vec3(0.0)));',
+  'g += amt;',
 ];
 for (const a of SETTLE_ANCHORS) assert.ok(SETTLE.includes(a), `glazeSettleFrag anchor: ${a}`);
 for (const a of BRUSH_ANCHORS) assert.ok(BRUSH.includes(a), `glazeBrushFrag anchor: ${a}`);
@@ -93,12 +102,20 @@ function gpuSettle(cell, U) {
       d = [0, 0, 0];
     }
     arm = 1;
-  } else if (arm > 0.5 && wet >= 0.04) {
-    let want = vmul(top, U.reactK);
-    want = vmin(want, vmax(vsub([1, 1, 1], d), 0));
-    top = vsub(top, want);
-    d = vadd(d, want);
-    arm = 0;
+  } else if (wet >= 0.04) {
+    if (arm > 0.5) {
+      let want = vmul(top, U.reactK);
+      want = vmin(want, vmax(vsub([1, 1, 1], d), 0));
+      top = vsub(top, want);
+      d = vadd(d, want);
+      arm = 0;
+    }
+    // v2.5 — wet stain: d -> top, one-way, scaled by the tooth factor
+    const hg = vsub([1, 1, 1], vmul(U.granulation || [0, 0, 0], cell.paperH || 0));
+    const amt = vmin(vmul(vmul(d, U.stickK || [0, 0, 0]), hg),
+      vmax(vsub([U.fixedMax, U.fixedMax, U.fixedMax], top), 0));
+    top = vadd(top, amt);
+    d = vsub(d, amt);
   }
   return { d, base, top, arm };
 }
@@ -111,9 +128,21 @@ function gpuBrush(cell, st, U) {
   if (d2 >= st.radius * st.radius) return { g, base, top };
   const falloff = f32(1 - Math.sqrt(d2) / st.radius);
   const f2 = f32(falloff * falloff);
-  if (st.brushType === 1) {
+  if (st.brushType === 0) {
+    // v2.5 — pigment/rainbow scrub, pickup 0 (textureMul = 1: no mode)
+    const frac = f32(f32(f2 * Math.min(st.strength, 1)) * U.pigmentScrub);
+    if (frac <= 0) return { g, base, top };
+    const fr = vmin(vmul([frac, frac, frac], U.scrubK), 1);
+    const tot = vadd(top, base);
+    let amt = vmul(vmul(tot, fr), tot.map((t) => f32(t / f32(t + U.stain))));
+    amt = vmin(amt, vmax(vsub([1, 1, 1], g), 0));
+    const fromTop = vmin(amt, top);
+    top = vsub(top, fromTop);
+    base = vmax(vsub(base, vsub(amt, fromTop)), 0);
+    g = vadd(g, amt);
+  } else if (st.brushType === 1) {
     const liftGain = f32(Math.min(1, (0.18 * st.wetAmount) / 0.55));
-    const frac = f32(f2 * liftGain);
+    const frac = f32(f32(f2 * Math.min(st.strength, 1)) * liftGain);
     const pk = f32(Math.min(f32(U.pickup * frac), 1));
     g = vsub(g, vmul(g, pk));
     const fr = vmin(vmul([frac, frac, frac], U.scrubK), 1);
@@ -164,7 +193,7 @@ const live = {
   edgeOpenLeft: false, edgeOpenRight: false, edgeOpenTop: false, edgeOpenBottom: false,
   gravityDir: 'down', gravityStrength: 0, gravityBiasX: 0, gravityBiasY: 0,
   edgeMode: 'closed', fadeEnabled: false, dVel: null, VEL_CLAMP: 1.5, PIGMENTS: PIG,
-  layering: 'glaze', reactivation: 0.3,
+  layering: 'glaze', reactivation: 0.3, scrub: 0.6, wetStain: 0,
 };
 const core = createSimCore({
   bindings: () => ({ GW, GH, N, inv_s: 1, inv_s2: 1, s_scale: 1, ...fields,
@@ -183,7 +212,11 @@ const U = {
   scrubK: P.liftability.map((L) => core.GLAZE_SCRUB * (core.SCRUB_FLOOR + (1 - core.SCRUB_FLOOR) * L)),
   pickup: core.GLAZE_PICKUP,
   stain: core.GLAZE_STAIN,
+  pigmentScrub: P.pigmentScrubGain,
+  granulation: PIG.map((p) => p.granulation),
 };
+assert.ok(U.pigmentScrub > 0 && Math.abs(U.pigmentScrub - core.PIGMENT_SCRUB * 0.6) < 1e-9,
+  'pigmentScrubGain = PIGMENT_SCRUB x knob');
 
 function mulberry32(a) {
   return function () {
@@ -246,6 +279,36 @@ for (let t = 0; t < 60; t++) {
   nRelease++;
 }
 
+// ---- stick (v2.5): CPU transferPigmentGlaze's wet stain vs GPU settle pass ----
+// density 0 isolates release + stick; alternate armed cells so the stick
+// is exercised both alone and right after a release, including the
+// FIXED_MAX cap (top at the cap) and the paper-tooth factor.
+let nStick = 0;
+live.wetStain = 0.3;
+core.syncLive();
+U.stickK = core.glazeParams().stick;
+assert.ok(U.stickK[1] > U.stickK[0], 'staining pigment sticks faster than liftable');
+for (let t = 0; t < 60; t++) {
+  fields.fArm.fill(0); fields.wet.fill(0);
+  const i = 1 + ((t * 11) % (N - 2));
+  const top = r3(rnd() < 0.3 ? U.fixedMax : 0.4), d = r3(rnd() < 0.3 ? 0.02 : 0.9);
+  const armd = t % 2;
+  const ph = rnd();
+  put(fields.ft, i, top); put(fields.d, i, d); put(fields.g, i, [0, 0, 0]);
+  fields.fArm[i] = armd; fields.wet[i] = 0.4 + 0.5 * rnd();
+  fields.paperH[i] = ph;
+  const gpu = gpuSettle({ d: at(fields.d, i), base: at(fields.fb, i), top: at(fields.ft, i),
+    arm: armd, wet: Math.fround(fields.wet[i]), paperH: Math.fround(ph) }, U);
+  core.transferPigment(); // density 0: release (if armed) + stick only
+  close(gpu.top, at(fields.ft, i), 'stick top');
+  close(gpu.d, at(fields.d, i), 'stick d');
+  nStick++;
+}
+live.wetStain = 0;
+core.syncLive();
+U.stickK = [0, 0, 0];
+fields.paperH.fill(0);
+
 // ---- brush: applyStamp water / lift / paper on the bands vs glazeBrushFrag ----
 let nBrush = 0;
 const cases = [
@@ -256,6 +319,20 @@ const cases = [
     gpu: (cx, cy, r, s) => ({ brushType: 2, cx, cy, radius: r, strength: s, wetAmount: 0 }) },
   { name: 'paper', mk: (cx, cy, r, s) => ({ kind: 'paper', cx, cy, radius: r, strength: s, wetGain: 0.35 }),
     gpu: (cx, cy, r, s) => ({ brushType: 4, cx, cy, radius: r, strength: s, wetAmount: 0.35 }) },
+  // v2.5 — pigment/rainbow scrub. g and strength kept low so the g-room
+  // clamp never binds: the CPU scrubs after its own deposit within the
+  // stamp, the GPU scrub pass runs after the whole brush pass, so the two
+  // only agree away from MAX_PIGMENT (the accepted divergence class).
+  // top/base compared only — deposit formulas differ by design (as water
+  // skips d).
+  { name: 'pigment', gMax: 0.1, sMax: 0.4,
+    mk: (cx, cy, r, s) => ({ kind: 'pigment', cx, cy, radius: r, strength: s,
+      channel: 0, depositMult: 1, wetGain: 0.45, presGain: 0.18, texture: null }),
+    gpu: (cx, cy, r, s) => ({ brushType: 0, cx, cy, radius: r, strength: s, wetAmount: 0.45 }) },
+  { name: 'rainbow', gMax: 0.1, sMax: 0.4,
+    mk: (cx, cy, r, s) => ({ kind: 'rainbow', cx, cy, radius: r, strength: s,
+      weights: [0.3, 0.5, 0.2], depositMult: 1, wetGain: 0.45, presGain: 0.18 }),
+    gpu: (cx, cy, r, s) => ({ brushType: 0, cx, cy, radius: r, strength: s, wetAmount: 0.45 }) },
 ];
 for (const c of cases) {
   for (let t = 0; t < 4; t++) {
@@ -263,10 +340,12 @@ for (const c of cases) {
     // (which the GPU brush does differently, by design) doesn't interfere
     for (let i = 0; i < N; i++) {
       put(fields.ft, i, r3(U.fixedMax)); put(fields.fb, i, r3(U.fixedMax));
-      put(fields.g, i, r3(rnd() < 0.5 ? 0.2 : 0.95)); put(fields.d, i, [0, 0, 0]);
+      put(fields.g, i, r3(c.gMax != null ? c.gMax : rnd() < 0.5 ? 0.2 : 0.95));
+      put(fields.d, i, [0, 0, 0]);
       fields.wet[i] = 0.5; fields.mask[i] = 0;
     }
-    const cx = 6 + rnd() * 12, cy = 6 + rnd() * 12, r = 3 + rnd() * 5, s = 0.3 + 0.7 * rnd();
+    const cx = 6 + rnd() * 12, cy = 6 + rnd() * 12, r = 3 + rnd() * 5,
+      s = c.sMax != null ? 0.1 + (c.sMax - 0.1) * rnd() : 0.3 + 0.7 * rnd();
     const before = [];
     for (let i = 0; i < N; i++)
       before.push({ g: at(fields.g, i), base: at(fields.fb, i), top: at(fields.ft, i),
@@ -285,4 +364,5 @@ for (const c of cases) {
 
 console.log(`glaze-gpu-parity: OK — ${SETTLE_ANCHORS.length + BRUSH_ANCHORS.length} shader anchors; ` +
   `GLSL transliteration ≡ CPU core on ${nSettle} settles (${nShift} shift / ${nMerge} merge), ` +
-  `${nRelease} re-wet releases, ${nBrush} brush cells (water/lift/paper)`);
+  `${nRelease} re-wet releases, ${nStick} wet-stain sticks, ` +
+  `${nBrush} brush cells (water/lift/paper/pigment/rainbow)`);
