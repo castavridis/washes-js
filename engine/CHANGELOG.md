@@ -17,14 +17,21 @@ equivalence and render goldens are unchanged).
 ### Added
 - **`create({ liftBead: x })`** and **`liftBead(x?)`** (getter /
   chainable setter, 0–1, default 0). At stroke end — pointer
-  up/cancel/leave, or `penUp()` on the API path — the final deposit dab
-  fires a one-shot `'liftoff'` stamp: a negative-pressure dimple (the
-  sign-inverse of edge darkening's rim term, decaying on the existing
-  `×0.94`/step pressure decay, half-life ≈ 11 steps) plus a
-  mass-conserving inward shift of the outer footprint's water, pigment
-  riding at half concentration. The stamp gates itself on the
-  falloff-weighted mean wetness under the final dab, so a dry-brush or
-  mostly-absorbed stroke's lift is a byte-exact no-op.
+  up/cancel/leave, or `penUp()` on the API path — the lift point becomes
+  a **gravity well over the whole connected wet field**: a one-shot
+  `'liftoff'` stamp flood-fills the puddle from the final dab and gives
+  every wet cell a velocity impulse along the exact direction to the
+  lift point (continuous u/v — isotropic, no grid spokes), plus a
+  negative-pressure dimple (the sign-inverse of edge darkening's rim
+  term, decaying on the existing `×0.94`/step pressure decay) and a
+  mass-conserving wet mound under the final dab, pigment riding at half
+  concentration. The stamp gates itself on the falloff-weighted mean
+  wetness under the final dab, so a dry-brush or mostly-absorbed
+  stroke's lift is a byte-exact no-op. (Two revisions user-tested in
+  real painting: a first cut pulled only within 1.4× the final dab —
+  invisible across a stroke — and its quantized one-cell-toward-centre
+  water moves collected pigment in geometric spokes; the well plus the
+  two-receiver `_run8` split replaced both.)
 - Carried in `state()`, presets (`getPreset`/`applyPreset`), the v2
   chain, and the typed surface (`washes.d.ts`).
 - **`create({ beading: x })`** and **`beading(x?)`** (getter / chainable
@@ -38,10 +45,15 @@ equivalence and render goldens are unchanged).
   retreat painted tide rings and the dried mark came out LARGER than
   with beading off). A loaded droplet gathers itself into a tight dome
   and dries compact and concentrated; strokes painted while beading is
-  on tighten at their edges too. Measured (harness `beading` pattern,
-  360×360, evaporation 4): wet footprint after 100 steps 493 cells vs
-  599 with beading off (−18%); dried peak 0.374 vs 0.265 (+41%); one
-  tighten pass conserves to ~1e-7; masks block the pull. Design note: a
+  on tighten at their edges too. The retreat moves along the wet
+  gradient, split between the two bracketing 8-neighbours (`_run8`) — a
+  wettest-neighbour receiver quantized it to eight directions and the
+  pigment collected in geometric spokes (user-reported; their pile-ups
+  also inflated the single-cell peak metric). Measured (harness
+  `beading` pattern, 360×360, evaporation 4): wet footprint after 100
+  steps 507 cells vs 599 with beading off (−15%); dried pigment within
+  10 cells of the centre +51% (31.8 vs 21.1); one tighten pass
+  conserves to ~1e-6; masks block the pull. Design note: a
   first cut only pinned diffusion — bit-identical to off in practice,
   both because a brush falloff leaves no steep wet-to-dry pair for a
   standing-water gate to fire on, and because at these rates evaporation,
@@ -52,12 +64,13 @@ equivalence and render goldens are unchanged).
 Measured headless (the harness `liftbead` pattern, 360×360 sheet,
 `waterLoad(2)`, strength 0.8, 240 steps after the lift):
 
-- **Pigment within r/2 of the lift point: +170%** vs the same stroke
-  with `liftBead(0)` (7.32 vs 2.71).
-- **A left-to-right stroke's centre of mass shifts 0.9 cells toward
-  the lift point** (x 99.83 vs 98.95, lift at x 130).
-- **The lift-off stamp conserves:** Δwater −8.4e-9, Δpigment 6.5e-8 on
-  closed edges.
+- **Pigment within r/2 of the lift point: +905%** vs the same stroke
+  with `liftBead(0)` (27.23 vs 2.71).
+- **A left-to-right stroke's centre of mass shifts 4.7 cells toward
+  the lift point** (natural drying; x 103.71 vs 98.98, lift at x 134) —
+  the whole stroke drifts, not just its end.
+- **The lift-off stamp conserves:** Δwater −2.8e-7, Δpigment 3.1e-9 on
+  closed edges (the velocity impulse moves no mass by itself).
 - **The wet gate holds:** a `waterLoad(0.3)` blob (falloff-weighted
   mean wet 0.21 under the stamp) lifts with no field change (hash
   equal); edge darkening re-forms the rim as the dimple decays.

@@ -1198,17 +1198,19 @@ export interface WashesInstance {
   runs(v: boolean): WashesInstance;
 
   /**
-   * v2.5 — lift-off bead gather: when the brush leaves the paper
-   * (pointer lift, or `penUp()` on the API path), the water bead the
-   * stroke left contracts toward the lift point — the meniscus snaps
-   * and surface tension gathers water and suspended pigment at the
-   * centre, the inverse of the coffee-ring edge. Opt-in: 0 (default,
-   * off) to 1 (full strength). Only a well-loaded deposit beads — the
-   * effect samples the paper's wetness under the final dab and is a
-   * no-op below a threshold, so dry-brush strokes never gather. The
-   * contraction is transient (it rides the decaying pressure field);
-   * edge darkening re-forms the rim afterwards. CPU sim only —
-   * setting it above 0 hands a GPU sim back to the CPU.
+   * v2.5 — lift-off gather: when the brush leaves the paper (pointer
+   * lift, or `penUp()` on the API path), the lift point becomes a
+   * gravity well over the whole connected wet field — the meniscus
+   * snaps and surface tension pulls water and suspended pigment from
+   * everywhere in the puddle toward where the brush left, smoothly and
+   * isotropically (a velocity impulse along the exact direction to the
+   * centre, plus a pressure dimple and a local wet mound). Opt-in: 0
+   * (default, off) to 1 (full strength). Only a well-loaded deposit
+   * pulls — the effect samples the paper's wetness under the final dab
+   * and is a no-op below a threshold, so dry-brush strokes never
+   * gather. The pull is transient (it rides the decaying velocity and
+   * pressure fields); edge darkening re-forms the rim afterwards. CPU
+   * sim only — setting it above 0 hands a GPU sim back to the CPU.
    */
   liftBead(): number;
   liftBead(v: number): WashesInstance;
@@ -1218,10 +1220,10 @@ export interface WashesInstance {
    * pins standing water's contact line against dry paper during
    * capillary spread, and once per step the line pulls IN — a loaded
    * droplet gathers itself into a tight dome, holds a crisp edge, and
-   * dries into a compact concentrated mark instead of seeping into a
-   * pale wash (measured: dried peak +43%, wet footprint 18% smaller
-   * after 100 steps). Strokes painted while it is on tighten at their
-   * edges too. Opt-in: 0 (default, off) to 1 (full hold). Mass-
+   * dries into a compact mark gathered at its centre instead of seeping
+   * into a pale wash (measured: dried pigment within 10 cells of the
+   * centre +51%, wet footprint 15% smaller after 100 steps). Strokes
+   * painted while it is on tighten at their edges too. Opt-in: 0 (default, off) to 1 (full hold). Mass-
    * conserving and stateless. CPU sim only — setting it above 0 hands
    * a GPU sim back to the CPU (the GPU wet-diffusion shader has no
    * pin).

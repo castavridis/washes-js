@@ -1722,10 +1722,15 @@ const BEADING_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
     },
     _debug_bd_wetArea(th) { let a = 0; for (let i = 0; i < N; i++) if (wet[i] > th) a++; return a; },
     _debug_bd_wmax() { let m = 0; for (let i = 0; i < N; i++) if (wet[i] > m) m = wet[i]; return m; },
-    _debug_bd_driedPeak() {
-      let peak = 0;
-      for (let i = 0; i < N; i++) { const p = d[0][i] + d[1][i] + d[2][i]; if (p > peak) peak = p; }
-      return peak;
+    _debug_bd_driedWithin(cx, cy, r) {
+      let s = 0; const r2 = r * r;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        const i = y * GW + x;
+        s += d[0][i] + d[1][i] + d[2][i];
+      }
+      return s;
     },
     _debug_bd_maskRow(y0, y1) {
       for (let y = y0; y <= y1; y++) for (let x = 0; x < GW; x++) mask[y * GW + x] = 1;
@@ -1787,20 +1792,25 @@ function runBeading(libPath) {
     check(Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6, 'beading: a tighten pass conserves pigment');
   }
 
-  // --- the droplet contracts instead of spreading, and dries concentrated
+  // --- the droplet contracts instead of spreading, and dries gathered at
+  // its centre. The centre MASS, not the single-cell peak: an earlier
+  // wettest-neighbour retreat quantized flow into eight spokes whose
+  // pile-ups scored a high peak — the artifact the user reported, not the
+  // bead.
   {
     const res = {};
     for (const bd of [0, 1]) {
       const wc = make(bd);
+      const { GW, GH } = wc._debug_grid();
       droplet(wc);
       wc._debug_simStep(100);
       const area100 = wc._debug_bd_wetArea(0.04);
       dryNaturally(wc);
-      res[bd] = { area100, peak: wc._debug_bd_driedPeak() };
+      res[bd] = { area100, central: wc._debug_bd_driedWithin(GW / 2, GH / 2, 10) };
     }
-    console.log(`  wet footprint after 100 steps: beading ${res[1].area100} vs off ${res[0].area100} cells; dried peak ${res[1].peak.toFixed(3)} vs ${res[0].peak.toFixed(3)}`);
+    console.log(`  wet footprint after 100 steps: beading ${res[1].area100} vs off ${res[0].area100} cells; dried pigment within 10 of centre ${res[1].central.toFixed(2)} vs ${res[0].central.toFixed(2)}`);
     check(res[1].area100 < res[0].area100 * 0.9, 'beading: the droplet contracts (footprint >10% smaller by step 100)');
-    check(res[1].peak > res[0].peak * 1.2, 'beading: the dried mark concentrates (peak >20% over off)');
+    check(res[1].central > res[0].central * 1.25, 'beading: the dried mark gathers at the centre (>25% more within 10 cells)');
   }
 
   // --- masks are waterproof: the bead can't pull water across a mask

@@ -2702,18 +2702,34 @@ function createSimCore(env) {
   //                is small (0.045) but applies every step, so the
   //                dimple gathers first and the rim re-forms as it
   //                decays.
-  //   Wet pull     the dimple only moves pigment through water already
-  //                in place; the visible bead also MOUNDS. Outer-half
-  //                cells (d > r/2) shift a share of their water one cell
-  //                toward the centre (donor-cell, ramped from nothing at
-  //                r/2 to LIFTB_PULL at the rim), pigment riding at
-  //                LIFTB_CARRY of its concentration (= RUN_CARRY:
-  //                pigment lags moving water), receivers capped at
-  //                RUN_WET_MAX / MAX_PIGMENT by shrinking the move, so
-  //                both fields conserve exactly. Deltas accumulate in
-  //                wet_tmp/g_tmp first and apply after (no order-
-  //                dependent double moves; the buffers are free scratch
-  //                outside simStep, same as runWater's snapshot).
+  //   The well     (v2 of this feature — the first cut only pulled
+  //                within 1.4× the final dab, and its quantized one-
+  //                cell-toward-centre water moves collected pigment in
+  //                geometric spokes; both user-reported.) The lift is a
+  //                GRAVITY WELL over the whole puddle: flood-fill the
+  //                connected wet field (wet > 0.04, 8-connected,
+  //                wetBinary as the visited map — free outside simStep)
+  //                from the lift point, and give every region cell an
+  //                inward velocity impulse of LIFTB_VEL·k along the
+  //                EXACT unit vector toward the centre — u/v are
+  //                continuous, so the pull is isotropic, and the semi-
+  //                Lagrangian advection carries pigment smoothly down
+  //                the well. The impulse tapers in over the stamp's
+  //                half-radius (no kick at the very centre) and rides
+  //                the existing drag/viscosity decay; u/v are saved
+  //                state, so save/load stays exact.
+  //   Wet mound    the visible bead also MOUNDS: footprint cells beyond
+  //                r/2 shift a share of their water toward the centre
+  //                (ramped from nothing at r/2 to LIFTB_PULL at the
+  //                rim), split between the two 8-neighbours bracketing
+  //                the exact centre direction (_run8 — one quantized
+  //                receiver made spokes), pigment riding at LIFTB_CARRY,
+  //                receivers capped at RUN_WET_MAX / MAX_PIGMENT by
+  //                shrinking the move, so both fields conserve exactly.
+  //                Deltas accumulate in wet_tmp/g_tmp first and apply
+  //                after (no order-dependent double moves; the buffers
+  //                are free scratch outside simStep, same as runWater's
+  //                snapshot).
   // Stateless and self-contained: the host decides WHEN (stroke end)
   // and how strong (the liftBead knob as stamp strength); masks are
   // waterproof; save/load stays exact.
@@ -2722,6 +2738,7 @@ function createSimCore(env) {
   const LIFTB_PRES = 0.9;
   const LIFTB_PULL = 0.22;
   const LIFTB_CARRY = 0.5;
+  const LIFTB_VEL = 0.6;
 
   // ============================================================
   // DROPLET BEADING (v2.5) — opt-in beading(x), x > 0
@@ -4618,33 +4635,46 @@ function createSimCore(env) {
           // A contact-line cell: a drier-than-fringe 4-neighbour.
           if (!(wt[i - 1] < BEAD_FRINGE || wt[i + 1] < BEAD_FRINGE ||
                 wt[i - GW] < BEAD_FRINGE || wt[i + GW] < BEAD_FRINGE)) continue;
-          // The wettest 8-neighbour (snapshot) is the body to retreat into.
-          let j = -1, best = w;
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dy === 0) continue;
-              const nj = i + dy * GW + dx;
-              const nw = wt[nj];
-              if (nw > best) { best = nw; j = nj; }
+          // Retreat along the wet GRADIENT (Sobel on the snapshot), split
+          // between the two 8-neighbours bracketing it (_run8) — a single
+          // wettest-neighbour receiver quantized the retreat to eight
+          // directions and pigment collected in geometric spokes instead
+          // of the bead's centre (user-reported; same artifact class the
+          // runs fixed with this split).
+          const gxd =
+            2 * (wt[i + 1] - wt[i - 1]) +
+            (wt[i - GW + 1] - wt[i - GW - 1]) +
+            (wt[i + GW + 1] - wt[i + GW - 1]);
+          const gyd =
+            2 * (wt[i + GW] - wt[i - GW]) +
+            (wt[i + GW - 1] - wt[i - GW - 1]) +
+            (wt[i + GW + 1] - wt[i - GW + 1]);
+          if (gxd * gxd + gyd * gyd < 1e-12) continue; // a flat peak IS the bead
+          _run8(gxd, gyd);
+          const amt0 = (w - BEAD_TRAIL) * rate;
+          if (amt0 <= 0) continue;
+          for (let pick = 0; pick < 2; pick++) {
+            const wgt = pick === 0 ? _r8wa : _r8wb;
+            if (wgt <= 0) continue;
+            const j = pick === 0 ? i + _r8ay * GW + _r8ax : i + _r8by * GW + _r8bx;
+            if (wt[j] <= w) continue; // only retreat INTO the body
+            if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+            let amt = amt0 * wgt;
+            const room = RUN_WET_MAX - wet[j];
+            if (amt > room) amt = room;
+            if (amt <= 0) continue;
+            wet[i] -= amt;
+            wet[j] += amt;
+            const rideFrac = (amt / w) * BEAD_CARRY;
+            for (let c = 0; c < 3; c++) {
+              let ride = g[c][i] * rideFrac;
+              if (ride <= 0) continue;
+              const roomP = MAX_PIGMENT - g[c][j];
+              if (ride > roomP) ride = roomP;
+              if (ride <= 0) continue;
+              g[c][i] -= ride;
+              g[c][j] += ride;
             }
-          }
-          if (j < 0) continue; // a local peak IS the bead — it holds
-          if (maskActive && mask[j] > MASK_THRESHOLD) continue;
-          let amt = (w - BEAD_TRAIL) * rate;
-          const room = RUN_WET_MAX - wet[j];
-          if (amt > room) amt = room;
-          if (amt <= 0) continue;
-          wet[i] -= amt;
-          wet[j] += amt;
-          const rideFrac = (amt / w) * BEAD_CARRY;
-          for (let c = 0; c < 3; c++) {
-            let ride = g[c][i] * rideFrac;
-            if (ride <= 0) continue;
-            const roomP = MAX_PIGMENT - g[c][j];
-            if (ride > roomP) ride = roomP;
-            if (ride <= 0) continue;
-            g[c][i] -= ride;
-            g[c][j] += ride;
           }
         }
       }
@@ -5414,8 +5444,8 @@ function createSimCore(env) {
         }
       }
 
-      // Pass 3: the mass-conserving inward wet pull. Deltas accumulate
-      // in wet_tmp/g_tmp (free scratch outside simStep), then apply —
+      // Pass 3: the mass-conserving wet mound. Deltas accumulate in
+      // wet_tmp/g_tmp (free scratch outside simStep), then apply —
       // donations read the untouched fields, so order can't double-move,
       // and every receiver is strictly nearer the centre than its donor,
       // so it lies inside the same footprint box.
@@ -5442,31 +5472,36 @@ function createSimCore(env) {
           if (maskActive && mask[i] > MASK_THRESHOLD) continue;
           const w = wet[i];
           if (w < 1e-4) continue;
-          // The 8-neighbour nearest the centre: step each axis toward
-          // (gx, gy) when this cell is off it by at least half a cell.
-          const sx = gx - px > 0.5 ? 1 : px - gx > 0.5 ? -1 : 0;
-          const sy = gy - py > 0.5 ? 1 : py - gy > 0.5 ? -1 : 0;
-          if (sx === 0 && sy === 0) continue;
-          const nx = px + sx,
-            ny = py + sy;
-          if (nx < 0 || nx >= GW || ny < 0 || ny >= GH) continue;
-          const j = ny * GW + nx;
-          if (maskActive && mask[j] > MASK_THRESHOLD) continue;
-          let amt = w * LIFTB_PULL * k * ((dist - halfR) / halfR);
-          const room = RUN_WET_MAX - (wet[j] + wet_tmp[j]);
-          if (amt > room) amt = room;
-          if (amt <= 0) continue;
-          wet_tmp[i] -= amt;
-          wet_tmp[j] += amt;
-          const rideFrac = (amt / w) * LIFTB_CARRY;
-          for (let c = 0; c < 3; c++) {
-            let ride = g[c][i] * rideFrac;
-            if (ride <= 0) continue;
-            const roomP = MAX_PIGMENT - (g[c][j] + g_tmp[c][j]);
-            if (ride > roomP) ride = roomP;
-            if (ride <= 0) continue;
-            g_tmp[c][i] -= ride;
-            g_tmp[c][j] += ride;
+          // Split toward the EXACT centre direction between the two
+          // bracketing 8-neighbours (_run8): one quantized receiver
+          // collected pigment in geometric spokes.
+          _run8(gx - px, gy - py);
+          const amt0 = w * LIFTB_PULL * k * ((dist - halfR) / halfR);
+          if (amt0 <= 0) continue;
+          for (let pick = 0; pick < 2; pick++) {
+            const wgt = pick === 0 ? _r8wa : _r8wb;
+            if (wgt <= 0) continue;
+            const nx = px + (pick === 0 ? _r8ax : _r8bx);
+            const ny = py + (pick === 0 ? _r8ay : _r8by);
+            if (nx < 0 || nx >= GW || ny < 0 || ny >= GH) continue;
+            const j = ny * GW + nx;
+            if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+            let amt = amt0 * wgt;
+            const room = RUN_WET_MAX - (wet[j] + wet_tmp[j]);
+            if (amt > room) amt = room;
+            if (amt <= 0) continue;
+            wet_tmp[i] -= amt;
+            wet_tmp[j] += amt;
+            const rideFrac = (amt / w) * LIFTB_CARRY;
+            for (let c = 0; c < 3; c++) {
+              let ride = g[c][i] * rideFrac;
+              if (ride <= 0) continue;
+              const roomP = MAX_PIGMENT - (g[c][j] + g_tmp[c][j]);
+              if (ride > roomP) ride = roomP;
+              if (ride <= 0) continue;
+              g_tmp[c][i] -= ride;
+              g_tmp[c][j] += ride;
+            }
           }
         }
       }
@@ -5478,6 +5513,47 @@ function createSimCore(env) {
           g[0][i] += g_tmp[0][i];
           g[1][i] += g_tmp[1][i];
           g[2][i] += g_tmp[2][i];
+        }
+      }
+
+      // Pass 4: the well. Flood-fill the connected wet field from the
+      // lift point (wetBinary = visited; free outside simStep) and give
+      // every cell an inward velocity impulse — the universal pull. The
+      // impulse tapers in over the stamp's half-radius so the centre
+      // itself gets no kick, and VEL_CLAMP bounds whatever this adds.
+      {
+        wetBinary.fill(0);
+        const cxi = Math.max(0, Math.min(GW - 1, Math.round(gx)));
+        const cyi = Math.max(0, Math.min(GH - 1, Math.round(gy)));
+        const start = cyi * GW + cxi;
+        const stack = [start];
+        wetBinary[start] = 1;
+        const vmag = LIFTB_VEL * k;
+        while (stack.length) {
+          const i = stack.pop();
+          const px = i % GW,
+            py = (i - px) / GW;
+          const dx = gx - px,
+            dy = gy - py;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist > 1e-6) {
+            let taper = dist / halfR;
+            if (taper > 1) taper = 1;
+            const m = (vmag * taper) / dist;
+            u[i] += dx * m;
+            v[i] += dy * m;
+          }
+          for (let s = 0; s < 8; s++) {
+            const nx = px + _D8X[s],
+              ny = py + _D8Y[s];
+            if (nx < 0 || nx >= GW || ny < 0 || ny >= GH) continue;
+            const j = ny * GW + nx;
+            if (wetBinary[j]) continue;
+            if (wet[j] <= 0.04) continue;
+            if (maskActive && mask[j] > MASK_THRESHOLD) continue;
+            wetBinary[j] = 1;
+            stack.push(j);
+          }
         }
       }
       return;
