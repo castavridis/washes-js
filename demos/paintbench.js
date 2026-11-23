@@ -16,7 +16,7 @@
     SWIRL_WATER_COST: 0.15,   // water spent per unit pigment actually lifted
     STROKE_WATER_PER_DIST: 0.35, // reservoir spent per normalized unit of paper travel
     STROKE_PAINT_PER_DIST: 0.3,
-    DRY_THRESHOLD: 0.35,      // below: brushMode('dryBrush'), dryness ramps 0->1
+    FADE_THRESHOLD: 0.35,     // below: deposits fade out as the reservoir empties
     DEAD_THRESHOLD: 0.05,     // below: no stroke() at all
     WATERLOAD_MIN: 0.15,
     WATERLOAD_MAX: 1.2,       // the brush caps cell wetness at 1.0; >~0.6 adds little
@@ -74,7 +74,7 @@
   var cakes = { rose: { wear: 0 }, yellow: { wear: 0 }, blue: { wear: 0 } };
 
   var dip = { active: false, maxDepth: 0, gained: 0 };
-  var wasDryBrush = false, deadEchoed = false;
+  var fadeEchoed = false, deadEchoed = false;
   var prevPaper = null;      // last normalized paper point in the current stretch
   var prevBench = null;      // last bench-local point while swirling
   var swirlEchoAt = 0, rippleAt = 0;
@@ -164,21 +164,25 @@
     return out;
   }
 
+  // 1 while the reservoir is comfortable, sinking to 0 at DEAD_THRESHOLD —
+  // a parched brush fades out instead of switching texture.
+  function fadeFactor() {
+    return clamp((brush.water - T.DEAD_THRESHOLD) / (T.FADE_THRESHOLD - T.DEAD_THRESHOLD), 0, 1);
+  }
+
   function pushBrushToEngine(slots) {
     // Each coincident stroke stamps its own water, so split the load across
     // the active pigment slots to keep mixed loads from flooding the sheet.
     var load = lerp(T.WATERLOAD_MIN, T.WATERLOAD_MAX, brush.water) / Math.max(1, slots);
     wc.waterLoad(load);
     wc.paintLoad(Math.min(1, totalPigs()));
-    if (brush.water < T.DRY_THRESHOLD) {
-      wc.brushMode('dryBrush').dryness(1 - brush.water / T.DRY_THRESHOLD);
-      if (!wasDryBrush) {
-        status('brushMode(\'dryBrush\').dryness(' + (1 - brush.water / T.DRY_THRESHOLD).toFixed(2) + ') — the brush is running out');
-        wasDryBrush = true;
+    if (brush.water < T.FADE_THRESHOLD) {
+      if (!fadeEchoed) {
+        status('// reservoir low — strokes fading (waterLoad ' + load.toFixed(2) + ')');
+        fadeEchoed = true;
       }
     } else {
-      wc.brushMode('wet');
-      wasDryBrush = false;
+      fadeEchoed = false;
     }
   }
 
@@ -198,11 +202,12 @@
     deadEchoed = false;
     var tot = totalPigs();
     var slots = activePigs();
+    var fade = fadeFactor();
     var nr = BRUSH_R * (0.6 + 0.4 * brush.water); // a parched brush paints narrower
     if (tot < 0.04) {
       // clean wet brush: a water stroke scrubs and lifts instead of depositing
       pushBrushToEngine(1);
-      wc.stroke(nx, ny, { pigment: 'water', strength: T.STRENGTH_BASE * brush.press, nradius: nr });
+      wc.stroke(nx, ny, { pigment: 'water', strength: T.STRENGTH_BASE * brush.press * fade, nradius: nr });
       if (announce) status('stroke(' + nx.toFixed(2) + ', ' + ny.toFixed(2) + ', { pigment: \'water\' }) — a clean wet brush lifts paint');
     } else {
       pushBrushToEngine(slots.length);
@@ -210,7 +215,7 @@
         var k = slots[i];
         wc.stroke(nx, ny, {
           pigment: k,
-          strength: T.STRENGTH_BASE * brush.press * (brush.pigs[k] / tot),
+          strength: T.STRENGTH_BASE * brush.press * fade * (brush.pigs[k] / tot),
           nradius: nr
         });
       }
@@ -651,34 +656,21 @@
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(0.42);                    // handle leans up-right
-    if (water < T.DRY_THRESHOLD) {
-      // splayed, scratchy bristles
-      ctx.strokeStyle = rgba(bristle, 0.95);
-      ctx.lineCap = 'round';
-      for (var s = -1.5; s <= 1.5; s++) {
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(s * 2.6, 0);
-        ctx.quadraticCurveTo(s * 3.4, -L * 0.5, s * 4.6, -L);
-        ctx.stroke();
-      }
-    } else {
-      // one smooth loaded teardrop
+    // one smooth teardrop; it shortens and pales as the reservoir fades
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-6.5, -L * 0.55, -5.5, -L);
+    ctx.lineTo(5.5, -L);
+    ctx.quadraticCurveTo(6.5, -L * 0.55, 0, 0);
+    ctx.closePath();
+    ctx.fillStyle = rgba(bristle, lerp(0.55, 1, water));
+    ctx.fill();
+    if (water > 0.7) {
+      // glossy droplet at the tip
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(-6.5, -L * 0.55, -5.5, -L);
-      ctx.lineTo(5.5, -L);
-      ctx.quadraticCurveTo(6.5, -L * 0.55, 0, 0);
-      ctx.closePath();
-      ctx.fillStyle = rgba(bristle, 1);
+      ctx.arc(1.5, -4, 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.fill();
-      if (water > 0.7) {
-        // glossy droplet at the tip
-        ctx.beginPath();
-        ctx.arc(1.5, -4, 2.1, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.fill();
-      }
     }
     // ferrule
     ctx.beginPath();

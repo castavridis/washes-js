@@ -30,7 +30,7 @@
   #paper{ width:100%; max-width:640px; aspect-ratio:4/3; margin:0 auto; background:#fdf3ee;
     border:1px solid var(--line); border-radius:10px; overflow:hidden; }
   #bench{ display:block; width:100%; height:150px; margin-top:12px; border-radius:12px; }
-  #brushLayer{ position:absolute; inset:0; pointer-events:none; z-index:5; }
+  #brushLayer{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:30; }
   .benchcaps{ display:flex; gap:8px; margin-top:6px; font-size:11px; color:var(--dim);
     text-transform:uppercase; letter-spacing:.5px; }
   .benchcaps span{ text-transform:none; letter-spacing:0; }
@@ -43,7 +43,7 @@
 <div id="app">
   <aside id="side">
     <h1>Painting bench — <code class="api">layering: 'glaze'</code></h1>
-    <p class="sub">A real watercolor setup. Dip the brush in the glass — how deep you push it sets how fast water loads, and the brush only holds so much. Swirl it in a cake to pick up pigment, then paint. Rinsing a dirty brush tints the glass, and a thirsty brush drags dry, scratchy marks before it dies. Every move is echoed below as the engine call it makes.</p>
+    <p class="sub">A real watercolor setup. Dip the brush in the glass — how deep you push it sets how fast water loads, and the brush only holds so much. Swirl it in a cake to pick up pigment, then paint. Rinsing a dirty brush tints the glass, and a thirsty brush fades out to nothing until you dip again. Every move is echoed below as the engine call it makes.</p>
 
     <div class="grp">
       <div class="lab">Drying — <code class="api">dry()</code></div>
@@ -72,7 +72,7 @@
 
     <div class="grp">
       <div class="lab">How the bench maps to the API</div>
-      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code> · paper → <code class="api">stroke(nx, ny, { pigment })</code> · a parched brush → <code class="api">brushMode('dryBrush').dryness(x)</code> · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code>.</div>
+      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code> · paper → <code class="api">stroke(nx, ny, { pigment })</code> · a parched brush fades — <code class="api">waterLoad(x)</code> and stroke strength sink to zero · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code>.</div>
     </div>
   </aside>
 

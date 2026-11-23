@@ -1,6 +1,6 @@
 // paintbench.spec.mjs — real-browser smoke for demos/paintbench.html: the
 // skeuomorphic bench (glass dip -> water load, cake swirl -> pigment load,
-// finite reservoir -> dryBrush falloff). The page-side reservoir model is
+// finite reservoir -> strokes fade out). The page-side reservoir model is
 // covered headlessly too; this spec checks the real pointer + canvas path.
 //
 // NOT runnable in this repo's offline dev container (no browsers) — it rides
@@ -28,7 +28,7 @@ async function benchGeometry(page) {
   });
 }
 
-test('paintbench: dip, swirl, paint to dry-brush, glaze dry()', async ({ page }) => {
+test('paintbench: dip, swirl, paint until it fades, glaze dry()', async ({ page }) => {
   await page.goto(PAGE);
   const status = page.locator('#status');
   await expect(status).toContainText("create({ layering: 'glaze' }");
@@ -63,7 +63,7 @@ test('paintbench: dip, swirl, paint to dry-brush, glaze dry()', async ({ page })
       await page.mouse.move(x, y);
     }
     const txt = await status.textContent();
-    if (/dryBrush|brush is dry/.test(txt)) ranDry = true;
+    if (/strokes fading|brush is dry/.test(txt)) ranDry = true;
   }
   expect(ranDry).toBe(true);
   await page.mouse.up();
