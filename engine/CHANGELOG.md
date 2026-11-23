@@ -2,6 +2,49 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
+## [2.5.0] — unreleased
+
+**A named pigment library: all 12 measured formulae of Curtis et al. (1997) Figure 5.**
+The sim has always painted with the paper's Quinacridone Rose, Hansa Yellow
+and Cerulean Blue; the other nine pigments of the paper's palette — Indian
+Red, Cadmium Yellow, Hookers Green, Burnt Umber, Cadmium Red, Brilliant
+Orange, Phthalo Green, French Ultramarine, Interference Lilac — now ship
+with it, each with its measured K/S per channel plus density ρ, staining ω
+and granulation γ, loadable three at a time by name:
+`palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow'])`.
+
+Why. `palette()` could already take arbitrary `{color}` or `{K,S}` specs,
+but a hex color inverts to a guessed K/S with fixed scattering — it can
+match a hue, not a pigment. The paper's Figure 5 values are measured from
+real paints: Burnt Umber's ω=9.3/γ=0.90 granulates *and* stains, Interference
+Lilac scatters more than it absorbs in every channel (a mica paint that
+shimmers on dark paper and vanishes on white). None of that falls out of a
+hex code. The library's `cerulean-blue` carries the paper-authentic ω=1.0/
+γ=0.31; the stock default's cerulean keeps its documented deviation (ω=5.0/
+γ=0.75), so **defaults are bit-exact — no golden moved except the appended
+`library-palette-paint` render scenario.** Mixbox's sibling dataset is
+CC BY-NC and is not included; Figure 5 is the same Kubelka–Munk lineage,
+MIT-compatible.
+
+### Added
+
+- `pigmentLibrary()` — the 12 `{ slug, name, K, S, density, staining, granulation }`
+  records, deep-copied on every read.
+- `palette()` now accepts bare strings — library slugs or display names,
+  case-insensitive, mixed freely with spec objects. Resolved records carry
+  their `slug` (else `null`); unknown names throw with the full slug roster.
+- `pigmentColor(pigmentOrSlug, { thickness?, background? })` — KM-renders
+  any pigment to a flat `'#rrggbb'` (default: saturated dried layer over the
+  current paper). The swatch primitive for host UIs; reproduces the
+  documented `#A50E53` stock-rose anchor exactly.
+- `LibraryPigment` type; `PigmentRecord.slug`.
+- `demos/pigment-library.html` — the library as an interactive lab: KM-real
+  swatch cards with ρ/ω/γ meters, pick-3 palette slots, preset triads, a
+  paint stage, and a dark-paper toggle for the Interference Lilac trick.
+- Tests: `tests/pigment-library.test.mjs` (Figure 5 verbatim, copy
+  discipline, name resolution, events, `pigmentColor` anchors) wired into
+  `prepublishOnly`; the appended `library-palette-paint` render golden.
+
 ## [2.4.0] — 2026-11-18
 
 **Glaze layering (`layering: 'glaze'`) and runs (`runs: true`).**

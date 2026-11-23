@@ -312,6 +312,8 @@ export interface PigmentSpec {
 /** Resolved pigment record returned by `pigments()`. */
 export interface PigmentRecord {
   name: string;
+  /** v2.5 — pigment-library slug when the record came from the library, else `null`. */
+  slug: string | null;
   color: string | null;
   K: [number, number, number];
   S: [number, number, number];
@@ -320,6 +322,26 @@ export interface PigmentRecord {
   granulation: number;
   /** v2.4 — explicit liftability, or `null` (derived from staining). */
   liftability: number | null;
+}
+
+/**
+ * v2.5 — one entry of the built-in pigment library (`pigmentLibrary()`):
+ * a measured Kubelka-Munk watercolor formula from Figure 5 of Curtis et
+ * al. 1997, "Computer-Generated Watercolor". Always carries its slug.
+ */
+export interface LibraryPigment {
+  /** Stable lowercase-hyphen identifier, e.g. `'french-ultramarine'`. */
+  slug: string;
+  /** Display name, e.g. `'French Ultramarine'`. */
+  name: string;
+  K: [number, number, number];
+  S: [number, number, number];
+  /** ρ — settling rate of suspended pigment. */
+  density: number;
+  /** ω — staining power; divides the lift-back rate once deposited. */
+  staining: number;
+  /** γ — granulation: how strongly settling couples to paper tooth. */
+  granulation: number;
 }
 
 export interface PaintTextOptions {
@@ -1113,10 +1135,33 @@ export interface WashesInstance {
    * The 3-channel simulation is unchanged — indices 0/1/2 and the names
    * rose/yellow/blue now map to your inks. Forces a full recomposite; not a
    * per-frame call.
+   *
+   * v2.5 — entries may also be bare strings: pigment-library slugs or
+   * display names — `palette(['french-ultramarine', 'burnt-umber',
+   * 'hansa-yellow'])`. Strings and spec objects mix freely.
    */
-  palette(list: PigmentSpec[] | null): WashesInstance;
+  palette(list: (PigmentSpec | string)[] | null): WashesInstance;
   palette(): PigmentRecord[];
   // (overloads: pass a list/null to set → instance; call empty to read → records)
+
+  /**
+   * v2.5 — the built-in named pigment library: all 12 measured watercolor
+   * formulae of Curtis et al. 1997, Figure 5. Returns fresh deep copies on
+   * every call; load any 3 via `palette()` using their slugs.
+   */
+  pigmentLibrary(): LibraryPigment[];
+
+  /**
+   * v2.5 — Kubelka-Munk-render one pigment to a flat `'#rrggbb'` color: a
+   * dried layer of the given thickness (default 1.0, saturated) over the
+   * current paper base or an explicit background. Accepts a library slug /
+   * display name or any PigmentSpec. The swatch-color primitive for host
+   * UIs: `wc.pigmentLibrary().map(p => wc.pigmentColor(p.slug))`.
+   */
+  pigmentColor(
+    pigment: PigmentSpec | string,
+    opts?: { thickness?: number; background?: string },
+  ): string;
 
   gouacheMode(): GouacheMode;
   gouacheMode(v: GouacheMode): WashesInstance;

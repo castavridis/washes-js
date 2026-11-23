@@ -251,6 +251,17 @@ wcGlaze.palette([
   { color: '#f5c518', liftability: null },
   { color: '#2f7fd1' },
 ]);
+// pigment library (v2.5)
+import type { LibraryPigment } from '../src/washes';
+wcGlaze.palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']);
+wcGlaze.palette(['burnt-umber', { color: '#336699' }, 'hansa-yellow']);
+const lib: LibraryPigment[] = wcGlaze.pigmentLibrary();
+const libSlug: string = lib[0].slug;
+const libOmega: number = lib[0].staining;
+const palSlug: string | null = wcGlaze.palette()[0].slug;
+const swatch: string = wcGlaze.pigmentColor('burnt-umber', { thickness: 1.2, background: '#ffffff' });
+const swatchDefault: string = wcGlaze.pigmentColor({ color: '#336699' });
+void libSlug; void libOmega; void palSlug; void swatch; void swatchDefault;
 const fixedMass: number = wcGlaze.perfMetrics().pigmentFixed;
 const glazeSnap = wcGlaze.saveState();
 if (glazeSnap.format === 'washes-state@2') {

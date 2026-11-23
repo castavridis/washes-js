@@ -1592,7 +1592,9 @@ function initGpuSim(gl, GW, GH) {
         // unchanged, so the color and overall deposition rate match the
         // paper's Cerulean. If you want an authentic *staining* blue
         // instead, the paper's French Ultramarine (ω=3.1, γ=0.91) is a
-        // drop-in candidate.
+        // drop-in candidate: palette(['rose', …, 'french-ultramarine'])
+        // — see PIGMENT_LIBRARY below, whose 'cerulean-blue' entry keeps
+        // the paper-authentic ω=1.0/γ=0.31 (unlike this stock record).
         density: 0.01,
         staining: 5.0,
         granulation: 0.75,
@@ -1637,6 +1639,166 @@ function initGpuSim(gl, GW, GH) {
         granulation: 0.1,
       },
     ];
+    // ── v2.5 — Named pigment library ───────────────────────────────────
+    // All 12 pigments of Curtis et al. (1997) Figure 5, transcribed
+    // verbatim: K/S per RGB channel, ρ (density), ω (staining power),
+    // γ (granulation). Row letters (a–l) are the figure's swatch labels.
+    // These are *measured* Kubelka-Munk watercolor formulae — the same
+    // physical lineage as Mixbox (Sochorová & Jamriška 2021), whose own
+    // data is CC BY-NC and therefore not included in this MIT library.
+    //
+    // Selection: any 3 at a time through palette(), by slug or display
+    // name — palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']).
+    // The stock default set above stays a separate literal on purpose:
+    // its Cerulean deviates from the paper (see note there), and keeping
+    // the defaults byte-identical keeps every golden and saved state
+    // bit-exact. Records here are handed out as deep copies only —
+    // _libraryPigment() — so callers can't mutate the library.
+    //
+    // Physical character cheat-sheet (from ω and γ): Quinacridone Rose,
+    // Indian Red, Cadmium Yellow and French Ultramarine are stainers
+    // (ω>3) — once deposited they resist lifting. Burnt Umber is the
+    // extreme (ω=9.3, γ=0.90): granulating AND staining. Cerulean,
+    // Hansa Yellow, Phthalo Green and Brilliant Orange lift freely
+    // (ω=1.0). Interference Lilac is a mica-flake special: S exceeds K
+    // in every channel, so it reads as a pale shimmer over dark grounds
+    // and nearly vanishes over white — authentic to the real paint.
+    const PIGMENT_LIBRARY = [
+      { // a
+        slug: "quinacridone-rose",
+        name: "Quinacridone Rose",
+        K: [0.22, 1.47, 0.57],
+        S: [0.05, 0.003, 0.03],
+        density: 0.02,
+        staining: 5.5,
+        granulation: 0.81,
+      },
+      { // b
+        slug: "indian-red",
+        name: "Indian Red",
+        K: [0.46, 1.07, 1.50],
+        S: [1.28, 0.38, 0.21],
+        density: 0.05,
+        staining: 7.0,
+        granulation: 0.40,
+      },
+      { // c
+        slug: "cadmium-yellow",
+        name: "Cadmium Yellow",
+        K: [0.10, 0.36, 3.45],
+        S: [0.97, 0.65, 0.007],
+        density: 0.05,
+        staining: 3.4,
+        granulation: 0.81,
+      },
+      { // d
+        slug: "hookers-green",
+        name: "Hookers Green",
+        K: [1.62, 0.61, 1.64],
+        S: [0.01, 0.012, 0.003],
+        density: 0.09,
+        staining: 1.0,
+        granulation: 0.41,
+      },
+      { // e — paper-authentic ω/γ; the stock default raises them (see note above)
+        slug: "cerulean-blue",
+        name: "Cerulean Blue",
+        K: [1.52, 0.32, 0.25],
+        S: [0.06, 0.26, 0.40],
+        density: 0.01,
+        staining: 1.0,
+        granulation: 0.31,
+      },
+      { // f
+        slug: "burnt-umber",
+        name: "Burnt Umber",
+        K: [0.74, 1.54, 2.10],
+        S: [0.09, 0.09, 0.004],
+        density: 0.09,
+        staining: 9.3,
+        granulation: 0.90,
+      },
+      { // g
+        slug: "cadmium-red",
+        name: "Cadmium Red",
+        K: [0.14, 1.08, 1.68],
+        S: [0.77, 0.015, 0.018],
+        density: 0.02,
+        staining: 1.0,
+        granulation: 0.63,
+      },
+      { // h
+        slug: "brilliant-orange",
+        name: "Brilliant Orange",
+        K: [0.13, 0.81, 3.45],
+        S: [0.005, 0.009, 0.007],
+        density: 0.01,
+        staining: 1.0,
+        granulation: 0.14,
+      },
+      { // i
+        slug: "hansa-yellow",
+        name: "Hansa Yellow",
+        K: [0.06, 0.21, 1.78],
+        S: [0.5, 0.88, 0.009],
+        density: 0.06,
+        staining: 1.0,
+        granulation: 0.08,
+      },
+      { // j
+        slug: "phthalo-green",
+        name: "Phthalo Green",
+        K: [1.55, 0.47, 0.63],
+        S: [0.01, 0.05, 0.035],
+        density: 0.02,
+        staining: 1.0,
+        granulation: 0.12,
+      },
+      { // k
+        slug: "french-ultramarine",
+        name: "French Ultramarine",
+        K: [0.86, 0.86, 0.06],
+        S: [0.005, 0.005, 0.09],
+        density: 0.01,
+        staining: 3.1,
+        granulation: 0.91,
+      },
+      { // l
+        slug: "interference-lilac",
+        name: "Interference Lilac",
+        K: [0.08, 0.11, 0.07],
+        S: [1.25, 0.42, 1.43],
+        density: 0.06,
+        staining: 1.0,
+        granulation: 0.08,
+      },
+    ];
+
+    // Look one library pigment up by slug or display name, case-
+    // insensitively, and hand back a DEEP COPY so callers (palette(),
+    // pigmentLibrary(), pigmentColor()) can never mutate the library.
+    function _libraryPigment(nameOrSlug) {
+      const s = String(nameOrSlug).trim().toLowerCase();
+      for (let i = 0; i < PIGMENT_LIBRARY.length; i++) {
+        const p = PIGMENT_LIBRARY[i];
+        if (p.slug === s || p.name.toLowerCase() === s) {
+          return {
+            slug: p.slug,
+            name: p.name,
+            K: p.K.slice(),
+            S: p.S.slice(),
+            density: p.density,
+            staining: p.staining,
+            granulation: p.granulation,
+          };
+        }
+      }
+      throw new Error(
+        "unknown pigment '" + nameOrSlug + "' — library slugs: " +
+        PIGMENT_LIBRARY.map((p) => p.slug).join(", "),
+      );
+    }
+
     // Active set — reassigned by gouacheMode(true|false). All read sites
     // in the lib reference this name; swapping the binding swaps the
     // physics across the whole engine.
@@ -1683,6 +1845,15 @@ function initGpuSim(gl, GW, GH) {
     // staining (1/staining, capped at 1) — set it to decouple "flows
     // freely while wet" from "stays put once dry".
     function _normalizePigment(spec, idx) {
+      // v2.5 — a bare string is a pigment-library slug or display name:
+      // palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']).
+      if (typeof spec === "string") {
+        try {
+          spec = _libraryPigment(spec);
+        } catch (e) {
+          throw new Error("pigments(): entry " + idx + ": " + e.message);
+        }
+      }
       if (!spec || typeof spec !== "object")
         throw new Error("pigments(): entry " + idx + " must be an object");
       const gran = spec.granulation == null ? 0.3 : +spec.granulation;
@@ -1695,6 +1866,7 @@ function initGpuSim(gl, GW, GH) {
       }
       return {
         name: spec.name || ("Custom " + idx),
+        slug: spec.slug || null, // v2.5 — set when drawn from PIGMENT_LIBRARY
         color: spec.color || null,
         K: [K[0], K[1], K[2]],
         S: [S[0], S[1], S[2]],
@@ -14251,6 +14423,40 @@ function _ensureTextureNoise(mode) {
         return api;
       },
 
+      // v2.5 — KM-render one pigment to a flat '#rrggbb' color: the real
+      // kmReflect() per channel, a saturated dried layer (thickness 1.0 —
+      // the KM-at-x=1.0-over-white precedent _colorToPigment documents)
+      // over the current paper base by default. Accepts a library slug /
+      // display name, or any PigmentSpec (explicit K/S or {color}).
+      // opts: { thickness?: number ≥ 0, background?: '#hex'|css }.
+      // This is the swatch-color primitive for host UIs that need all
+      // library pigments at once (buildPigmentSwatches only renders the
+      // active 3): wc.pigmentLibrary().map(p => wc.pigmentColor(p.slug)).
+      pigmentColor(pigment, opts) {
+        let rec;
+        if (typeof pigment === "string") rec = _libraryPigment(pigment);
+        else rec = _normalizePigment(pigment, 0);
+        const thickness =
+          opts && opts.thickness != null ? Math.max(0, +opts.thickness) : 1.0;
+        let bg = [PAPER_R_BASE, PAPER_G_BASE, PAPER_B_BASE];
+        if (opts && opts.background != null) {
+          const rgb = _parseColorToRGB(opts.background);
+          if (!rgb)
+            throw new Error(
+              "pigmentColor(): invalid background color " +
+              JSON.stringify(opts.background),
+            );
+          bg = rgb;
+        }
+        let out = "#";
+        for (let c = 0; c < 3; c++) {
+          const R = kmReflect(rec.K[c], rec.S[c], thickness, bg[c]);
+          const v = Math.max(0, Math.min(255, Math.round(R * 255)));
+          out += (v < 16 ? "0" : "") + v.toString(16);
+        }
+        return out;
+      },
+
       // v2 — Paper color (RGB in 0..1 floats). Changes the substrate that
       // Kubelka-Munk renders against. Re-renders the canvas immediately so
       // the change is visible without waiting for the next sim step.
@@ -15095,10 +15301,14 @@ function _ensureTextureNoise(mode) {
       // current resolved records. The 3-channel simulation is unchanged —
       // indices 0/1/2 (and the names 'rose'/'yellow'/'blue') now map to your
       // inks. Not a per-frame call: it forces a full recomposite.
+      // v2.5 — entries may also be bare strings: slugs or display names
+      // from the built-in PIGMENT_LIBRARY (Curtis et al. 1997 Figure 5) —
+      // palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']).
+      // Strings and spec objects mix freely; see pigmentLibrary().
       palette(list) {
         if (list === undefined) {
           return (_customPigments || PIGMENTS).map((p) => ({
-            name: p.name, color: p.color || null,
+            name: p.name, slug: p.slug || null, color: p.color || null,
             K: p.K.slice(), S: p.S.slice(),
             density: p.density, staining: p.staining, granulation: p.granulation,
             liftability: p.liftability == null ? null : p.liftability,
@@ -15121,6 +15331,14 @@ function _ensureTextureNoise(mode) {
         // new pigment appearance without needing to know about palette().
         targetEl.dispatchEvent(new CustomEvent("pigmentchange", { detail: { index: currentPigment, palette: true } }));
         return this;
+      },
+      // v2.5 — the built-in named pigment library: all 12 measured
+      // watercolor formulae of Curtis et al. (1997) Figure 5, as
+      // { slug, name, K, S, density, staining, granulation } records.
+      // Read-only: returns fresh deep copies on every call. Load any 3
+      // via palette() using the slugs (or display names) directly.
+      pigmentLibrary() {
+        return PIGMENT_LIBRARY.map((p) => _libraryPigment(p.slug));
       },
 
       // v2.4 — layering(mode?) — 'mixed' (default: one deposit buffer,
@@ -16557,15 +16775,17 @@ function _ensureTextureNoise(mode) {
     },
     // v1.4 — the 109-method surface, tiered. Start at core; everything in
     // tuning has a sensible default; debug is for diagnosing, not composing.
-    // v2.0.0 — COMPLETE (§4): all instance members (118 at 2.0; 120 since
-    // 2.4's layering + reactivation + runs; 122 since 2.5's scrub +
-    // wetStain), exactly once each,
+    // v2.0.0 — COMPLETE (§4): all instance members (118 at 2.0; 123 since
+    // 2.4's layering + reactivation + runs + scrub + wetStain; 125 since
+    // 2.5's pigment library — the count the api-surface test enforces),
+    // exactly once each,
     // enforced by the api-surface test. destroy and exportImage moved out
     // of debug (they're core lifecycle, not diagnostics).
     tiers: {
       core: ["target", "canvas", "grid", "paint", "stroke", "line", "penUp",
         "stir", "rewet", "dry", "lift", "blot", "flood", "pour", "endPour",
         "splash", "splashPresets", "pigment", "pigments", "palette",
+        "pigmentLibrary", "pigmentColor",
         "brushMode", "brushSize", "pressure", "paperColor",
         "mask", "unmask", "maskPath", "maskImage", "maskInvert", "maskTint",
         "removeMask", "reset", "clearPaint", "sample", "coverage", "state",
