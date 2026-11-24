@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — the v2 playground</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1320px; margin:0 auto; }
+  #side{ width:316px; flex:0 0 316px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  a.pill{ text-decoration:none; display:inline-block; }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  .dot{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px;
+    vertical-align:-1px; border:1px solid rgba(255,255,255,.15); }
+  .chips{ display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; }
+  .chip{ width:20px; height:20px; border-radius:5px; border:1px solid var(--line); cursor:pointer; padding:0; }
+  .chip:hover{ border-color:var(--accent); }
+  #main{ flex:1; min-width:0; }
+  .stage{ width:100%; aspect-ratio:3/2; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:36px; word-break:break-word; white-space:pre-wrap; }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>The v2 playground — <code class="api">channels()</code>: <span id="chCount">3</span></h1>
+    <p class="sub">Everything the 2.4–2.6 engine does, on one sheet: N pigment channels from the Curtis library, glaze layering with pigment permanence, runs under gravity, droplet beading, the lift-off gather, and the three save formats. Every control is labelled with the call it makes.</p>
+
+    <div class="grp">
+      <div class="lab">Palette — <code class="api">palette([…])</code> sets the channel count</div>
+      <div class="row">
+        <button class="pill preset" data-pal="null">stock 3</button>
+        <button class="pill preset" data-pal='["quinacridone-rose","hansa-yellow","cerulean-blue"]'>paper classic</button>
+        <button class="pill preset" data-pal='["french-ultramarine","burnt-umber","hansa-yellow"]'>earth</button>
+        <button class="pill" id="loadAll">all 12</button>
+        <button class="pill" id="dropLast">− last channel</button>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="mini">Click a library chip to <em>add</em> that pigment as a new channel — <code class="api">palette([…palette(), slug])</code>. Shrinking drops that channel's paint (the engine warns in the console). All 12 at once mix as twelve real Kubelka-Munk channels in one wash; the GPU paths decline ≠3 and the CPU carries it.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Brush — <code class="api">stroke(nx, ny, { pigment })</code> · <code class="api">brushSize(f)</code></div>
+      <div class="row" id="brushes"></div>
+      <input type="range" id="size" min="0.01" max="0.08" step="0.005" value="0.03">
+      <div class="mini" id="sizeReadout">brushSize(0.03)</div>
+      <div class="mini"><code class="api">rainbow</code> cycles through every loaded channel; <code class="api">water</code> scrubs (in glaze mode it lifts dried paint pass by pass); <code class="api">lift</code> blots paint off.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Layering — <code class="api">layering('mixed' | 'glaze')</code></div>
+      <div class="row">
+        <button class="pill on" data-layer="mixed">mixed</button>
+        <button class="pill" data-layer="glaze">glaze</button>
+      </div>
+      <input type="range" id="react" min="0" max="0.5" step="0.01" value="0.05">
+      <div class="mini" id="reactReadout">reactivation(0.05)</div>
+      <input type="range" id="scrub" min="0" max="1" step="0.01" value="0.3">
+      <div class="mini" id="scrubReadout">scrub(0.30)</div>
+      <input type="range" id="stain" min="0" max="1" step="0.01" value="0.25">
+      <div class="mini" id="stainReadout">wetStain(0.25)</div>
+      <div class="mini">Glaze keeps dried paint in its own bands: new washes glaze over it, releasing only <code class="api">reactivation</code> × liftability once per re-wetting; the loaded brush works it back in at <code class="api">scrub</code>; wet paint stains the fibres at <code class="api">wetStain</code>.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Water — <code class="api">runs(v)</code> · <code class="api">beading(x)</code> · <code class="api">liftBead(x)</code></div>
+      <div class="row">
+        <button class="pill" id="runsPill">runs: off</button>
+        <button class="pill on" data-grav="flat">flat</button>
+        <button class="pill" data-grav="down">down</button>
+        <button class="pill" data-grav="radial">radial</button>
+      </div>
+      <input type="range" id="grav" min="0" max="0.05" step="0.005" value="0.015">
+      <div class="mini" id="gravReadout">gravityStrength(0.015) — armed when tilted</div>
+      <input type="range" id="bead" min="0" max="1" step="0.05" value="0">
+      <div class="mini" id="beadReadout">beading(0)</div>
+      <input type="range" id="beadLead" min="0" max="5" step="0.1" value="1.6">
+      <div class="mini" id="beadLeadReadout">beadingLead(1.6)</div>
+      <input type="range" id="liftBead" min="0" max="1" step="0.05" value="0">
+      <div class="mini" id="liftBeadReadout">liftBead(0)</div>
+      <div class="mini">Tilt the sheet and loaded strokes drip (<code class="api">runs</code>); <code class="api">beading</code> pins a droplet's edge so it dries compact; <code class="api">liftBead</code> gathers pigment toward the point where the brush lifts off.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Drying — <code class="api">evaporation(mult)</code> · <code class="api">dry()</code></div>
+      <input type="range" id="evap" min="1" max="30" step="0.5" value="12">
+      <div class="mini" id="evapReadout">evaporation(12)</div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="dryNow">dry()</button>
+        <button class="pill" id="clear">clearPaint()</button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Snapshot — <code class="api">saveState()</code> / <code class="api">loadState(s)</code></div>
+      <div class="row">
+        <button class="pill" id="snap">Save</button>
+        <button class="pill" id="restore" disabled>Restore</button>
+      </div>
+      <div class="mini" id="snapReadout">3-channel paintings save as <code class="api">"washes-state@1"</code> (or <code class="api">@2</code> in glaze); N-channel paintings as <code class="api">@3</code>, palette included.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Variations</div>
+      <div class="row">
+        <a class="pill" href="pigment-library.html">The pigment library →</a>
+        <a class="pill" href="glaze.html">Glazing, side by side →</a>
+      </div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div class="stage" id="stage"></div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const status = (m) => { $('status').textContent = m; };
+  const PAPER = '#fdf3ee';
+
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1 });
+  wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03).evaporation(12);
+  wc.dry(); // a fresh sheet starts damp; runs/beading want a dry start
+
+  const lib = wc.pigmentLibrary();
+
+  // ---- palette: presets + add-a-channel chips ----
+  function echoPalette(list) {
+    status('palette(' + (list === null ? 'null' :
+      JSON.stringify(list).replace(/"/g, "'").replace(/,/g, ', ')) + ')  // channels() → ' + wc.channels());
+  }
+  function refreshPalette() {
+    $('chCount').textContent = wc.channels();
+    drawBrushes();
+  }
+  document.querySelectorAll('.preset').forEach((el) =>
+    el.addEventListener('click', () => {
+      const pal = el.dataset.pal === 'null' ? null : JSON.parse(el.dataset.pal);
+      wc.palette(pal);
+      echoPalette(pal);
+      refreshPalette();
+    }));
+  $('loadAll').addEventListener('click', () => {
+    const all = lib.map((p) => p.slug);
+    wc.palette(all);
+    echoPalette(all);
+    refreshPalette();
+  });
+  $('dropLast').addEventListener('click', () => {
+    const pal = wc.palette();
+    if (pal.length <= 1) { status('// at least one channel'); return; }
+    wc.palette(pal.slice(0, -1));
+    status('palette(palette().slice(0, -1))  // channels() → ' + wc.channels() +
+      ' — dropped paint warns in the console');
+    refreshPalette();
+  });
+  for (const p of lib) {
+    const chip = document.createElement('button');
+    chip.className = 'chip';
+    chip.title = p.name + ' — add as a new channel';
+    chip.style.background = wc.pigmentColor(p.slug, { background: PAPER });
+    chip.addEventListener('click', () => {
+      wc.palette([...wc.palette(), p.slug]);
+      status("palette([…palette(), '" + p.slug + "'])  // channels() → " + wc.channels());
+      refreshPalette();
+    });
+    $('chips').appendChild(chip);
+  }
+
+  // ---- brush pills: per channel + the named brushes ----
+  let pig = 0;
+  function drawBrushes() {
+    const pal = wc.palette();
+    if (typeof pig === 'number' && pig >= pal.length) pig = 0;
+    const box = $('brushes');
+    box.innerHTML = '';
+    const mk = (label, value, dotColor) => {
+      const el = document.createElement('button');
+      el.className = 'pill' + (pig === value ? ' on' : '');
+      el.innerHTML = (dotColor ? '<span class="dot" style="background:' + dotColor + '"></span>' : '') + label;
+      el.addEventListener('click', () => {
+        pig = value;
+        drawBrushes();
+        status('pigment ' + (typeof value === 'number' ? value + " ('" + pal[value].name + "')" : "'" + value + "'"));
+      });
+      box.appendChild(el);
+    };
+    pal.forEach((p, k) => mk(String(k), k, wc.pigmentColor(p.slug || p, { background: PAPER })));
+    mk('rainbow', 'rainbow', null);
+    mk('water', 'water', null);
+    mk('lift', 'lift', null);
+  }
+
+  // ---- sliders: one echoing wiring ----
+  function slider(id, readoutId, fmt, apply) {
+    const el = $(id);
+    const upd = () => {
+      const v = +el.value;
+      apply(v);
+      $(readoutId).textContent = fmt(v);
+      status(fmt(v));
+    };
+    el.addEventListener('input', upd);
+    return upd;
+  }
+  slider('size', 'sizeReadout', (v) => 'brushSize(' + v.toFixed(3) + ')', (v) => wc.brushSize(v));
+  slider('react', 'reactReadout', (v) => 'reactivation(' + v.toFixed(2) + ')', (v) => wc.reactivation(v));
+  slider('scrub', 'scrubReadout', (v) => 'scrub(' + v.toFixed(2) + ')', (v) => wc.scrub(v));
+  slider('stain', 'stainReadout', (v) => 'wetStain(' + v.toFixed(2) + ')', (v) => wc.wetStain(v));
+  slider('bead', 'beadReadout', (v) => 'beading(' + v.toFixed(2) + ')', (v) => wc.beading(v));
+  slider('beadLead', 'beadLeadReadout', (v) => 'beadingLead(' + v.toFixed(1) + ')', (v) => wc.beadingLead(v));
+  slider('liftBead', 'liftBeadReadout', (v) => 'liftBead(' + v.toFixed(2) + ')', (v) => wc.liftBead(v));
+  slider('evap', 'evapReadout', (v) => 'evaporation(' + v + ')', (v) => wc.evaporation(v));
+
+  // ---- layering ----
+  document.querySelectorAll('[data-layer]').forEach((el) =>
+    el.addEventListener('click', () => {
+      wc.layering(el.dataset.layer);
+      document.querySelectorAll('[data-layer]').forEach((e2) =>
+        e2.classList.toggle('on', e2 === el));
+      status("layering('" + el.dataset.layer + "')");
+    }));
+
+  // ---- water: runs + gravity ----
+  let gravDir = 'flat';
+  function applyGravity() {
+    const s = +$('grav').value;
+    if (gravDir === 'flat' || s === 0) {
+      wc.gravityStrength(0).edgeMode('closed');
+      status("gravityStrength(0).edgeMode('closed')");
+    } else {
+      wc.edgeMode('closed-gravity').gravityDirection(gravDir).gravityStrength(s);
+      status("edgeMode('closed-gravity').gravityDirection('" + gravDir + "').gravityStrength(" + s + ')');
+    }
+    $('gravReadout').textContent = 'gravityStrength(' + s + ')' + (gravDir === 'flat' ? ' — armed when tilted' : '');
+  }
+  document.querySelectorAll('[data-grav]').forEach((el) =>
+    el.addEventListener('click', () => {
+      gravDir = el.dataset.grav;
+      document.querySelectorAll('[data-grav]').forEach((e2) =>
+        e2.classList.toggle('on', e2 === el));
+      applyGravity();
+    }));
+  $('grav').addEventListener('input', applyGravity);
+  $('runsPill').addEventListener('click', () => {
+    const next = !wc.runs();
+    wc.runs(next);
+    $('runsPill').textContent = 'runs: ' + (next ? 'on' : 'off');
+    $('runsPill').classList.toggle('on', next);
+    status('runs(' + next + ')' + (next && gravDir === 'flat' ? '  // tilt the sheet to see drips' : ''));
+  });
+
+  // ---- drying + housekeeping ----
+  $('dryNow').addEventListener('click', () => { wc.dry(); status('dry()'); });
+  $('clear').addEventListener('click', () => { wc.clearPaint(); status('clearPaint()'); });
+
+  // ---- snapshot ----
+  let saved = null;
+  $('snap').addEventListener('click', () => {
+    saved = wc.saveState();
+    $('restore').disabled = false;
+    const extra = saved.format === 'washes-state@3'
+      ? ' · channels ' + saved.channels + ' · palette rides along' : '';
+    $('snapReadout').innerHTML = 'saved as <code class="api">"' + saved.format + '"</code>' + extra;
+    status("saveState() → '" + saved.format + "'" + extra);
+  });
+  $('restore').addEventListener('click', () => {
+    if (!saved) return;
+    wc.loadState(saved);
+    refreshPalette();
+    status("loadState(snapshot)  // '" + saved.format + "' restored" +
+      (saved.format === 'washes-state@3' ? ', channels() → ' + wc.channels() : ''));
+  });
+
+  // ---- pointer strokes ----
+  const host = $('stage');
+  let drag = false;
+  const locate = (e) => {
+    const r = host.getBoundingClientRect();
+    return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+  };
+  const dab = (p) => wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
+  host.addEventListener('pointerdown', (e) => {
+    drag = true;
+    if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
+    wc.penUp();
+    const p = locate(e);
+    dab(p);
+    status('stroke(' + p.nx.toFixed(2) + ', ' + p.ny.toFixed(2) + ', { pigment: ' +
+      (typeof pig === 'number' ? pig : "'" + pig + "'") + ' })');
+  });
+  host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e)); });
+  const end = () => { if (drag) wc.penUp(); drag = false; };
+  host.addEventListener('pointerup', end);
+  host.addEventListener('pointerleave', end);
+  host.addEventListener('pointercancel', end);
+
+  drawBrushes();
+  status('ready — ' + lib.length + ' library pigments · channels() → ' + wc.channels() +
+    "  // try 'all 12', glaze, runs + down, beading(0.8)");
+})();
+</script>
+</body>
+</html>
