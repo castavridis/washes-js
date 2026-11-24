@@ -7484,7 +7484,10 @@ function createSimCore(env) {
         updateRainbowWeights(performance.now());
         applyStamp({
           kind: "rainbow", cx: gx, cy: gy, radius: gridRadius, strength,
-          weights: [rainbowW[0], rainbowW[1], rainbowW[2]],
+          // v2.6.1 — length-CH copy. The literal [w0, w1, w2] survived the
+          // N-channel lift: at CH > 3 the core read weights[3..] as
+          // undefined, NaN-poisoned g[3..], and NaN renders black.
+          weights: Array.from(rainbowW),
           depositMult: paintLoadMult,
           wetGain: 0.45 * waterLoadMult,
           presGain: 0.18 * waterLoadMult,
@@ -12165,9 +12168,6 @@ function _ensureTextureNoise(mode) {
         sc.height = 56;
         const sctx = sc.getContext("2d");
         const sd = sctx.createImageData(56, 56);
-        const P0 = PIGMENTS[0],
-          P1 = PIGMENTS[1],
-          P2 = PIGMENTS[2];
         for (let y = 0; y < 56; y++) {
           for (let x = 0; x < 56; x++) {
             const dx = x - 28,
@@ -12181,29 +12181,31 @@ function _ensureTextureNoise(mode) {
               sd.data[j + 3] = 0;
               continue;
             }
-            // Map x position to first 2/3 of the rainbow cycle so we get
-            // rose → yellow → blue across the swatch width. Three weights
-            // computed inline with the same shape as updateRainbowWeights
-            // but parameterized by x instead of time.
+            // v2.6.1 — sweep every channel hand-off across the swatch
+            // width (the wrap back to channel 0 is not drawn). At any x,
+            // at most two adjacent channels have weight, so interpolate
+            // between that pair directly; at CH === 3 this reproduces the
+            // old rose → yellow → blue sweep bitwise, and it no longer
+            // crashes at CH < 3 or ignores channels past 2.
             const frac = x / 55; // 0..1 across width
-            let w0, w1, w2;
-            if (frac < 0.5) {
-              const f = frac / 0.5;
-              w0 = 1 - f;
-              w1 = f;
-              w2 = 0;
+            let Pa, Pb, f;
+            if (CH === 1) {
+              Pa = PIGMENTS[0]; Pb = PIGMENTS[0]; f = 0;
             } else {
-              const f = (frac - 0.5) / 0.5;
-              w0 = 0;
-              w1 = 1 - f;
-              w2 = f;
+              const pos = frac * (CH - 1);
+              let seg = Math.floor(pos);
+              if (seg > CH - 2) seg = CH - 2;
+              f = pos - seg;
+              Pa = PIGMENTS[seg];
+              Pb = PIGMENTS[seg + 1];
             }
-            const Kr = P0.K[0] * w0 + P1.K[0] * w1 + P2.K[0] * w2;
-            const Kg = P0.K[1] * w0 + P1.K[1] * w1 + P2.K[1] * w2;
-            const Kb = P0.K[2] * w0 + P1.K[2] * w1 + P2.K[2] * w2;
-            const Sr = P0.S[0] * w0 + P1.S[0] * w1 + P2.S[0] * w2;
-            const Sg = P0.S[1] * w0 + P1.S[1] * w1 + P2.S[1] * w2;
-            const Sb = P0.S[2] * w0 + P1.S[2] * w1 + P2.S[2] * w2;
+            const w0 = 1 - f;
+            const Kr = Pa.K[0] * w0 + Pb.K[0] * f;
+            const Kg = Pa.K[1] * w0 + Pb.K[1] * f;
+            const Kb = Pa.K[2] * w0 + Pb.K[2] * f;
+            const Sr = Pa.S[0] * w0 + Pb.S[0] * f;
+            const Sg = Pa.S[1] * w0 + Pb.S[1] * f;
+            const Sb = Pa.S[2] * w0 + Pb.S[2] * f;
             // Slight thickness variation by y for an organic swatch feel,
             // matching the speckle treatment of the pigment swatches.
             const thickness = 0.55 + 0.4 * smoothNoise(x * 0.3, y * 0.3);

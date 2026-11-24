@@ -29,6 +29,16 @@ and state memory is ≈ 12 B/cell/channel (+ 8 in glaze mode, + 4 with
 fade) — a 12-pigment glaze+fade sheet at the default grid ≈ 155 MB vs
 ≈ 39 MB at 3.
 
+### Fixed (post-merge)
+
+- **Rainbow brush at > 3 channels painted black**: the CPU rainbow stamp
+  still carried a literal `[w0, w1, w2]`, so the core read `weights[3..]`
+  as `undefined` and NaN-poisoned the extra channels (NaN renders black).
+  The stamp now carries a length-CH copy, and the pigment-panel rainbow
+  swatch sweeps every channel hand-off (it also no longer crashes at
+  fewer than 3). Regression-tested by painting the full rainbow cycle at
+  CH=5 and demanding finite paint in every channel.
+
 ### Added
 
 - `palette(list)` with any length ≥ 1 — grow appends empty channels

@@ -183,8 +183,36 @@ ok('pigments()/pigment(v)/sample/density/palettechange follow CH; index-3 alias 
   }
   assert.equal(seen.size, 4, 'CH=4 cycle visits all four stops');
   w4.destroy();
+
+  // v2.6.1 regression — PAINTING with the rainbow brush at CH > 3. The
+  // stamp used to carry a literal [w0, w1, w2]: the core read weights[3..]
+  // as undefined, NaN-poisoned g[3..], and every touched cell rendered
+  // black. Paint across the whole cycle and demand finite, positive paint.
+  const w5 = headless({ pigments: slugs.slice(0, 5) });
+  w5.dry();
+  for (let t = 0; t < 5 * 750; t += 250) {
+    globalThis.performance.now = () => t;
+    w5.grid.paint(20 + (t / 250) * 8, 30, 6, 'rainbow', 0.8);
+  }
+  let rainbowTotal = 0, touched = 0;
+  for (let x = 10; x < 150; x += 2) {
+    const chans = w5.grid.sample(x, 30).channels;
+    for (const v of chans) {
+      assert.ok(Number.isFinite(v), `rainbow paint stays finite (x=${x})`);
+      assert.ok(v >= 0, 'no negative pigment');
+      rainbowTotal += v;
+    }
+    if (chans.some((v) => v > 0)) touched++;
+  }
+  assert.ok(rainbowTotal > 0 && touched > 5, 'rainbow deposits real paint at CH=5');
+  const hit = new Set();
+  for (let x = 10; x < 150; x += 2) {
+    w5.grid.sample(x, 30).channels.forEach((v, k) => { if (v > 0.01) hit.add(k); });
+  }
+  assert.ok(hit.size >= 4, `the cycle reached most channels (got ${[...hit].join(',')})`);
+  w5.destroy();
 }
-ok('rainbow: CH=3 bit-matches the legacy 3-segment cycle; CH=4 visits all stops');
+ok('rainbow: CH=3 bit-matches the legacy cycle; CH=4 visits all stops; CH=5 painting is finite (NaN regression)');
 
 // ── 5. GPU gates + fetch-before-realloc ──────────────────────────────
 {
