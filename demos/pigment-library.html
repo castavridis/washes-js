@@ -52,20 +52,21 @@
 <div id="app">
   <aside id="side">
     <h1>Pigment library — <code class="api">pigmentLibrary()</code></h1>
-    <p class="sub">All 12 measured watercolor formulae of Curtis&nbsp;et&nbsp;al. (1997), Figure&nbsp;5 — real Kubelka-Munk absorption/scattering per channel plus density&nbsp;ρ, staining&nbsp;ω and granulation&nbsp;γ. The sim paints with 3 pigments at a time: click swatches to fill the three slots, then load them. Every control is labelled with the call it makes.</p>
+    <p class="sub">All 12 measured watercolor formulae of Curtis&nbsp;et&nbsp;al. (1997), Figure&nbsp;5 — real Kubelka-Munk absorption/scattering per channel plus density&nbsp;ρ, staining&nbsp;ω and granulation&nbsp;γ. v2.6: the palette's <em>length</em> sets the simultaneous channel count — add slots, or load all 12 at once (the engine simulates every channel; GPU paths decline ≠3 and the CPU carries it). Every control is labelled with the call it makes.</p>
 
     <div class="grp">
-      <div class="lab">Palette slots — <code class="api">palette([a, b, c])</code></div>
-      <div class="row" id="slots">
-        <button class="pill on" data-slot="0">0 · —</button>
-        <button class="pill" data-slot="1">1 · —</button>
-        <button class="pill" data-slot="2">2 · —</button>
+      <div class="lab">Palette slots — <code class="api">palette([…])</code> · <code class="api">channels()</code>: <span id="chCount">3</span></div>
+      <div class="row" id="slots"></div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="addSlot">+ slot</button>
+        <button class="pill" id="dropSlot">− slot</button>
       </div>
       <div class="row" style="margin-top:8px;">
         <button class="pill" id="load">palette([…])</button>
+        <button class="pill" id="loadAll">load all 12</button>
         <button class="pill" id="restore">palette(null)</button>
       </div>
-      <div class="mini">Slots take library <em>slugs</em> — strings resolve straight in <code class="api">palette()</code>. The armed slot (outlined) receives the next swatch click, then arming moves on. <code class="api">palette(null)</code> restores the stock trio (whose cerulean deviates from the paper's ω/γ on purpose — the library's is authentic).</div>
+      <div class="mini">Slots take library <em>slugs</em> — strings resolve straight in <code class="api">palette()</code>, and the list's length IS the channel count. The armed slot (outlined) receives the next swatch click. Shrinking drops the removed channels' paint (the engine warns in the console). <code class="api">palette(null)</code> restores the stock trio.</div>
     </div>
 
     <div class="grp">
@@ -80,12 +81,7 @@
 
     <div class="grp">
       <div class="lab">Brush — <code class="api">stroke(nx, ny, { pigment })</code></div>
-      <div class="row" id="brushes">
-        <button class="pill on" data-pig="0">0</button>
-        <button class="pill" data-pig="1">1</button>
-        <button class="pill" data-pig="2">2</button>
-        <button class="pill" data-pig="water">water</button>
-      </div>
+      <div class="row" id="brushes"></div>
       <div class="mini">Paint on the sheet to feel the loaded pigments: ω&nbsp;≥&nbsp;3 stains (resists the <code class="api">water</code> brush once dry-ish), γ&nbsp;near&nbsp;1 granulates into the paper tooth, high ρ settles fast. Interference Lilac scatters more than it absorbs — try it over a dark <code class="api">paperColor()</code>.</div>
     </div>
 
@@ -154,26 +150,42 @@
     $('grid').appendChild(card);
   }
 
-  // ---- the three palette slots ----
-  const slots = [null, null, null];
+  // ---- the palette slots (dynamic — the list's length sets channels()) ----
+  let slots = [null, null, null];
   let armed = 0;
-  const slotEls = Array.from($('slots').querySelectorAll('[data-slot]'));
   function drawSlots() {
-    slotEls.forEach((el, i) => {
-      const s = slots[i];
-      el.classList.toggle('on', i === armed);
+    const box = $('slots');
+    box.innerHTML = '';
+    slots.forEach((s, i) => {
+      const el = document.createElement('button');
+      el.className = 'pill' + (i === armed ? ' on' : '');
       el.innerHTML = s
         ? i + ' · <span class="dot" style="background:' + wc.pigmentColor(s, { background: PAPER }) + '"></span>' + s
         : i + ' · —';
+      el.addEventListener('click', () => { armed = i; drawSlots(); });
+      box.appendChild(el);
     });
+    $('chCount').textContent = wc.channels();
     const loaded = wc.palette().map((p) => p.slug);
     cards.forEach((card, slug) => card.classList.toggle('inpal', loaded.includes(slug)));
   }
-  slotEls.forEach((el) => el.addEventListener('click', () => { armed = +el.dataset.slot; drawSlots(); }));
+  $('addSlot').addEventListener('click', () => {
+    slots.push(null);
+    armed = slots.length - 1;
+    status('// ' + slots.length + ' slots — fill and load');
+    drawSlots();
+  });
+  $('dropSlot').addEventListener('click', () => {
+    if (slots.length <= 1) { status('// at least one slot'); return; }
+    slots.pop();
+    if (armed >= slots.length) armed = slots.length - 1;
+    status('// ' + slots.length + ' slots');
+    drawSlots();
+  });
   function assign(slug) {
     slots[armed] = slug;
     status("// slot " + armed + " ← '" + slug + "'");
-    armed = (armed + 1) % 3;
+    armed = (armed + 1) % slots.length;
     drawSlots();
   }
 
@@ -182,18 +194,23 @@
   }
   function loadSlots(list) {
     wc.palette(list);
-    list.forEach((s, i) => { slots[i] = typeof s === 'string' ? s : null; });
+    slots = list.map((s) => (typeof s === 'string' ? s : null));
+    if (armed >= slots.length) armed = 0;
     echoPalette(list);
     drawBrushes();
     drawSlots();
   }
   $('load').addEventListener('click', () => {
-    if (slots.some((s) => !s)) { status('// fill all three slots first (click swatches)'); return; }
+    if (slots.some((s) => !s)) { status('// fill every slot first (click swatches, or − slot)'); return; }
     loadSlots(slots.slice());
+  });
+  $('loadAll').addEventListener('click', () => {
+    loadSlots(lib.map((p) => p.slug));
   });
   $('restore').addEventListener('click', () => {
     wc.palette(null);
-    slots.fill(null);
+    slots = [null, null, null];
+    armed = 0;
     status('palette(null) — stock pigments restored');
     drawBrushes();
     drawSlots();
@@ -201,22 +218,31 @@
   document.querySelectorAll('.preset').forEach((el) =>
     el.addEventListener('click', () => loadSlots(JSON.parse(el.dataset.pal))));
 
-  // ---- brush pills: labels follow the loaded palette ----
+  // ---- brush pills: one per loaded channel, regenerated on palette loads ----
   let pig = 0;
-  const brushEls = Array.from($('brushes').querySelectorAll('[data-pig]'));
   function drawBrushes() {
     const pal = wc.palette();
-    brushEls.forEach((el) => {
-      const v = el.dataset.pig;
-      if (v !== 'water') el.textContent = v + ' · ' + pal[+v].name;
-      el.classList.toggle('on', String(pig) === v);
+    if (typeof pig === 'number' && pig >= pal.length) pig = 0;
+    const box = $('brushes');
+    box.innerHTML = '';
+    pal.forEach((p, k) => {
+      const el = document.createElement('button');
+      el.className = 'pill' + (pig === k ? ' on' : '');
+      el.innerHTML = '<span class="dot" style="background:' +
+        wc.pigmentColor(p.slug || p, { background: PAPER }) + '"></span>' + k + ' · ' + p.name;
+      el.addEventListener('click', () => {
+        pig = k;
+        drawBrushes();
+        status('pigment ' + k + " ('" + p.name + "')");
+      });
+      box.appendChild(el);
     });
+    const w = document.createElement('button');
+    w.className = 'pill' + (pig === 'water' ? ' on' : '');
+    w.textContent = 'water';
+    w.addEventListener('click', () => { pig = 'water'; drawBrushes(); status("pigment 'water'"); });
+    box.appendChild(w);
   }
-  brushEls.forEach((el) => el.addEventListener('click', () => {
-    pig = el.dataset.pig === 'water' ? 'water' : +el.dataset.pig;
-    drawBrushes();
-    status("pigment " + (pig === 'water' ? "'water'" : pig + " ('" + wc.palette()[pig].name + "')"));
-  }));
 
   // ---- housekeeping ----
   $('dryNow').addEventListener('click', () => { wc.dry(); status('dry()'); });

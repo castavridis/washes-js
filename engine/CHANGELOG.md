@@ -2,6 +2,71 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
+## [2.6.0] — Unreleased
+
+**N simultaneous pigment channels: `palette()` length sets the count.**
+The sim was hard-wired to exactly 3 pigment channels — a literal `3`
+(usually hand-unrolled `g0/g1/g2`) through the core, codec, worker,
+render, brushes and types. Now `palette(list)` accepts any length ≥ 1:
+the list IS the channel roster, so `palette(pigmentLibrary().map(p =>
+p.slug))` paints with all 12 Curtis pigments mixing in one wash.
+
+Why trust it. The defaults are bit-exact by construction: the five
+per-cell-per-frame hot bodies (transfer, glaze transfer, semi-Lagrangian
+advect, pigment diffusion, evaporate) and the render loop keep their
+original unrolled 3-channel code verbatim behind `CH === 3`, with generic
+`k < CH` loops beside them — and a test-only `forceGenericCh` binding
+proves the generic branches reproduce the frozen paths **bitwise** over
+stamps, runs, beading and a glaze dry-down. Every equivalence and render
+golden is unchanged. The GPU sim and WebGL render are still 3-channel:
+at any other count they decline with a warning and the CPU paths carry
+the sim (the `runs: true` rule), now without the stale-texture composite
+bug (`useGpuSimComposite` checked only the handle) and the per-frame
+`_buildGpuSimParams` crash-at-fewer/truncate-at-more latent bugs.
+
+Costs, stated plainly: per-cell sim work is linear in the channel count,
+and state memory is ≈ 12 B/cell/channel (+ 8 in glaze mode, + 4 with
+fade) — a 12-pigment glaze+fade sheet at the default grid ≈ 155 MB vs
+≈ 39 MB at 3.
+
+### Added
+
+- `palette(list)` with any length ≥ 1 — grow appends empty channels
+  (paint intact); shrink drops the removed channels' paint with a warning
+  naming the mass; both leave the GPU paths fetch-first. `palette(null)`
+  restores the stock 3. `palettechange` detail gains `channels`.
+- `channels()` — the live channel count (member 129, api-surface enforced).
+- `create({ pigments })` takes any length ≥ 1, resolved before the state
+  arrays are sized — **fixes the crash** on fewer than 3 entries.
+- `pigment(v)` validates channel indices (RangeError naming the count) —
+  **fixes** `pigment(3)` crashing the CPU path / painting rainbow on GPU.
+  The v1 index-3 → rainbow alias now applies only at 3 channels.
+- `sample()` gains `channels: number[]` (all channels; `r/g/b` keep
+  naming slots 0–2); `density`/`coverage` normalize by the live count.
+- `pigments()` lists every channel + the named brushes; the rainbow brush
+  cycles all channels (bitwise-identical cycle at 3); preset animations
+  and washes follow the channel count.
+- **`"washes-state@3"`**: N-channel snapshots carry the channel count,
+  planar pigment/deposit planes, mask and re-wet-arm planes, and the
+  resolved palette records. `loadState` accepts `@1/@2/@3`, resizing the
+  instance as needed; 3-channel paintings keep writing `@1/@2`
+  byte-identically.
+- Worker backend and state codec speak the N-channel planar layout
+  (worker bit-exact against the in-process core at N=5, glaze included).
+- `demos/pigment-library.html`: dynamic palette slots, a "load all 12"
+  pill, per-channel brush pills.
+- Tests: `tests/n-channels.test.mjs` (10 sections: smoke N=1..12, resize
+  semantics, API shapes, rainbow, gates + fetch-before-realloc, @3
+  round-trips, worker parity, the forceGenericCh bitwise proof, perf
+  smoke), wired into `prepublishOnly` and CI; CI also gains the
+  previously-missing liftbead/beading/pigment-library steps.
+- Types: `PigmentIndex` widens to `number`, `WashesStateSnapshotN`,
+  `SampleResult.channels`, `channels()`; `pigments()` return type fixed.
+
+Named follow-up: **gpu-sim N-channel blocks** — tile channels into
+⌈CH/3⌉ RGB texture blocks so block 0 stays byte-identical at 3; glaze's
+cross-channel sums via a reduce pre-pass; per-pass texture binding.
+
 ## [2.5.0] — Unreleased
 
 **A named pigment library: all 12 measured formulae of Curtis et al. (1997) Figure 5.**

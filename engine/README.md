@@ -20,7 +20,8 @@ wc.splash([{ x: 0.5, y: 0.5, velocity: 40 }], 'deluge');  // normalized coords (
 
 - Physics-based watercolor simulation running at 60fps in the browser
 - Three pigments (quinacridone rose, hansa yellow, cerulean blue) composited via Kubelka–Munk
-- A built-in library of all 12 measured pigment formulae from the paper's Figure 5 — load any three by name via `palette()`
+- A built-in library of all 12 measured pigment formulae from the paper's Figure 5, loadable by name via `palette()`
+- N simultaneous pigment channels (v2.6): the palette's length sets the channel count — paint with 2 pigments or all 12 at once
 - Brushes, splashes, lifts, masks, deluges, SVG tracing, image painting, text painting
 - Configurable paper texture, edge darkening, granulation, evaporation
 - Optional open-edge boundary modes (paint can fall off the page)
@@ -42,6 +43,25 @@ wc.palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']);
 wc.pigmentLibrary();                 // all 12 Curtis et al. Figure 5 records
 wc.pigmentColor('burnt-umber');      // KM-rendered '#rrggbb' swatch color
 ```
+
+### Paint with any number of pigments (v2.6)
+
+```js
+wc.palette(wc.pigmentLibrary().map(p => p.slug));  // all 12 at once
+wc.channels();                        // → 12
+wc.stroke(0.5, 0.5, { pigment: 7 }); // brush on channel 7
+wc.palette(null);                     // back to the stock 3
+```
+
+The palette's **length is the channel count**: growing appends empty
+channels (existing paint intact); shrinking drops the removed channels'
+paint with a console warning. Costs are linear per channel — per-cell sim
+work, and memory ≈ 12 B/cell/channel (+ 8 in glaze mode, + 4 with fade);
+a 12-pigment glaze sheet at the default ~540k cells holds ≈ 155 MB of
+state vs ≈ 39 MB at 3. The GPU sim and the WebGL render are 3-channel and
+decline other counts with a console warning (the sim stays correct on the
+CPU paths). `rose`/`yellow`/`blue` and the image/SVG color decompositions
+name slots 0–2, whatever pigments those slots hold.
 
 ### Animate an SVG drawing
 

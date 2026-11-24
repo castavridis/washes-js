@@ -262,6 +262,19 @@ const palSlug: string | null = wcGlaze.palette()[0].slug;
 const swatch: string = wcGlaze.pigmentColor('burnt-umber', { thickness: 1.2, background: '#ffffff' });
 const swatchDefault: string = wcGlaze.pigmentColor({ color: '#336699' });
 void libSlug; void libOmega; void palSlug; void swatch; void swatchDefault;
+// N channels (v2.6)
+wcGlaze.palette(['quinacridone-rose', 'hansa-yellow', 'cerulean-blue', 'burnt-umber', 'phthalo-green']);
+const chCount: number = wcGlaze.channels();
+const chTotals: number[] = wcGlaze.sample(0.5, 0.5).channels;
+const anyIdx: import('../src/washes').PigmentIndex = 7;
+const nSnap = wcGlaze.saveState();
+if (nSnap.format === 'washes-state@3') {
+  const nCh: number = nSnap.channels;
+  const nPal = nSnap.palette;
+  void nCh; void nPal;
+}
+wcGlaze.loadState(nSnap);
+void chCount; void chTotals; void anyIdx;
 const fixedMass: number = wcGlaze.perfMetrics().pigmentFixed;
 const glazeSnap = wcGlaze.saveState();
 if (glazeSnap.format === 'washes-state@2') {
