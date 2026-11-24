@@ -20,6 +20,8 @@ wc.splash([{ x: 0.5, y: 0.5, velocity: 40 }], 'deluge');  // normalized coords (
 
 - Physics-based watercolor simulation running at 60fps in the browser
 - Three pigments (quinacridone rose, hansa yellow, cerulean blue) composited via Kubelka–Munk
+- A built-in library of all 12 measured pigment formulae from the paper's Figure 5, loadable by name via `palette()`
+- N simultaneous pigment channels (v2.6): the palette's length sets the channel count — paint with 2 pigments or all 12 at once
 - Brushes, splashes, lifts, masks, deluges, SVG tracing, image painting, text painting
 - Configurable paper texture, edge darkening, granulation, evaporation
 - Optional open-edge boundary modes (paint can fall off the page)
@@ -33,6 +35,33 @@ wc.splash([{ x: 0.5, y: 0.5, velocity: 40 }], 'deluge');  // normalized coords (
 ```js
 wc.splash([{ x: 0.15, y: 0.15, velocity: 40 }], 'deluge');
 ```
+
+### Load a palette from the pigment library
+
+```js
+wc.palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']);
+wc.pigmentLibrary();                 // all 12 Curtis et al. Figure 5 records
+wc.pigmentColor('burnt-umber');      // KM-rendered '#rrggbb' swatch color
+```
+
+### Paint with any number of pigments (v2.6)
+
+```js
+wc.palette(wc.pigmentLibrary().map(p => p.slug));  // all 12 at once
+wc.channels();                        // → 12
+wc.stroke(0.5, 0.5, { pigment: 7 }); // brush on channel 7
+wc.palette(null);                     // back to the stock 3
+```
+
+The palette's **length is the channel count**: growing appends empty
+channels (existing paint intact); shrinking drops the removed channels'
+paint with a console warning. Costs are linear per channel — per-cell sim
+work, and memory ≈ 12 B/cell/channel (+ 8 in glaze mode, + 4 with fade);
+a 12-pigment glaze sheet at the default ~540k cells holds ≈ 155 MB of
+state vs ≈ 39 MB at 3. The GPU sim and the WebGL render are 3-channel and
+decline other counts with a console warning (the sim stays correct on the
+CPU paths). `rose`/`yellow`/`blue` and the image/SVG color decompositions
+name slots 0–2, whatever pigments those slots hold.
 
 ### Animate an SVG drawing
 
@@ -113,6 +142,6 @@ Built on the work of:
 - **Stam** — *Stable Fluids* (SIGGRAPH 1999). The semi-Lagrangian advection scheme.
 - **Foster & Metaxas** — *Realistic Animation of Liquids* (Graphical Models 1996). The shallow-water fluid step.
 - **Bridson** — *Fluid Simulation for Computer Graphics* (2nd ed., 2015). Reference for boundary conditions and divergence correction.
-- **Sochorová & Jamriška** — *Practical Pigment Mixing for Digital Painting* (Mixbox, SIGGRAPH Asia 2021). Sibling work in the same Kubelka–Munk lineage.
+- **Sochorová & Jamriška** — *Practical Pigment Mixing for Digital Painting* (Mixbox, SIGGRAPH Asia 2021). Sibling work in the same Kubelka–Munk lineage. Mixbox's own pigment data is CC BY-NC and is **not** included here; the pigment library ships the Curtis et al. Figure 5 values instead.
 
 The project was nerd-sniped into existence at the Recurse Center by Dan Knutson, Cyrene Zhang, and Kanad Gupta. Extended conversations with Evan Gedrich Pintado, Iris Fernandes Valdez, Lissa Hyacinth, and Jonathan King shaped its scope. See the in-app "Origin" section for the full story.

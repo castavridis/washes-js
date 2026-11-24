@@ -769,6 +769,19 @@ function buildRenderScenarios(Washes) {
         return wc;
       },
     },
+    {
+      // v2.5 — a palette loaded from the named pigment library by slug.
+      // APPEND-ONLY position: per-scenario seeds derive from the index,
+      // so inserting above this line would shift every later scenario.
+      name: 'library-palette-paint',
+      run() {
+        const wc = Washes.compat1(Washes.create(makeEl('div')), { warn: false });
+        wc.palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']);
+        for (let s = 0; s < 5; s++) wc.paintAt(300 + s * 6, 250 + s * 4, 12, s % 3, 0.8);
+        wc._debug_simStep(40);
+        return wc;
+      },
+    },
   ];
 }
 

@@ -46,13 +46,16 @@ let live = null;
 // splatter), uploaded via 'brushField' messages.
 const brushFields = Object.create(null);
 
-function makeFields(N) {
+// v2.6 — CH pigment channels (default 3; from init.channels or the
+// initial live.PIGMENTS length).
+function makeFields(N, CH) {
   const F = () => new Float32Array(N);
+  const planes = () => Array.from({ length: CH }, F);
   return {
     wet: F(), wet_tmp: F(), u: F(), v: F(), u_new: F(), v_new: F(),
     pressure: F(), paperH: F(), mask: F(),
     wetBlur: F(), wetBlurTmp: F(), wetBinary: F(), wetBlurLarge: F(),
-    g: [F(), F(), F()], d: [F(), F(), F()], g_tmp: [F(), F(), F()],
+    g: planes(), d: planes(), g_tmp: planes(),
   };
 }
 
@@ -64,9 +67,10 @@ function ensureGlazeFields(force) {
   if (!fields || fields.fb) return;
   if (!force && !(live && live.layering === 'glaze')) return;
   const N = dims.N;
+  const CH = fields.g.length;
   const F = () => new Float32Array(N);
-  fields.fb = [F(), F(), F()];
-  fields.ft = [F(), F(), F()];
+  fields.fb = Array.from({ length: CH }, F);
+  fields.ft = Array.from({ length: CH }, F);
   fields.fArm = new Uint8Array(N);
   if (core) core.refreshBindings();
 }
@@ -77,7 +81,10 @@ port.on((msg) => {
       dims = { GW: msg.GW, GH: msg.GH, N: msg.GW * msg.GH };
       bindConsts = msg.bindings;
       live = msg.live;
-      fields = makeFields(dims.N);
+      const ch = msg.channels !== undefined
+        ? msg.channels
+        : live && live.PIGMENTS ? live.PIGMENTS.length : 3;
+      fields = makeFields(dims.N, ch);
       core = createSimCore({
         bindings: () => ({ ...dims, ...bindConsts, ...fields }),
         live: () => live,
@@ -99,6 +106,12 @@ port.on((msg) => {
     }
     case 'live': {
       Object.assign(live, msg.live);
+      if (live.PIGMENTS && fields && live.PIGMENTS.length !== fields.g.length) {
+        port.post({ t: 'error', error: 'live PIGMENTS length ' + live.PIGMENTS.length +
+          ' does not match the worker\u2019s ' + fields.g.length +
+          ' channels \u2014 recreate the worker to change the channel count' });
+        break;
+      }
       ensureGlazeFields();
       break;
     }
@@ -148,7 +161,7 @@ port.on((msg) => {
       break;
     }
     case 'download': {
-      const s = packState(fields, allocState(dims.N, { glaze: !!fields.fb }));
+      const s = packState(fields, allocState(dims.N, { glaze: !!fields.fb, channels: fields.g.length }));
       port.post({ t: 'state', id: msg.id, state: s }, stateTransferList(s));
       break;
     }

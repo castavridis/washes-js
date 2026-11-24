@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — the pigment library</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1320px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  a.pill{ text-decoration:none; display:inline-block; }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  .dot{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px;
+    vertical-align:-1px; border:1px solid rgba(255,255,255,.15); }
+  #main{ flex:1; min-width:0; }
+  #grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(168px,1fr)); gap:10px; margin-bottom:14px; }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px;
+    cursor:pointer; transition:border-color .12s; }
+  .card:hover{ border-color:var(--accent); }
+  .card.inpal{ box-shadow:inset 0 0 0 1px var(--accent); border-color:var(--accent); }
+  .chip{ height:44px; border-radius:8px; border:1px solid var(--line); margin-bottom:7px; }
+  .card .nm{ font-size:13px; }
+  .card .slug{ display:block; margin:1px 0 6px; }
+  .phys{ font:11px/1.6 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); }
+  .bars{ display:grid; grid-template-columns:12px 1fr; gap:2px 6px; align-items:center; margin-top:4px; }
+  .bars span{ font:10px/1 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); }
+  .bar{ height:4px; border-radius:2px; background:var(--chip); overflow:hidden; }
+  .bar i{ display:block; height:100%; background:var(--accent); opacity:.75; }
+  .stage{ width:100%; aspect-ratio:2/1; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Pigment library — <code class="api">pigmentLibrary()</code></h1>
+    <p class="sub">All 12 measured watercolor formulae of Curtis&nbsp;et&nbsp;al. (1997), Figure&nbsp;5 — real Kubelka-Munk absorption/scattering per channel plus density&nbsp;ρ, staining&nbsp;ω and granulation&nbsp;γ. v2.6: the palette's <em>length</em> sets the simultaneous channel count — add slots, or load all 12 at once (the engine simulates every channel; GPU paths decline ≠3 and the CPU carries it). Every control is labelled with the call it makes.</p>
+
+    <div class="grp">
+      <div class="lab">Palette slots — <code class="api">palette([…])</code> · <code class="api">channels()</code>: <span id="chCount">3</span></div>
+      <div class="row" id="slots"></div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="addSlot">+ slot</button>
+        <button class="pill" id="dropSlot">− slot</button>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="load">palette([…])</button>
+        <button class="pill" id="loadAll">load all 12</button>
+        <button class="pill" id="restore">palette(null)</button>
+      </div>
+      <div class="mini">Slots take library <em>slugs</em> — strings resolve straight in <code class="api">palette()</code>, and the list's length IS the channel count. The armed slot (outlined) receives the next swatch click. Shrinking drops the removed channels' paint (the engine warns in the console). <code class="api">palette(null)</code> restores the stock trio.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Preset triads — <code class="api">palette([...])</code></div>
+      <div class="row">
+        <button class="pill preset" data-pal='["french-ultramarine","burnt-umber","hansa-yellow"]'>earth</button>
+        <button class="pill preset" data-pal='["quinacridone-rose","hansa-yellow","cerulean-blue"]'>paper classic</button>
+        <button class="pill preset" data-pal='["cadmium-red","cadmium-yellow","phthalo-green"]'>cadmium + phthalo</button>
+      </div>
+      <div class="mini">earth: the classic ultramarine/umber granulating pair plus a lifting yellow. paper classic: the stock three at the paper's own ω/γ. cadmium: two heavy stainers against a free-lifting green.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Brush — <code class="api">stroke(nx, ny, { pigment })</code></div>
+      <div class="row" id="brushes"></div>
+      <div class="mini">Paint on the sheet to feel the loaded pigments: ω&nbsp;≥&nbsp;3 stains (resists the <code class="api">water</code> brush once dry-ish), γ&nbsp;near&nbsp;1 granulates into the paper tooth, high ρ settles fast. Interference Lilac scatters more than it absorbs — try it over a dark <code class="api">paperColor()</code>.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Housekeeping</div>
+      <div class="row">
+        <button class="pill" id="dryNow">dry()</button>
+        <button class="pill" id="clear">clearPaint()</button>
+        <button class="pill" id="darkPaper">paperColor('#20242b')</button>
+      </div>
+      <div class="mini" id="paperNote">Dark paper makes the transparent formulae nearly vanish (nothing beneath to reflect) — except the mica-like Interference Lilac.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Variations</div>
+      <div class="row">
+        <a class="pill" href="glaze.html">Glazing — layering: 'glaze' →</a>
+      </div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="grid"></div>
+    <div class="stage" id="stage"></div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const status = (m) => { $('status').textContent = m; };
+  const PAPER = '#fdf3ee';
+
+  // canvasScale: 1 — brush radii mean exactly the fraction of the side the
+  // controls say, at any sheet size.
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1 });
+  wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03).evaporation(12);
+
+  const lib = wc.pigmentLibrary();   // the page hardcodes zero pigment values
+  const max = { density: 0, staining: 0, granulation: 0 };
+  for (const p of lib) for (const k in max) max[k] = Math.max(max[k], p[k]);
+
+  // ---- swatch grid: one card per library record, all colors KM-rendered ----
+  const cards = new Map(); // slug → card element
+  for (const p of lib) {
+    const thin = wc.pigmentColor(p.slug, { thickness: 0.45, background: PAPER });
+    const thick = wc.pigmentColor(p.slug, { thickness: 1.4, background: PAPER });
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML =
+      '<div class="chip" style="background:linear-gradient(100deg,' + thin + ',' + thick + ')"></div>' +
+      '<div class="nm">' + p.name + '</div>' +
+      '<code class="api slug">' + p.slug + '</code>' +
+      '<div class="phys">ρ ' + p.density.toFixed(2) + ' · ω ' + p.staining.toFixed(1) + ' · γ ' + p.granulation.toFixed(2) + '</div>' +
+      '<div class="bars">' +
+        '<span>ρ</span><div class="bar"><i style="width:' + Math.round(100 * p.density / max.density) + '%"></i></div>' +
+        '<span>ω</span><div class="bar"><i style="width:' + Math.round(100 * p.staining / max.staining) + '%"></i></div>' +
+        '<span>γ</span><div class="bar"><i style="width:' + Math.round(100 * p.granulation / max.granulation) + '%"></i></div>' +
+      '</div>';
+    card.addEventListener('click', () => assign(p.slug));
+    cards.set(p.slug, card);
+    $('grid').appendChild(card);
+  }
+
+  // ---- the palette slots (dynamic — the list's length sets channels()) ----
+  let slots = [null, null, null];
+  let armed = 0;
+  function drawSlots() {
+    const box = $('slots');
+    box.innerHTML = '';
+    slots.forEach((s, i) => {
+      const el = document.createElement('button');
+      el.className = 'pill' + (i === armed ? ' on' : '');
+      el.innerHTML = s
+        ? i + ' · <span class="dot" style="background:' + wc.pigmentColor(s, { background: PAPER }) + '"></span>' + s
+        : i + ' · —';
+      el.addEventListener('click', () => { armed = i; drawSlots(); });
+      box.appendChild(el);
+    });
+    $('chCount').textContent = wc.channels();
+    const loaded = wc.palette().map((p) => p.slug);
+    cards.forEach((card, slug) => card.classList.toggle('inpal', loaded.includes(slug)));
+  }
+  $('addSlot').addEventListener('click', () => {
+    slots.push(null);
+    armed = slots.length - 1;
+    status('// ' + slots.length + ' slots — fill and load');
+    drawSlots();
+  });
+  $('dropSlot').addEventListener('click', () => {
+    if (slots.length <= 1) { status('// at least one slot'); return; }
+    slots.pop();
+    if (armed >= slots.length) armed = slots.length - 1;
+    status('// ' + slots.length + ' slots');
+    drawSlots();
+  });
+  function assign(slug) {
+    slots[armed] = slug;
+    status("// slot " + armed + " ← '" + slug + "'");
+    armed = (armed + 1) % slots.length;
+    drawSlots();
+  }
+
+  function echoPalette(list) {
+    status("palette(" + JSON.stringify(list).replace(/"/g, "'").replace(/,/g, ', ') + ")");
+  }
+  function loadSlots(list) {
+    wc.palette(list);
+    slots = list.map((s) => (typeof s === 'string' ? s : null));
+    if (armed >= slots.length) armed = 0;
+    echoPalette(list);
+    drawBrushes();
+    drawSlots();
+  }
+  $('load').addEventListener('click', () => {
+    if (slots.some((s) => !s)) { status('// fill every slot first (click swatches, or − slot)'); return; }
+    loadSlots(slots.slice());
+  });
+  $('loadAll').addEventListener('click', () => {
+    loadSlots(lib.map((p) => p.slug));
+  });
+  $('restore').addEventListener('click', () => {
+    wc.palette(null);
+    slots = [null, null, null];
+    armed = 0;
+    status('palette(null) — stock pigments restored');
+    drawBrushes();
+    drawSlots();
+  });
+  document.querySelectorAll('.preset').forEach((el) =>
+    el.addEventListener('click', () => loadSlots(JSON.parse(el.dataset.pal))));
+
+  // ---- brush pills: one per loaded channel, regenerated on palette loads ----
+  let pig = 0;
+  function drawBrushes() {
+    const pal = wc.palette();
+    if (typeof pig === 'number' && pig >= pal.length) pig = 0;
+    const box = $('brushes');
+    box.innerHTML = '';
+    pal.forEach((p, k) => {
+      const el = document.createElement('button');
+      el.className = 'pill' + (pig === k ? ' on' : '');
+      el.innerHTML = '<span class="dot" style="background:' +
+        wc.pigmentColor(p.slug || p, { background: PAPER }) + '"></span>' + k + ' · ' + p.name;
+      el.addEventListener('click', () => {
+        pig = k;
+        drawBrushes();
+        status('pigment ' + k + " ('" + p.name + "')");
+      });
+      box.appendChild(el);
+    });
+    const w = document.createElement('button');
+    w.className = 'pill' + (pig === 'water' ? ' on' : '');
+    w.textContent = 'water';
+    w.addEventListener('click', () => { pig = 'water'; drawBrushes(); status("pigment 'water'"); });
+    box.appendChild(w);
+  }
+
+  // ---- housekeeping ----
+  $('dryNow').addEventListener('click', () => { wc.dry(); status('dry()'); });
+  $('clear').addEventListener('click', () => { wc.clearPaint(); status('clearPaint()'); });
+  let dark = false;
+  $('darkPaper').addEventListener('click', (e) => {
+    dark = !dark;
+    const c = dark ? '#20242b' : PAPER;
+    wc.paperColor(c);
+    e.target.textContent = "paperColor('" + (dark ? PAPER : '#20242b') + "')";
+    status("paperColor('" + c + "')");
+  });
+
+  // ---- pointer strokes ----
+  const host = $('stage');
+  let drag = false;
+  const locate = (e) => {
+    const r = host.getBoundingClientRect();
+    return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+  };
+  const dab = (p) => wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
+  host.addEventListener('pointerdown', (e) => {
+    drag = true;
+    if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
+    wc.penUp();
+    const p = locate(e);
+    dab(p);
+    status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: " +
+      (pig === 'water' ? "'water'" : pig) + " })");
+  });
+  host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e)); });
+  const end = () => { if (drag) wc.penUp(); drag = false; };
+  host.addEventListener('pointerup', end);
+  host.addEventListener('pointerleave', end);
+  host.addEventListener('pointercancel', end);
+
+  drawBrushes();
+  drawSlots();
+  status("wc.pigmentLibrary() → " + lib.length + " pigments · click swatches to fill the slots, then palette([…])");
+})();
+</script>
+</body>
+</html>

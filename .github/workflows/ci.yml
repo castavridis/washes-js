@@ -55,6 +55,14 @@ jobs:
         run: node tests/glaze-gpu-parity.test.mjs
       - name: runs API (v2.4 runs option/setter/state/preset, CPU-only)
         run: node tests/runs.test.mjs
+      - name: liftbead API (v2.5 lift-off gather, CPU-only)
+        run: node tests/liftbead.test.mjs
+      - name: beading API (v2.5 droplet beading, CPU-only)
+        run: node tests/beading.test.mjs
+      - name: pigment library (v2.5 Curtis Figure 5 data, slugs, pigmentColor)
+        run: node tests/pigment-library.test.mjs
+      - name: N channels (v2.6 CH contract, @3 round-trip, worker, forceGenericCh)
+        run: node tests/n-channels.test.mjs
       - name: npm pack sanity (tarball assembles with declared files)
         run: npm pack --dry-run
       - name: standalone build (classic-script parse + global attach)

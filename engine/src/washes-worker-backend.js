@@ -43,6 +43,13 @@ export function wrapWorkerPort(worker) {
  */
 export function createWorkerBackend(port, opts) {
   const N = opts.GW * opts.GH;
+  // v2.6 — pigment channel count. From opts.channels, else the initial
+  // live palette, else 3. Fixed for the backend's lifetime: a live update
+  // with a different PIGMENTS length is refused by the worker — recreate
+  // the backend to change the channel count.
+  const CH = opts.channels !== undefined
+    ? opts.channels
+    : opts.live && opts.live.PIGMENTS ? opts.live.PIGMENTS.length : 3;
   let destroyed = false;
   let nextId = 1;
   const pending = new Map(); // id -> {resolve, reject, kind, out?}
@@ -63,9 +70,12 @@ export function createWorkerBackend(port, opts) {
       p.out.pigment.set(msg.state.pigment);
       p.out.deposit.set(msg.state.deposit);
       p.out.paper.set(msg.state.paper);
-      // v2.4 — optional dried glaze bands: copy into the caller's planes,
-      // or hand over the transferred arrays when it has none.
-      for (const k of ['fixedBase', 'fixedTop']) {
+      // v2.6 — the planar N-channel layout marks itself with `channels`
+      // and carries mask/arm as their own planes.
+      if (msg.state.channels !== undefined) p.out.channels = msg.state.channels;
+      // v2.4 — optional planes: copy into the caller's, or hand over the
+      // transferred arrays when it has none.
+      for (const k of ['fixedBase', 'fixedTop', 'mask', 'arm']) {
         if (!msg.state[k]) continue;
         if (p.out[k]) p.out[k].set(msg.state[k]);
         else p.out[k] = msg.state[k];
@@ -85,6 +95,7 @@ export function createWorkerBackend(port, opts) {
   port.post({
     t: 'init',
     GW: opts.GW, GH: opts.GH,
+    channels: CH,
     bindings: opts.bindings,
     live: opts.live,
     generatePaper: !!opts.generatePaper,
@@ -176,7 +187,7 @@ export function createWorkerBackend(port, opts) {
       if (destroyed) return Promise.resolve(out);
       // (v2.4 — resolve with the filled target even when none was passed;
       // it used to resolve undefined in that case.)
-      const target = out || allocState(N);
+      const target = out || allocState(N, { channels: CH });
       return request({ t: 'download' }, target).then(() => target);
     },
 

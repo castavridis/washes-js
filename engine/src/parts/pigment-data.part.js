@@ -57,7 +57,9 @@
         // unchanged, so the color and overall deposition rate match the
         // paper's Cerulean. If you want an authentic *staining* blue
         // instead, the paper's French Ultramarine (ω=3.1, γ=0.91) is a
-        // drop-in candidate.
+        // drop-in candidate: palette(['rose', …, 'french-ultramarine'])
+        // — see PIGMENT_LIBRARY below, whose 'cerulean-blue' entry keeps
+        // the paper-authentic ω=1.0/γ=0.31 (unlike this stock record).
         density: 0.01,
         staining: 5.0,
         granulation: 0.75,
@@ -102,6 +104,166 @@
         granulation: 0.1,
       },
     ];
+    // ── v2.5 — Named pigment library ───────────────────────────────────
+    // All 12 pigments of Curtis et al. (1997) Figure 5, transcribed
+    // verbatim: K/S per RGB channel, ρ (density), ω (staining power),
+    // γ (granulation). Row letters (a–l) are the figure's swatch labels.
+    // These are *measured* Kubelka-Munk watercolor formulae — the same
+    // physical lineage as Mixbox (Sochorová & Jamriška 2021), whose own
+    // data is CC BY-NC and therefore not included in this MIT library.
+    //
+    // Selection: any 3 at a time through palette(), by slug or display
+    // name — palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']).
+    // The stock default set above stays a separate literal on purpose:
+    // its Cerulean deviates from the paper (see note there), and keeping
+    // the defaults byte-identical keeps every golden and saved state
+    // bit-exact. Records here are handed out as deep copies only —
+    // _libraryPigment() — so callers can't mutate the library.
+    //
+    // Physical character cheat-sheet (from ω and γ): Quinacridone Rose,
+    // Indian Red, Cadmium Yellow and French Ultramarine are stainers
+    // (ω>3) — once deposited they resist lifting. Burnt Umber is the
+    // extreme (ω=9.3, γ=0.90): granulating AND staining. Cerulean,
+    // Hansa Yellow, Phthalo Green and Brilliant Orange lift freely
+    // (ω=1.0). Interference Lilac is a mica-flake special: S exceeds K
+    // in every channel, so it reads as a pale shimmer over dark grounds
+    // and nearly vanishes over white — authentic to the real paint.
+    const PIGMENT_LIBRARY = [
+      { // a
+        slug: "quinacridone-rose",
+        name: "Quinacridone Rose",
+        K: [0.22, 1.47, 0.57],
+        S: [0.05, 0.003, 0.03],
+        density: 0.02,
+        staining: 5.5,
+        granulation: 0.81,
+      },
+      { // b
+        slug: "indian-red",
+        name: "Indian Red",
+        K: [0.46, 1.07, 1.50],
+        S: [1.28, 0.38, 0.21],
+        density: 0.05,
+        staining: 7.0,
+        granulation: 0.40,
+      },
+      { // c
+        slug: "cadmium-yellow",
+        name: "Cadmium Yellow",
+        K: [0.10, 0.36, 3.45],
+        S: [0.97, 0.65, 0.007],
+        density: 0.05,
+        staining: 3.4,
+        granulation: 0.81,
+      },
+      { // d
+        slug: "hookers-green",
+        name: "Hookers Green",
+        K: [1.62, 0.61, 1.64],
+        S: [0.01, 0.012, 0.003],
+        density: 0.09,
+        staining: 1.0,
+        granulation: 0.41,
+      },
+      { // e — paper-authentic ω/γ; the stock default raises them (see note above)
+        slug: "cerulean-blue",
+        name: "Cerulean Blue",
+        K: [1.52, 0.32, 0.25],
+        S: [0.06, 0.26, 0.40],
+        density: 0.01,
+        staining: 1.0,
+        granulation: 0.31,
+      },
+      { // f
+        slug: "burnt-umber",
+        name: "Burnt Umber",
+        K: [0.74, 1.54, 2.10],
+        S: [0.09, 0.09, 0.004],
+        density: 0.09,
+        staining: 9.3,
+        granulation: 0.90,
+      },
+      { // g
+        slug: "cadmium-red",
+        name: "Cadmium Red",
+        K: [0.14, 1.08, 1.68],
+        S: [0.77, 0.015, 0.018],
+        density: 0.02,
+        staining: 1.0,
+        granulation: 0.63,
+      },
+      { // h
+        slug: "brilliant-orange",
+        name: "Brilliant Orange",
+        K: [0.13, 0.81, 3.45],
+        S: [0.005, 0.009, 0.007],
+        density: 0.01,
+        staining: 1.0,
+        granulation: 0.14,
+      },
+      { // i
+        slug: "hansa-yellow",
+        name: "Hansa Yellow",
+        K: [0.06, 0.21, 1.78],
+        S: [0.5, 0.88, 0.009],
+        density: 0.06,
+        staining: 1.0,
+        granulation: 0.08,
+      },
+      { // j
+        slug: "phthalo-green",
+        name: "Phthalo Green",
+        K: [1.55, 0.47, 0.63],
+        S: [0.01, 0.05, 0.035],
+        density: 0.02,
+        staining: 1.0,
+        granulation: 0.12,
+      },
+      { // k
+        slug: "french-ultramarine",
+        name: "French Ultramarine",
+        K: [0.86, 0.86, 0.06],
+        S: [0.005, 0.005, 0.09],
+        density: 0.01,
+        staining: 3.1,
+        granulation: 0.91,
+      },
+      { // l
+        slug: "interference-lilac",
+        name: "Interference Lilac",
+        K: [0.08, 0.11, 0.07],
+        S: [1.25, 0.42, 1.43],
+        density: 0.06,
+        staining: 1.0,
+        granulation: 0.08,
+      },
+    ];
+
+    // Look one library pigment up by slug or display name, case-
+    // insensitively, and hand back a DEEP COPY so callers (palette(),
+    // pigmentLibrary(), pigmentColor()) can never mutate the library.
+    function _libraryPigment(nameOrSlug) {
+      const s = String(nameOrSlug).trim().toLowerCase();
+      for (let i = 0; i < PIGMENT_LIBRARY.length; i++) {
+        const p = PIGMENT_LIBRARY[i];
+        if (p.slug === s || p.name.toLowerCase() === s) {
+          return {
+            slug: p.slug,
+            name: p.name,
+            K: p.K.slice(),
+            S: p.S.slice(),
+            density: p.density,
+            staining: p.staining,
+            granulation: p.granulation,
+          };
+        }
+      }
+      throw new Error(
+        "unknown pigment '" + nameOrSlug + "' — library slugs: " +
+        PIGMENT_LIBRARY.map((p) => p.slug).join(", "),
+      );
+    }
+
     // Active set — reassigned by gouacheMode(true|false). All read sites
     // in the lib reference this name; swapping the binding swaps the
     // physics across the whole engine.
@@ -148,6 +310,15 @@
     // staining (1/staining, capped at 1) — set it to decouple "flows
     // freely while wet" from "stays put once dry".
     function _normalizePigment(spec, idx) {
+      // v2.5 — a bare string is a pigment-library slug or display name:
+      // palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']).
+      if (typeof spec === "string") {
+        try {
+          spec = _libraryPigment(spec);
+        } catch (e) {
+          throw new Error("pigments(): entry " + idx + ": " + e.message);
+        }
+      }
       if (!spec || typeof spec !== "object")
         throw new Error("pigments(): entry " + idx + " must be an object");
       const gran = spec.granulation == null ? 0.3 : +spec.granulation;
@@ -160,6 +331,7 @@
       }
       return {
         name: spec.name || ("Custom " + idx),
+        slug: spec.slug || null, // v2.5 — set when drawn from PIGMENT_LIBRARY
         color: spec.color || null,
         K: [K[0], K[1], K[2]],
         S: [S[0], S[1], S[2]],
@@ -290,7 +462,8 @@
     // blue → rose with one stop every RAINBOW_STOP_MS, so a continuous
     // stroke smears through the full pigment cycle. See rainbowWeights().
     const RAINBOW_INDEX = -3;
-    const RAINBOW_PERIOD_MS = 2250;
+    // v2.6 — the period is CH stops of RAINBOW_STOP_MS each (2250 at the
+    // default 3 channels). _rainbowPeriod() reads the live channel count.
     const RAINBOW_STOP_MS = 750;
     // A sentinel for the masking-fluid brush (v0.13). Real-world masking
     // fluid is liquid latex that paints on, dries to a rubbery film, and
@@ -538,28 +711,30 @@
     // state-arrays block below.
     // Shared output array to avoid per-call allocation. Read after each
     // updateRainbowWeights call.
-    const rainbowW = [0, 0, 0];
+    // v2.6 — sized to the live channel count (resized lazily; palette()
+    // can change CH at runtime). The generic cycle reproduces the old
+    // three hand-written segments bitwise at CH === 3: seg·STOP is an
+    // exact integer, so f = (t − seg·STOP)/STOP matches each branch.
+    let rainbowW = [0, 0, 0];
+    function _rainbowPeriod() {
+      return (typeof CH === "number" ? CH : 3) * RAINBOW_STOP_MS;
+    }
     function updateRainbowWeights(t_ms) {
-      // Three linear segments: rose→yellow, yellow→blue, blue→rose.
-      // The wraparound (blue→rose) closes the loop so a continuous stroke
+      // CH linear segments: each stop hands off to the next channel; the
+      // wraparound (last → first) closes the loop so a continuous stroke
       // doesn't have a discontinuity at the cycle boundary.
-      const t = t_ms % RAINBOW_PERIOD_MS;
-      if (t < RAINBOW_STOP_MS) {
-        const f = t / RAINBOW_STOP_MS;
-        rainbowW[0] = 1 - f;
-        rainbowW[1] = f;
-        rainbowW[2] = 0;
-      } else if (t < 2 * RAINBOW_STOP_MS) {
-        const f = (t - RAINBOW_STOP_MS) / RAINBOW_STOP_MS;
-        rainbowW[0] = 0;
-        rainbowW[1] = 1 - f;
-        rainbowW[2] = f;
-      } else {
-        const f = (t - 2 * RAINBOW_STOP_MS) / RAINBOW_STOP_MS;
-        rainbowW[0] = f;
-        rainbowW[1] = 0;
-        rainbowW[2] = 1 - f;
+      const n = typeof CH === "number" ? CH : 3;
+      if (rainbowW.length !== n) rainbowW = new Array(n);
+      const t = t_ms % (n * RAINBOW_STOP_MS);
+      const seg = Math.floor(t / RAINBOW_STOP_MS);
+      const f = (t - seg * RAINBOW_STOP_MS) / RAINBOW_STOP_MS;
+      for (let k = 0; k < n; k++) rainbowW[k] = 0;
+      if (n === 1) {
+        rainbowW[0] = 1;
+        return;
       }
+      rainbowW[seg] = 1 - f;
+      rainbowW[(seg + 1) % n] = f;
     }
     let currentPigment = 0;
     let brushSize = 28; // diameter in display pixels
