@@ -537,6 +537,12 @@ export interface Preset {
   wetStain?: number;
   /** v2.4 — runs (free water flows downhill under gravity). */
   runs?: boolean;
+  /** v2.5 — lift-off bead gather strength (0..1). See `liftBead()`. */
+  liftBead?: number;
+  /** v2.5 — droplet beading strength (0..1). See `beading()`. */
+  beading?: number;
+  /** v2.5 — beading pigment lead (0..5). See `beadingLead()`. */
+  beadingLead?: number;
   // Forward-compat: unknown keys are preserved through round-trip.
   [key: string]: unknown;
 }
@@ -589,6 +595,12 @@ export interface CreateOptions {
   wetStain?: number;
   /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
   runs?: boolean;
+  /** v2.5 — initial lift-off bead gather strength (0..1, default 0). See `liftBead()`. */
+  liftBead?: number;
+  /** v2.5 — initial droplet beading strength (0..1, default 0). See `beading()`. */
+  beading?: number;
+  /** v2.5 — initial beading pigment lead (0..5, default 1.6). See `beadingLead()`. */
+  beadingLead?: number;
   /**
    * v1.4 — explicit host size in CSS pixels, overriding measurement. Use for
    * headless/test hosts or hosts created before layout. Without this, a host
@@ -1234,6 +1246,54 @@ export interface WashesInstance {
   runs(): boolean;
   runs(v: boolean): WashesInstance;
 
+  /**
+   * v2.5 — lift-off gather: when the brush leaves the paper (pointer
+   * lift, or `penUp()` on the API path), the lift point becomes a
+   * gravity well over the whole connected wet field — the meniscus
+   * snaps and surface tension pulls water and suspended pigment from
+   * everywhere in the puddle toward where the brush left, smoothly and
+   * isotropically (a velocity impulse along the exact direction to the
+   * centre, plus a pressure dimple and a local wet mound). Opt-in: 0
+   * (default, off) to 1 (full strength). Only a well-loaded deposit
+   * pulls — the effect samples the paper's wetness under the final dab
+   * and is a no-op below a threshold, so dry-brush strokes never
+   * gather. The pull is transient (it rides the decaying velocity and
+   * pressure fields); edge darkening re-forms the rim afterwards. CPU
+   * sim only — setting it above 0 hands a GPU sim back to the CPU.
+   */
+  liftBead(): number;
+  liftBead(v: number): WashesInstance;
+
+  /**
+   * v2.5 — droplet beading: hard-sized paper behavior. Surface tension
+   * pins standing water's contact line against dry paper during
+   * capillary spread, and once per step the line pulls IN — a loaded
+   * droplet gathers itself into a tight dome, holds a crisp edge, and
+   * dries into a compact mark gathered at its centre instead of seeping
+   * into a pale wash (measured: dried pigment within 10 cells of the
+   * centre +53%, wet footprint 15% smaller after 100 steps). Strokes
+   * painted while it is on tighten at their edges too. Where two
+   * retreating fronts meet, pigment leads the water and diffuses
+   * within the wet pool, so the meeting line dries as a soft mound,
+   * not a hard stripe. Opt-in: 0 (default, off) to 1 (full hold). Mass-
+   * conserving and stateless. CPU sim only — setting it above 0 hands
+   * a GPU sim back to the CPU (the GPU wet-diffusion shader has no
+   * pin).
+   */
+  beading(): number;
+  beading(v: number): WashesInstance;
+
+  /**
+   * v2.5 — how fast suspended pigment outruns the retreating water at a
+   * beading contact line: 1 rides with the water, below 1 it lags (the
+   * meeting lines of two drying fronts harden), above 1 it leads and
+   * empties the fronts before they collide (softer internal edges; at
+   * high leads a per-step ceiling keeps a cell from overdrawing).
+   * 0–5, default 1.6. No effect while `beading()` is 0.
+   */
+  beadingLead(): number;
+  beadingLead(v: number): WashesInstance;
+
   /** Show the amber tint over masked cells. Default true. */
   maskTint(): boolean;
   maskTint(v: boolean): WashesInstance;
@@ -1603,6 +1663,12 @@ export interface WashesInstance {
     scrub: number;
     /** v2.5 — glaze wet-stain rate. */
     wetStain: number;
+    /** v2.5 — lift-off bead gather strength. */
+    liftBead: number;
+    /** v2.5 — droplet beading strength. */
+    beading: number;
+    /** v2.5 — beading pigment lead. */
+    beadingLead: number;
   };
 
   // -----------------------------------------------------------------------

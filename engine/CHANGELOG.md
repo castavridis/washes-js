@@ -2,7 +2,7 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
-## [2.5.0] — unreleased
+## [2.5.0] — Unreleased
 
 **A named pigment library: all 12 measured formulae of Curtis et al. (1997) Figure 5.**
 The sim has always painted with the paper's Quinacridone Rose, Hansa Yellow
@@ -44,6 +44,104 @@ MIT-compatible.
 - Tests: `tests/pigment-library.test.mjs` (Figure 5 verbatim, copy
   discipline, name resolution, events, `pigmentColor` anchors) wired into
   `prepublishOnly`; the appended `library-palette-paint` render golden.
+**Lift-off bead gather (`liftBead`).**
+When a well-loaded brush lifts off real paper, the brush–paper meniscus
+snaps and surface tension contracts the freed water bead inward —
+suspended pigment rides the contraction and gathers at the centre of
+the lift point. The engine modeled nothing at brush lift
+(`pointerup`/`penUp()` only cleared flags), and its one rim mechanic,
+edge darkening, pushes pigment the opposite way (out to the coffee-ring
+edge). Opt-in: the default `liftBead(0)` is bit-exact with 2.4 (the
+equivalence and render goldens are unchanged).
+
+### Added
+- **`create({ liftBead: x })`** and **`liftBead(x?)`** (getter /
+  chainable setter, 0–1, default 0). At stroke end — pointer
+  up/cancel/leave, or `penUp()` on the API path — the lift point becomes
+  a **gravity well over the whole connected wet field**: a one-shot
+  `'liftoff'` stamp flood-fills the puddle from the final dab and gives
+  every wet cell a velocity impulse along the exact direction to the
+  lift point (continuous u/v — isotropic, no grid spokes), plus a
+  negative-pressure dimple (the sign-inverse of edge darkening's rim
+  term, decaying on the existing `×0.94`/step pressure decay) and a
+  mass-conserving wet mound under the final dab, pigment riding at half
+  concentration. The stamp gates itself on the falloff-weighted mean
+  wetness under the final dab, so a dry-brush or mostly-absorbed
+  stroke's lift is a byte-exact no-op. (Two revisions user-tested in
+  real painting: a first cut pulled only within 1.4× the final dab —
+  invisible across a stroke — and its quantized one-cell-toward-centre
+  water moves collected pigment in geometric spokes; the well plus the
+  two-receiver `_run8` split replaced both.)
+- Carried in `state()`, presets (`getPreset`/`applyPreset`), the v2
+  chain, and the typed surface (`washes.d.ts`).
+- **`create({ beading: x })`** and **`beading(x?)`** (getter / chainable
+  setter, 0–1, default 0): droplet beading — hard-sized-paper behavior.
+  Two halves, both in `diffuseWet`'s world: the flux of a diffusion pair
+  that straddles the damp-film threshold (the droplet's contact line) is
+  pinned down to 2%, and once per step every contact-line cell hands
+  `BEAD_TIGHTEN` of its water above the retreat trail to its wettest
+  8-neighbour, pigment riding at 0.85 of concentration (a retreating
+  contact line sweeps its pigment along; at the runs' 0.5 lag the
+  retreat painted tide rings and the dried mark came out LARGER than
+  with beading off). A loaded droplet gathers itself into a tight dome
+  and dries compact and concentrated; strokes painted while beading is
+  on tighten at their edges too. The retreat moves along the wet
+  gradient, split between the two bracketing 8-neighbours (`_run8`) — a
+  wettest-neighbour receiver quantized it to eight directions and the
+  pigment collected in geometric spokes (user-reported; their pile-ups
+  also inflated the single-cell peak metric). Measured (harness
+  `beading` pattern, 360×360, evaporation 4): wet footprint after 100
+  steps 507 cells vs 599 with beading off (−15%); dried pigment within
+  10 cells of the centre +53% (32.3 vs 21.1); one tighten pass
+  conserves to ~1e-6; masks block the pull. On a many-edged wet field
+  the retreating fronts meet along the field's medial axis, and the
+  pigment still riding them settled there in hard lines that dried in
+  place (user-reported). Two coupled fixes: pigment **leads** the
+  retreat (it transfers at `BEAD_PIG_LEAD` 1.6× the intended water
+  fraction, decoupled from the water's room cap, so it drains into a
+  saturated body the water can't enter), and suspended pigment
+  **diffuses within the wet body** (`BEAD_PIG_DIFF`·beading per step,
+  pairwise above the film line, conserving — the gather can't leave the
+  pinned pool but equalizes inside it). The meeting line now dries as a
+  soft mound: band cross-section peak/mean 1.86 vs 2.59 with beading
+  off (the lead alone only reached 2.25 — gathered pigment SITS in the
+  nearly-saturated pool and deposits continuously, so the line painted
+  itself before the final fold; 'diffused then dried' needs the pool
+  diffusion). The lead is its own knob, **`create({ beadingLead: x })`**
+  / **`beadingLead(x?)`** (0–5, default 1.6): 1 rides with the water,
+  below 1 it lags and the meeting lines harden (band peak/mean back up
+  at lead 0.5), above 1 it empties the fronts faster, a per-step
+  ceiling (0.95 of a cell's pigment) keeping high leads from
+  overdrawing. No effect while `beading` is 0, so it never gates the
+  GPU by itself. Design note: a
+  first cut only pinned diffusion — bit-identical to off in practice,
+  both because a brush falloff leaves no steep wet-to-dry pair for a
+  standing-water gate to fire on, and because at these rates evaporation,
+  not capillary spread, rules a droplet's life; the active tighten pass
+  is what makes the bead. CPU-only (the GPU wet-diffusion shader has no
+  pin), the same three guards as runs.
+
+Measured headless (the harness `liftbead` pattern, 360×360 sheet,
+`waterLoad(2)`, strength 0.8, 240 steps after the lift):
+
+- **Pigment within r/2 of the lift point: +905%** vs the same stroke
+  with `liftBead(0)` (27.23 vs 2.71).
+- **A left-to-right stroke's centre of mass shifts 4.7 cells toward
+  the lift point** (natural drying; x 103.71 vs 98.98, lift at x 134) —
+  the whole stroke drifts, not just its end.
+- **The lift-off stamp conserves:** Δwater −2.8e-7, Δpigment 3.1e-9 on
+  closed edges (the velocity impulse moves no mass by itself).
+- **The wet gate holds:** a `waterLoad(0.3)` blob (falloff-weighted
+  mean wet 0.21 under the stamp) lifts with no field change (hash
+  equal); edge darkening re-forms the rim as the dimple decays.
+
+CPU sim only, same rule as runs: `liftBead(x > 0)` hands a GPU sim back
+to the CPU with a warning, `gpuSim(handle)` is refused while it is on,
+and `gpu: true` is ignored at create.
+
+Also in this release: **`scrub(x)`**, **`wetStain(x)`** and the
+strength-scaled water-brush lift (glaze pigment permanence — see the
+2.4 glaze notes; they shipped on this branch after 2.4.0 was cut).
 
 ## [2.4.0] — 2026-11-18
 

@@ -1546,13 +1546,368 @@ function runRuns(libPath) {
   }
 }
 
+// ===========================================================================
+// PATTERN 11 — Lift-off bead gather (liftBead)
+// ===========================================================================
+// liftBead(x) fires a 'liftoff' stamp when the brush leaves the paper:
+// a negative-pressure dimple (the inverse of edge darkening) plus a
+// mass-conserving inward wet pull, gated in the core on sampled mean
+// wetness under the final dab. The goldens prove liftBead 0 is
+// untouched; these checks prove the gather itself.
+// ---------------------------------------------------------------------------
+
+const LIFTBEAD_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
+    _debug_lb_sums() {
+      let w = 0, p = 0;
+      for (let i = 0; i < N; i++) { w += wet[i]; p += g[0][i] + g[1][i] + g[2][i] + d[0][i] + d[1][i] + d[2][i]; }
+      return { w, p };
+    },
+    _debug_lb_within(k, cx, cy, r) {
+      // pigment (g + d) within radius r of a point
+      let s = 0;
+      const r2 = r * r;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        const i = y * GW + x;
+        s += g[k][i] + d[k][i];
+      }
+      return s;
+    },
+    _debug_lb_meanWet(cx, cy, r) {
+      let s = 0, n = 0;
+      const r2 = r * r;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        s += wet[y * GW + x]; n++;
+      }
+      return n ? s / n : 0;
+    },
+    _debug_lb_com(k) {
+      // centre of mass of pigment (g + d)
+      let sx = 0, sy = 0, m = 0;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const i = y * GW + x;
+        const p = g[k][i] + d[k][i];
+        sx += x * p; sy += y * p; m += p;
+      }
+      return m > 0 ? { x: sx / m, y: sy / m, m } : { x: 0, y: 0, m: 0 };
+    },
+    _debug_lb_hash() {
+      let h = 0x811c9dc5;
+      const mix = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; };
+      mix(wet); mix(u); mix(v); mix(g[0]); mix(g[1]); mix(g[2]); mix(d[0]); mix(d[1]); mix(d[2]);
+      return h >>> 0;
+    },`;
+
+function runLiftBead(libPath) {
+  const Washes = loadLibWithHelpers(libPath, LIFTBEAD_INJECT);
+  console.log('\n=== Lift-off bead gather ===');
+  const YELLOW = 1;
+  function make(opts) {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), Object.assign(
+        { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1 }, opts)),
+      { warn: false });
+    wc.waterLoad(2);
+    wc.dry(); // the virgin sheet starts damp — start from dry paper
+    return wc;
+  }
+  function blob(wc, cx, cy) {
+    // a well-loaded puddle: overlapping dabs around (cx, cy)
+    for (const [ox, oy] of [[0, 0], [-4, 0], [4, 0], [0, -4], [0, 4], [-3, -3], [3, 3], [-3, 3], [3, -3]]) {
+      wc.paintAt(cx + ox, cy + oy, 10, YELLOW, 0.8);
+    }
+  }
+
+  // --- knob off: penUp() touches nothing (byte-identical to never lifting)
+  {
+    const a = make({}), b = make({});
+    const { GW, GH } = a._debug_grid();
+    blob(a, GW / 2, GH / 2); blob(b, GW / 2, GH / 2);
+    a.penUp();
+    a._debug_simStep(300); b._debug_simStep(300);
+    check(a._debug_lb_hash() === b._debug_lb_hash(), 'liftBead off: penUp() is untouched (≡ never lifting the pen)');
+  }
+
+  // --- the trigger stamp conserves water and pigment (closed edges)
+  {
+    const wc = make({ liftBead: 1 });
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    const s0 = wc._debug_lb_sums();
+    wc.penUp();
+    const s1 = wc._debug_lb_sums();
+    console.log(`  the lift-off stamp: Δwater ${(s1.w - s0.w).toExponential(1)}, Δpigment ${(s1.p - s0.p).toExponential(1)}`);
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-6, 'liftBead: the lift-off stamp conserves water');
+    check(Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6, 'liftBead: the lift-off stamp conserves pigment');
+  }
+
+  // --- the gather: pigment bunches toward the lift point
+  {
+    const res = {};
+    for (const lb of [0, 1]) {
+      const wc = make({ liftBead: lb });
+      const { GW, GH } = wc._debug_grid();
+      blob(wc, GW / 2, GH / 2);
+      wc.penUp();
+      wc._debug_simStep(240);
+      res[lb] = wc._debug_lb_within(YELLOW, GW / 2, GH / 2, 7); // inner r/2 of the 14-cell stamp
+    }
+    const gain = res[1] / res[0];
+    console.log(`  pigment within r/2 of the lift point after 240 steps: off ${res[0].toFixed(2)} · on ${res[1].toFixed(2)} (${((gain - 1) * 100).toFixed(0)}% more)`);
+    check(res[1] > res[0] * 1.05, 'liftBead: pigment gathers at the lift point (>5% over knob off)');
+  }
+
+  // --- direction: a stroke's paint drifts toward where the brush LEFT
+  {
+    const res = {};
+    let liftX = 0;
+    for (const lb of [0, 1]) {
+      const wc = make({ liftBead: lb });
+      const { GW, GH } = wc._debug_grid();
+      // a left-to-right stroke lifting at x1 — dab like applyPendingPaint does
+      const y = GH / 2, x0 = Math.round(GW * 0.32), x1 = Math.round(GW * 0.6);
+      liftX = x1;
+      for (let x = x0; x <= x1; x += 4) wc.paintAt(x, y, 10, YELLOW, 0.8);
+      wc.penUp();
+      wc._debug_simStep(240);
+      res[lb] = wc._debug_lb_com(YELLOW).x;
+    }
+    console.log(`  stroke centre of mass after 240 steps: off x ${res[0].toFixed(2)} · on x ${res[1].toFixed(2)} (lift point at x ${liftX})`);
+    check(res[1] > res[0] + 0.1, 'liftBead: the stroke\'s paint drifts toward the lift point');
+  }
+
+  // --- the wet gate: a dry-ish stroke's lift is a no-op
+  {
+    const wc = make({ liftBead: 1 });
+    wc.waterLoad(0.3); // a textured/dry-brush deposit — mean wet under the dab stays low
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    const mw = wc._debug_lb_meanWet(GW / 2, GH / 2, 14);
+    const h0 = wc._debug_lb_hash();
+    wc.penUp();
+    const h1 = wc._debug_lb_hash();
+    console.log(`  dry-ish blob (mean wet ${mw.toFixed(2)} under the stamp): lift-off ${h0 === h1 ? 'no-ops' : 'CHANGED FIELDS'}`);
+    check(h0 === h1, 'liftBead: below the wet gate the lift-off is a no-op');
+  }
+
+  // --- coexistence: glaze mode and runs don't throw, and still conserve
+  {
+    const wc = make({ liftBead: 1, layering: 'glaze' });
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    const s0 = wc._debug_lb_sums();
+    wc.penUp();
+    const s1 = wc._debug_lb_sums();
+    wc._debug_simStep(60);
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-6 && Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6,
+      'liftBead: glaze mode lift-off conserves');
+  }
+  {
+    const wc = make({ liftBead: 1, runs: true });
+    wc.edgeMode('closed-gravity'); wc.gravityDirection('down'); wc.gravityStrength(0.02);
+    const { GW, GH } = wc._debug_grid();
+    blob(wc, GW / 2, GH / 2);
+    wc.penUp();
+    wc._debug_simStep(120);
+    check(true, 'liftBead: runs + gravity lift-off steps without throwing');
+  }
+}
+
+// ===========================================================================
+// PATTERN 12 — Droplet beading (beading)
+// ===========================================================================
+// beading(x) pins standing water's contact line during capillary spread
+// and pulls the line inward once per step (sim-core BEADING block): a
+// loaded droplet gathers into a tight dome and dries compact and
+// concentrated. The goldens prove beading 0 is untouched; these checks
+// prove the bead itself.
+// ---------------------------------------------------------------------------
+
+const BEADING_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
+    _debug_bd_pass() { _simCore.beadWater(); },
+    _debug_bd_sums() {
+      let w = 0, p = 0;
+      for (let i = 0; i < N; i++) { w += wet[i]; p += g[0][i] + g[1][i] + g[2][i] + d[0][i] + d[1][i] + d[2][i]; }
+      return { w, p };
+    },
+    _debug_bd_wetArea(th) { let a = 0; for (let i = 0; i < N; i++) if (wet[i] > th) a++; return a; },
+    _debug_bd_wmax() { let m = 0; for (let i = 0; i < N; i++) if (wet[i] > m) m = wet[i]; return m; },
+    _debug_bd_driedWithin(cx, cy, r) {
+      let s = 0; const r2 = r * r;
+      for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        const i = y * GW + x;
+        s += d[0][i] + d[1][i] + d[2][i];
+      }
+      return s;
+    },
+    _debug_bd_maskRow(y0, y1) {
+      for (let y = y0; y <= y1; y++) for (let x = 0; x < GW; x++) mask[y * GW + x] = 1;
+      maskActive = true;
+      maskRectMinX = 0; maskRectMaxX = GW - 1; maskRectMinY = y0; maskRectMaxY = y1;
+    },
+    _debug_bd_rowWet(y) { let s = 0; for (let x = 0; x < GW; x++) s += wet[y * GW + x]; return s; },
+    _debug_bd_xsec(cx, cy, half) {
+      // dried pigment profile across a band (mean over 17 columns)
+      const p = [];
+      for (let y = cy - half; y <= cy + half; y++) {
+        let s = 0;
+        for (let x = cx - 8; x <= cx + 8; x++) s += d[0][y * GW + x] + d[1][y * GW + x] + d[2][y * GW + x];
+        p.push(s / 17);
+      }
+      return p;
+    },
+    _debug_bd_hash() {
+      let h = 0x811c9dc5;
+      const mix = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; };
+      mix(wet); mix(u); mix(v); mix(g[0]); mix(g[1]); mix(g[2]); mix(d[0]); mix(d[1]); mix(d[2]);
+      return h >>> 0;
+    },`;
+
+function runBeading(libPath) {
+  const Washes = loadLibWithHelpers(libPath, BEADING_INJECT);
+  console.log('\n=== Droplet beading ===');
+  const YELLOW = 1, ROSE = 0;
+  function make(beading, extra) {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), Object.assign(
+        { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, beading }, extra)),
+      { warn: false });
+    wc.evaporation(4);
+    wc.waterLoad(2);
+    wc.paintLoad(0.6);
+    wc.dry(); // the virgin sheet starts damp — start from dry paper
+    return wc;
+  }
+  function droplet(wc) {
+    const { GW, GH } = wc._debug_grid();
+    for (const [ox, oy, rr, kk] of [[0, 0, 14, 1], [0, 0, 10, 0.8], [-4, -4, 7, 0.5], [4, 4, 7, 0.5]]) {
+      wc.paintAt(GW / 2 + ox, GH / 2 + oy, rr, YELLOW, 0.6 * kk);
+      wc.paintAt(GW / 2 + ox, GH / 2 + oy, rr, ROSE, 0.3 * kk);
+    }
+  }
+  function dryNaturally(wc, cap = 12000) {
+    let n = 0;
+    while (n < cap) { wc._debug_simStep(25); n += 25; if (wc._debug_bd_wmax() === 0) return n; }
+    return n;
+  }
+
+  // --- beading(0) is byte-identical to never setting it
+  {
+    const a = make(0), b = make(undefined);
+    droplet(a); droplet(b);
+    a._debug_simStep(300); b._debug_simStep(300);
+    check(a._debug_bd_hash() === b._debug_bd_hash(), 'beading: 0 is untouched (≡ never set)');
+  }
+
+  // --- one beadWater pass conserves water and pigment
+  {
+    const wc = make(1);
+    droplet(wc);
+    const s0 = wc._debug_bd_sums();
+    wc._debug_bd_pass();
+    const s1 = wc._debug_bd_sums();
+    console.log(`  one tighten pass: Δwater ${(s1.w - s0.w).toExponential(1)}, Δpigment ${(s1.p - s0.p).toExponential(1)}`);
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-6, 'beading: a tighten pass conserves water');
+    check(Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6, 'beading: a tighten pass conserves pigment');
+  }
+
+  // --- the droplet contracts instead of spreading, and dries gathered at
+  // its centre. The centre MASS, not the single-cell peak: an earlier
+  // wettest-neighbour retreat quantized flow into eight spokes whose
+  // pile-ups scored a high peak — the artifact the user reported, not the
+  // bead.
+  {
+    const res = {};
+    for (const bd of [0, 1]) {
+      const wc = make(bd);
+      const { GW, GH } = wc._debug_grid();
+      droplet(wc);
+      wc._debug_simStep(100);
+      const area100 = wc._debug_bd_wetArea(0.04);
+      dryNaturally(wc);
+      res[bd] = { area100, central: wc._debug_bd_driedWithin(GW / 2, GH / 2, 10) };
+    }
+    console.log(`  wet footprint after 100 steps: beading ${res[1].area100} vs off ${res[0].area100} cells; dried pigment within 10 of centre ${res[1].central.toFixed(2)} vs ${res[0].central.toFixed(2)}`);
+    check(res[1].area100 < res[0].area100 * 0.9, 'beading: the droplet contracts (footprint >10% smaller by step 100)');
+    check(res[1].central > res[0].central * 1.25, 'beading: the dried mark gathers at the centre (>25% more within 10 cells)');
+  }
+
+  // --- the internal line: on a band, two contact lines retreat onto the
+  // midline. Pigment LEADS the water and diffuses within the pool, so
+  // the fronts' meeting line dries as a soft mound, not a crisp stripe
+  // (user-reported: 'dried in place instead of diffused then dried').
+  {
+    const res = {};
+    for (const [key, bd, extra] of [['off', 0, null], ['on', 1, null], ['lag', 1, { beadingLead: 0.5 }]]) {
+      const wc = make(bd, extra);
+      const { GW, GH } = wc._debug_grid();
+      for (let x = Math.round(GW * 0.28); x <= Math.round(GW * 0.72); x += 4) {
+        wc.paintAt(x, GH / 2, 11, YELLOW, 0.7);
+        wc.paintAt(x, GH / 2, 11, ROSE, 0.35);
+      }
+      dryNaturally(wc);
+      const xs = wc._debug_bd_xsec(Math.round(GW / 2), Math.round(GH / 2), 14);
+      const peak = Math.max(...xs);
+      const interior = xs.filter((v) => v > 0.03);
+      const mean = interior.reduce((a, b) => a + b, 0) / interior.length;
+      res[key] = peak / mean;
+    }
+    console.log(`  band cross-section peak/mean: beading ${res.on.toFixed(2)} vs off ${res.off.toFixed(2)} vs lagging lead(0.5) ${res.lag.toFixed(2)}`);
+    check(res.on < res.off * 0.85, 'beading: the meeting line of two fronts dries diffuse (peak/mean >15% under off)');
+    check(res.lag > res.on, 'beading: a lagging beadingLead hardens the meeting line (the knob works)');
+  }
+
+  // --- masks are waterproof: the bead can't pull water across a mask
+  {
+    const wc = make(1);
+    const { GH } = wc._debug_grid();
+    const y0 = Math.round(GH / 2 - 20);
+    wc._debug_bd_maskRow(y0 - 2, y0);
+    droplet(wc);
+    const above0 = wc._debug_bd_rowWet(y0 - 4);
+    wc._debug_simStep(120);
+    const above1 = wc._debug_bd_rowWet(y0 - 4);
+    check(above1 <= above0 + 1e-6, 'beading: a mask blocks the contact line (no water pulled across)');
+  }
+
+  // --- coexistence: glaze mode and runs step without throwing, conserving
+  {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, beading: 1, layering: 'glaze' }),
+      { warn: false });
+    wc.evaporation(4); wc.waterLoad(2); wc.dry();
+    droplet(wc);
+    const s0 = wc._debug_bd_sums();
+    wc._debug_bd_pass();
+    const s1 = wc._debug_bd_sums();
+    wc._debug_simStep(60);
+    check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-6 && Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-6,
+      'beading: glaze mode tighten conserves');
+  }
+  {
+    const wc = Washes.compat1(
+      Washes.create(makeEl('div'), { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, beading: 1, runs: true }),
+      { warn: false });
+    wc.evaporation(4); wc.waterLoad(2); wc.dry();
+    wc.edgeMode('closed-gravity'); wc.gravityDirection('down'); wc.gravityStrength(0.02);
+    droplet(wc);
+    wc._debug_simStep(120);
+    check(true, 'beading: runs + gravity step without throwing');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI dispatcher
 // ---------------------------------------------------------------------------
 
 if (!libPath) {
   console.error('usage: node washes-test-harness.cjs <path-to-washes.js> [pattern] [--seed=N] [--golden=write|check]');
-  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | runs | all');
+  console.error('patterns: anisotropy | trace | hotspots | cfl | mass-balance | equivalence | render | backend | active-rect | glaze | runs | liftbead | beading | all');
   process.exit(1);
 }
 if (!fs.existsSync(libPath)) {
@@ -1572,9 +1927,11 @@ const patterns = {
   'active-rect': runActiveRect,
   glaze: runGlaze,
   runs: runRuns,
+  liftbead: runLiftBead,
+  beading: runBeading,
 };
 
-const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze', 'runs'];
+const ALL = ['anisotropy', 'trace', 'hotspots', 'cfl', 'mass-balance', 'equivalence', 'render', 'backend', 'active-rect', 'glaze', 'runs', 'liftbead', 'beading'];
 
 function runPattern(name) {
   installMockDOM();

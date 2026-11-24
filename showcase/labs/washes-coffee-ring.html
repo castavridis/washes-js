@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — coffee ring</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1240px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #sheets{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .stage{ width:100%; aspect-ratio:1/1; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; cursor:crosshair; }
+  .cap{ margin-top:6px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); text-align:center; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  @media (max-width:860px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #sheets{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Coffee ring</h1>
+    <p class="sub">Set a cup down and lift it. The cup's base leaves a thin film of water with a ring of coffee where the liquid clung to its rim; as the film dries from its edges in, rim flow pulls pigment outward into a dark ring. Click either sheet: the SAME cup lands on both; only edge darkening differs — measured headless, the dried rim is ~70% darker with it on.</p>
+
+    <div class="grp">
+      <div class="lab">Cup — <code class="api">paint(..)</code> around a circle</div>
+      <div class="mini" style="margin:0 0 4px;">Cup size</div>
+      <input type="range" id="size" min="0.07" max="0.2" step="0.005" value="0.13">
+      <div class="mini" style="margin:8px 0 4px;">Roast — light → dark (pigment mix)</div>
+      <input type="range" id="roast" min="0" max="1" step="0.05" value="0.6">
+      <div class="mini" style="margin:8px 0 4px;">Spill — how much coffee the cup leaves</div>
+      <input type="range" id="load" min="0.7" max="2" step="0.05" value="2">
+      <div class="mini" id="cupReadout">R 0.13 · roast 0.60 · waterLoad(1.60)</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Drying — <code class="api">evaporation(x)</code></div>
+      <input type="range" id="evap" min="2" max="14" step="0.5" value="6">
+      <div class="mini" id="evapReadout">evaporation(6) — the ring forms WHILE it dries; higher dries faster</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Lift — a tilted pick-up</div>
+      <div class="row">
+        <button class="pill" id="tilt">tilted lift</button>
+      </div>
+      <div class="mini">A cup lifted at an angle drags a bead of coffee to one side of the ring — more water there means a heavier rim on that arc.</div>
+    </div>
+
+    <div class="grp">
+      <div class="row">
+        <button class="pill" id="three">three cups</button>
+        <button class="pill" id="reset">Reset</button>
+      </div>
+      <div class="mini">Three overlapping rings, like a table after a long morning.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="sheets">
+      <div>
+        <div class="stage" id="stageA"></div>
+        <div class="cap">edgeDarkening(true) — the coffee ring</div>
+      </div>
+      <div>
+        <div class="stage" id="stageB"></div>
+        <div class="cap">edgeDarkening(false) — same cups, no rim flow</div>
+      </div>
+    </div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../../engine/dist/washes.standalone.js"></script>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const status = m => { statusEl.textContent = m; };
+
+const mk = host => window.Washes.create(host, { gpu:false, pointer:false, canvasScale:1 });
+const A = mk($('stageA'));   // the coffee ring
+const B = mk($('stageB'));   // the control
+const BOTH = [A, B];
+for (const wc of BOTH){ wc.paperColor('#fdf3ee'); wc.paintLoad(0.55); }
+A.edgeDarkening(true);
+B.edgeDarkening(false);
+
+let tilt = false;
+
+function settings(){
+  return { R:Number($('size').value), roast:Number($('roast').value),
+           load:Number($('load').value), evap:Number($('evap').value) };
+}
+function applySettings(){
+  const s = settings();
+  for (const wc of BOTH){ wc.waterLoad(s.load); wc.evaporation(s.evap); }
+  $('cupReadout').textContent = 'R '+s.R.toFixed(2)+' · roast '+s.roast.toFixed(2)+' · waterLoad('+s.load.toFixed(2)+')';
+  $('evapReadout').textContent = 'evaporation('+s.evap+')';
+  return s;
+}
+
+// Coffee is a premixed stack over the stock trio — Kubelka–Munk mixes the
+// passes on the paper (the hero's mixDab trick). Darker roast = more rose
+// and blue under the yellow.
+function coffeeDab(wc, nx, ny, nr, roast, k){
+  wc.paint(nx, ny, nr, 'yellow', (0.55 - 0.10*roast) * k);
+  wc.paint(nx, ny, nr, 'rose',   (0.30 + 0.25*roast) * k);
+  wc.paint(nx, ny, nr, 'blue',   (0.16 + 0.34*roast) * k);
+}
+
+// The cup's base: a thin FILM of water across the disc (what the base
+// wets), plus an annulus of coffee where the liquid clung to the rim.
+// The film matters: edge darkening is deliberately weak on small isolated
+// patches, so a bare thin ring barely rims — the film joins it into one
+// wet disc whose boundary dries like a real stain (tuned headless: dried
+// rim 0.31 with edge darkening vs 0.18 without, ~70% darker).
+function cup(nx, ny){
+  const s = applySettings();
+  const ringW = Math.max(0.013, s.R * 0.3);
+  const steps = Math.max(18, Math.round((2 * Math.PI * s.R) / (ringW * 0.6)));
+  const tiltA = Math.random() * 2 * Math.PI;      // where a tilted cup drags its bead
+  for (const wc of BOTH){
+    for (let r = 0; r < s.R; r += s.R / 5){        // the base film, centre out
+      const n = Math.max(6, Math.round(12 * r / s.R) * 6);
+      for (let i = 0; i < n; i++){
+        const a = (2 * Math.PI * i) / n;
+        wc.paint(nx + r * Math.cos(a), ny + r * Math.sin(a), s.R / 3, 'water', 0.5);
+      }
+    }
+    for (let i = 0; i < steps; i++){
+      const a = (2 * Math.PI * i) / steps;
+      const wob = 1 + (Math.random() - 0.5) * 0.05;
+      const x = nx + s.R * wob * Math.cos(a);
+      const y = ny + s.R * wob * Math.sin(a);
+      coffeeDab(wc, x, y, ringW, s.roast, 0.5);
+    }
+    if (tilt){
+      // the dragged bead: a heavier, wetter arc on one side
+      for (let t = -0.45; t <= 0.45; t += 0.11){
+        const a = tiltA + t;
+        coffeeDab(wc, nx + s.R * Math.cos(a), ny + s.R * Math.sin(a), ringW * 1.5, s.roast, 0.5);
+      }
+    }
+  }
+  status('cup('+nx.toFixed(2)+', '+ny.toFixed(2)+') R '+s.R.toFixed(2)+(tilt?' + tilted lift':'')+' — same stamp on BOTH sheets; watch the left rim darken as it dries');
+}
+
+function locate(wc, e){
+  const r = wc.displayRect();
+  return { nx:(e.clientX - r.x) / r.width, ny:(e.clientY - r.y) / r.height };
+}
+$('stageA').addEventListener('pointerdown', e => { const p = locate(A, e); cup(p.nx, p.ny); });
+$('stageB').addEventListener('pointerdown', e => { const p = locate(B, e); cup(p.nx, p.ny); });
+
+$('size').addEventListener('input', applySettings);
+$('roast').addEventListener('input', applySettings);
+$('load').addEventListener('input', applySettings);
+$('evap').addEventListener('input', applySettings);
+
+$('tilt').addEventListener('click', () => {
+  tilt = !tilt;
+  $('tilt').classList.toggle('on', tilt);
+  status('tilted lift: '+(tilt ? 'on — the next cup drags a bead to one side' : 'off'));
+});
+
+$('three').addEventListener('click', () => {
+  const spots = [[0.38, 0.42], [0.60, 0.52], [0.47, 0.66]];
+  for (const [x, y] of spots) cup(x + (Math.random()-0.5)*0.04, y + (Math.random()-0.5)*0.04);
+  status('three cups — overlapping rings, edgeDarkening(true) left vs (false) right');
+});
+
+$('reset').addEventListener('click', () => {
+  for (const wc of BOTH){ wc.reset(); wc.paperColor('#fdf3ee'); }
+  applySettings();
+  status('reset — both sheets wiped');
+});
+
+applySettings();
+cup(0.5, 0.48);
+status('ready — a cup is already down; watch the LEFT rim darken as it dries, then click to set more down');
+</script>
+</body>
+</html>
