@@ -54,15 +54,58 @@ export interface WashesStateSnapshotGlaze {
 }
 
 /**
+ * v2.6 — an N-channel painting snapshot (the channel count is anything
+ * but 3; 3-channel paintings keep writing @1/@2 byte-identically).
+ * Pigment planes are channel-major planar: channel k occupies
+ * [k·N, (k+1)·N). Mask and the glaze re-wet flag are their own planes,
+ * and the resolved palette records ride along — an N-channel painting
+ * is meaningless without its pigment identities. loadState() resizes
+ * the instance to `channels` and installs the palette.
+ */
+export interface WashesStateSnapshotN {
+  format: 'washes-state@3';
+  channels: number;
+  layering: 'mixed' | 'glaze';
+  GW: number;
+  GH: number;
+  /** (u, v, pressure, wet) interleaved, length GW*GH*4 */
+  fluid: Float32Array;
+  /** channel-major planar, length GW*GH*channels */
+  pigment: Float32Array;
+  /** channel-major planar, length GW*GH*channels */
+  deposit: Float32Array;
+  /** its own plane, length GW*GH */
+  mask: Float32Array;
+  paper: Float32Array;
+  /** glaze only — channel-major planar */
+  fixedBase?: Float32Array;
+  fixedTop?: Float32Array;
+  /** glaze only — the re-wet flag plane */
+  arm?: Uint8Array;
+  /** the palette at save time (palette() reader shape), length channels */
+  palette: PigmentRecord[];
+}
+
+/**
  * A painting snapshot from saveState(). Mixed paintings are
  * "washes-state@1" (unchanged since v1.22); glaze paintings (v2.4) are
- * "washes-state@2". loadState() accepts both and restores the snapshot's
- * layering mode.
+ * "washes-state@2"; N-channel paintings (v2.6) are "washes-state@3".
+ * loadState() accepts all three and restores the snapshot's layering
+ * mode (and, for @3, its channel count and palette).
  */
-export type WashesStateSnapshot = WashesStateSnapshotMixed | WashesStateSnapshotGlaze;
+export type WashesStateSnapshot =
+  | WashesStateSnapshotMixed
+  | WashesStateSnapshotGlaze
+  | WashesStateSnapshotN;
 
 /** Pigment slot index. 0 = quinacridone rose, 1 = hansa yellow, 2 = cerulean blue. */
-export type PigmentIndex = 0 | 1 | 2;
+/**
+ * v2.6 — a pigment CHANNEL index. The palette's length sets the channel
+ * count (`channels()`), so any non-negative integer below it is valid;
+ * the historical `0 | 1 | 2` union survives as documentation of the
+ * 3-channel default.
+ */
+export type PigmentIndex = number;
 
 /**
  * Named brushes that aren't tied to a pigment slot.
@@ -685,6 +728,12 @@ export interface SampleResult {
   fixed: PigmentSample;
   /** suspended + deposited + fixed. */
   pigment: PigmentSample;
+  /**
+   * v2.6 — per-channel totals (suspended + deposited + dried bands) for
+   * ALL channels, length `channels()`. The r/g/b fields above name slots
+   * 0/1/2 only (0 where the palette is smaller).
+   */
+  channels: number[];
   /** 0..1 ink density (mean of pigment channels, normalized to MAX_PIGMENT). */
   density: number;
 }
@@ -919,7 +968,7 @@ export interface WashesInstance {
   pigment(v: PigmentOption): WashesInstance;
 
   /** Read-only list of available pigment indices. */
-  pigments(): PigmentIndex[];
+  pigments(): { index: number; name: string }[];
 
   /** Paint load: how much pigment is delivered per stamp. 0..1. Getter with no arg; chains when set. */
   paintLoad(): number;
@@ -1151,6 +1200,13 @@ export interface WashesInstance {
    * v2.5 — entries may also be bare strings: pigment-library slugs or
    * display names — `palette(['french-ultramarine', 'burnt-umber',
    * 'hansa-yellow'])`. Strings and spec objects mix freely.
+   *
+   * v2.6 — any length ≥ 1: the list's length SETS the channel count
+   * (`channels()`). Growing appends empty channels (existing paint
+   * intact); shrinking drops the removed channels' paint with a console
+   * warning. At a count other than 3 the GPU sim and the WebGL render
+   * decline (warn + CPU paths), and memory/sim cost grow linearly
+   * (≈ 12 B/cell/channel, + 8 in glaze mode, + 4 with fade).
    */
   palette(list: (PigmentSpec | string)[] | null): WashesInstance;
   palette(): PigmentRecord[];
@@ -1162,6 +1218,12 @@ export interface WashesInstance {
    * every call; load any 3 via `palette()` using their slugs.
    */
   pigmentLibrary(): LibraryPigment[];
+
+  /**
+   * v2.6 — the live pigment-channel count (the palette's length; 3 for
+   * the stock set). Read-only — resize through `palette()`.
+   */
+  channels(): number;
 
   /**
    * v2.5 — Kubelka-Munk-render one pigment to a flat `'#rrggbb'` color: a

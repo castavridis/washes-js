@@ -462,7 +462,8 @@
     // blue → rose with one stop every RAINBOW_STOP_MS, so a continuous
     // stroke smears through the full pigment cycle. See rainbowWeights().
     const RAINBOW_INDEX = -3;
-    const RAINBOW_PERIOD_MS = 2250;
+    // v2.6 — the period is CH stops of RAINBOW_STOP_MS each (2250 at the
+    // default 3 channels). _rainbowPeriod() reads the live channel count.
     const RAINBOW_STOP_MS = 750;
     // A sentinel for the masking-fluid brush (v0.13). Real-world masking
     // fluid is liquid latex that paints on, dries to a rubbery film, and
@@ -710,28 +711,30 @@
     // state-arrays block below.
     // Shared output array to avoid per-call allocation. Read after each
     // updateRainbowWeights call.
-    const rainbowW = [0, 0, 0];
+    // v2.6 — sized to the live channel count (resized lazily; palette()
+    // can change CH at runtime). The generic cycle reproduces the old
+    // three hand-written segments bitwise at CH === 3: seg·STOP is an
+    // exact integer, so f = (t − seg·STOP)/STOP matches each branch.
+    let rainbowW = [0, 0, 0];
+    function _rainbowPeriod() {
+      return (typeof CH === "number" ? CH : 3) * RAINBOW_STOP_MS;
+    }
     function updateRainbowWeights(t_ms) {
-      // Three linear segments: rose→yellow, yellow→blue, blue→rose.
-      // The wraparound (blue→rose) closes the loop so a continuous stroke
+      // CH linear segments: each stop hands off to the next channel; the
+      // wraparound (last → first) closes the loop so a continuous stroke
       // doesn't have a discontinuity at the cycle boundary.
-      const t = t_ms % RAINBOW_PERIOD_MS;
-      if (t < RAINBOW_STOP_MS) {
-        const f = t / RAINBOW_STOP_MS;
-        rainbowW[0] = 1 - f;
-        rainbowW[1] = f;
-        rainbowW[2] = 0;
-      } else if (t < 2 * RAINBOW_STOP_MS) {
-        const f = (t - RAINBOW_STOP_MS) / RAINBOW_STOP_MS;
-        rainbowW[0] = 0;
-        rainbowW[1] = 1 - f;
-        rainbowW[2] = f;
-      } else {
-        const f = (t - 2 * RAINBOW_STOP_MS) / RAINBOW_STOP_MS;
-        rainbowW[0] = f;
-        rainbowW[1] = 0;
-        rainbowW[2] = 1 - f;
+      const n = typeof CH === "number" ? CH : 3;
+      if (rainbowW.length !== n) rainbowW = new Array(n);
+      const t = t_ms % (n * RAINBOW_STOP_MS);
+      const seg = Math.floor(t / RAINBOW_STOP_MS);
+      const f = (t - seg * RAINBOW_STOP_MS) / RAINBOW_STOP_MS;
+      for (let k = 0; k < n; k++) rainbowW[k] = 0;
+      if (n === 1) {
+        rainbowW[0] = 1;
+        return;
       }
+      rainbowW[seg] = 1 - f;
+      rainbowW[(seg + 1) % n] = f;
     }
     let currentPigment = 0;
     let brushSize = 28; // diameter in display pixels

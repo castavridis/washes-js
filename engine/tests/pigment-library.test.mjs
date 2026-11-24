@@ -146,8 +146,16 @@ ok('deep-copy discipline: library and palette reads are isolated');
     /unknown pigment 'burnt-sienna'[\s\S]*french-ultramarine/,
     'unknown slug throws and lists the roster',
   );
-  assert.throws(() => wc.palette(['burnt-umber', 'hansa-yellow']), /exactly 3/, 'exactly-3 rule still enforced');
-  ok('unknown-slug and wrong-arity errors are loud');
+  // v2.6 — the exactly-3 rule is gone: the list's length sets the channel
+  // count. A 2-entry palette resizes to 2 channels; palette(null) restores
+  // the stock 3. (tests/n-channels.test.mjs covers the full contract.)
+  wc.palette(['burnt-umber', 'hansa-yellow']);
+  assert.equal(wc.channels(), 2, 'a 2-entry palette resizes to 2 channels');
+  assert.equal(wc.palette().length, 2, 'palette() reads back 2 records');
+  wc.palette(null);
+  assert.equal(wc.channels(), 3, 'palette(null) restores the stock 3');
+  assert.throws(() => wc.palette([]), /non-empty/, 'an empty list still throws');
+  ok('unknown-slug and empty-list errors are loud; length sets the channel count');
 
   wc.palette(null);
   pal = wc.palette();
