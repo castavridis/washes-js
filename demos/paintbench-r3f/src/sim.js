@@ -1,0 +1,274 @@
+// sim.js — the painting-bench simulation, no rendering.
+// The brush reservoir, water glass, and paint cakes live here; the scene
+// (BenchScene.jsx) only draws this state and feeds pointer zones back in.
+// Everything that touches the washes engine goes through this module, so the
+// engine-call surface stays identical to the original 2D bench.
+
+export const T = {
+  DIP_RATE: 1.4,            // water/sec at full submersion (scaled by depth)
+  RINSE_RATE: 2.0,          // 1/sec exchange rate between bristles and glass water
+  MURK_TO_GLASS: 0.9,       // fraction of shed pigment that becomes glass murk
+  MURK_EQ: 0.6,             // bristles relax toward murk*this while soaking
+  SWIRL_PIG_PER_UNIT: 0.16, // pigment gained per world unit travelled in a cake
+  SWIRL_WATER_COST: 0.15,   // water spent per unit pigment actually lifted
+  STROKE_WATER_PER_DIST: 0.35, // reservoir spent per normalized unit of paper travel
+  STROKE_PAINT_PER_DIST: 0.3,
+  FADE_THRESHOLD: 0.35,     // below: deposits fade out as the reservoir empties
+  DEAD_THRESHOLD: 0.05,     // below: no stroke() at all
+  WATERLOAD_MIN: 0.15,
+  WATERLOAD_MAX: 1.2,       // the brush caps cell wetness at 1.0; >~0.6 adds little
+  STRENGTH_BASE: 0.65,
+  SHARE_MIN: 0.05,          // pigment share below this is not stroked or shown
+};
+
+export const PIGS = ['rose', 'yellow', 'blue'];
+const FALLBACK = { rose: '#d6407e', yellow: '#f0c428', blue: '#4a86c6' };
+
+export function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+export function lerp(a, b, t) { return a + (b - a) * t; }
+export function hexRgb(h) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(h);
+  if (!m) return [200, 200, 200];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function createSim(hostEl, statusFn) {
+  const status = statusFn || function () {};
+
+  // ---- engine -------------------------------------------------------------
+  const wc = window.Washes.create(hostEl, {
+    gpu: false, pointer: false, layering: 'glaze', canvasScale: 1, seed: 7,
+  });
+  function setupSheet() {
+    wc.paperColor('#fdf3ee').brushSize(0.035).evaporation(10);
+    wc.dry(); // the sheet starts damp; glazes need a dry base
+  }
+  setupSheet();
+  const BRUSH_R = wc.brushSize();
+
+  const COLORS = { rose: FALLBACK.rose, yellow: FALLBACK.yellow, blue: FALLBACK.blue };
+  try {
+    const recs = wc.palette();
+    for (const rec of recs) {
+      if (rec && typeof rec.color === 'string' && FALLBACK[rec.name]) COLORS[rec.name] = rec.color;
+    }
+  } catch (e) { /* stock records may be K/S-only; fallbacks stand */ }
+
+  // ---- state --------------------------------------------------------------
+  const brush = {
+    water: 0.5,
+    pigs: { rose: 0, yellow: 0, blue: 0 },
+    press: 0.7,
+    down: false, zone: 'air', visible: false,
+  };
+  const glass = { murk: { rose: 0, yellow: 0, blue: 0 } };
+  const cakes = { rose: { wear: 0 }, yellow: { wear: 0 }, blue: { wear: 0 } };
+  const dip = { active: false, maxDepth: 0, gained: 0 };
+  const wisps = [];   // {dx, dz, y01, r, a, vy, color} — glass-local; y01: 1 surface → 0 bottom
+  const ripples = []; // {dx, dz, r, a} — on the water surface
+
+  let fadeEchoed = false, deadEchoed = false;
+  let swirlEchoAt = 0, rippleAt = 0, murkReadAt = 0;
+
+  function totalPigs() { return brush.pigs.rose + brush.pigs.yellow + brush.pigs.blue; }
+  function mixColor(pigs, fallbackPale) {
+    const tot = pigs.rose + pigs.yellow + pigs.blue;
+    if (tot <= 0.001) return fallbackPale || [203, 191, 174];
+    const out = [0, 0, 0];
+    for (const k of PIGS) {
+      const c = hexRgb(COLORS[k]), w = pigs[k] / tot;
+      out[0] += c[0] * w; out[1] += c[1] * w; out[2] += c[2] * w;
+    }
+    const dark = 1 - 0.2 * clamp(tot, 0, 1); // heavier loads read a touch deeper
+    return [out[0] * dark | 0, out[1] * dark | 0, out[2] * dark | 0];
+  }
+  function murkColor() {
+    const tot = glass.murk.rose + glass.murk.yellow + glass.murk.blue;
+    const c = mixColor(glass.murk, [150, 180, 200]);
+    return { c, tot, alpha: clamp(0.14 + tot * 0.75, 0.14, 0.88) };
+  }
+
+  // ---- brush -> engine ----------------------------------------------------
+  function activePigs() {
+    const tot = totalPigs(), out = [];
+    if (tot <= 0) return out;
+    for (const k of PIGS) { if (brush.pigs[k] / tot > T.SHARE_MIN) out.push(k); }
+    return out;
+  }
+
+  // 1 while the reservoir is comfortable, sinking to 0 at DEAD_THRESHOLD —
+  // a parched brush fades out instead of switching texture.
+  function fadeFactor() {
+    return clamp((brush.water - T.DEAD_THRESHOLD) / (T.FADE_THRESHOLD - T.DEAD_THRESHOLD), 0, 1);
+  }
+
+  function pushBrushToEngine(slots) {
+    // Each coincident stroke stamps its own water, so split the load across
+    // the active pigment slots to keep mixed loads from flooding the sheet.
+    const load = lerp(T.WATERLOAD_MIN, T.WATERLOAD_MAX, brush.water) / Math.max(1, slots);
+    wc.waterLoad(load);
+    wc.paintLoad(Math.min(1, totalPigs()));
+    if (brush.water < T.FADE_THRESHOLD) {
+      if (!fadeEchoed) {
+        status('// reservoir low — strokes fading (waterLoad ' + load.toFixed(2) + ')');
+        fadeEchoed = true;
+      }
+    } else {
+      fadeEchoed = false;
+    }
+  }
+
+  function dominantPig() {
+    let best = null, bv = 0;
+    for (const k of PIGS) { if (brush.pigs[k] > bv) { bv = brush.pigs[k]; best = k; } }
+    return best;
+  }
+
+  function dabAt(nx, ny, announce) {
+    if (brush.water < T.DEAD_THRESHOLD) {
+      if (!deadEchoed) { status('// brush is dry — dip the glass'); deadEchoed = true; }
+      return;
+    }
+    deadEchoed = false;
+    const tot = totalPigs();
+    const slots = activePigs();
+    const fade = fadeFactor();
+    const nr = BRUSH_R * (0.6 + 0.4 * brush.water); // a parched brush paints narrower
+    if (tot < 0.04) {
+      // clean wet brush: a water stroke scrubs and lifts instead of depositing
+      pushBrushToEngine(1);
+      wc.stroke(nx, ny, { pigment: 'water', strength: T.STRENGTH_BASE * brush.press * fade, nradius: nr });
+      if (announce) status('stroke(' + nx.toFixed(2) + ', ' + ny.toFixed(2) + ", { pigment: 'water' }) — a clean wet brush lifts paint");
+    } else {
+      pushBrushToEngine(slots.length);
+      for (const k of slots) {
+        wc.stroke(nx, ny, {
+          pigment: k,
+          strength: T.STRENGTH_BASE * brush.press * fade * (brush.pigs[k] / tot),
+          nradius: nr,
+        });
+      }
+      if (announce) status('stroke(' + nx.toFixed(2) + ', ' + ny.toFixed(2) + ", { pigment: '" + dominantPig() + "' })");
+    }
+  }
+
+  function depleteOnPaper(dist) {
+    brush.water = Math.max(0, brush.water - dist * T.STROKE_WATER_PER_DIST * brush.press);
+    const tot = totalPigs();
+    if (tot > 0) {
+      const loss = dist * T.STROKE_PAINT_PER_DIST * brush.press;
+      for (const k of PIGS) {
+        brush.pigs[k] = Math.max(0, brush.pigs[k] - loss * (brush.pigs[k] / tot));
+      }
+    }
+  }
+
+  // ---- cakes --------------------------------------------------------------
+  function swirlCake(pig, dist) {
+    let gain = dist * T.SWIRL_PIG_PER_UNIT * Math.sqrt(brush.water); // a dry brush lifts little
+    // only pigment the bristles can still hold costs water or wears the cake
+    gain = Math.min(1 - brush.pigs[pig], gain);
+    if (gain > 0) {
+      brush.pigs[pig] += gain;
+      brush.water = Math.max(0, brush.water - gain * T.SWIRL_WATER_COST);
+      cakes[pig].wear = Math.min(1, cakes[pig].wear + gain * 0.02);
+      const now = performance.now();
+      if (now - swirlEchoAt > 250) {
+        swirlEchoAt = now;
+        status('paintLoad(' + Math.min(1, totalPigs()).toFixed(2) + ") — loading '" + pig + "'");
+      }
+    }
+  }
+
+  // ---- glass --------------------------------------------------------------
+  // depth ∈ (0,1]: how far below the waterline the tip sits. dx ∈ [-1,1]: where
+  // across the glass, for wisp/ripple placement. Called every frame while dipping.
+  function dipTick(depth, dx, dt, nowMs) {
+    dip.active = true;
+    dip.maxDepth = Math.max(dip.maxDepth, depth);
+    const dw = Math.min(1 - brush.water, depth * T.DIP_RATE * dt);
+    brush.water += dw;
+    dip.gained += dw;
+    // bristles relax toward the water's dirtiness: a loaded brush sheds
+    // pigment into the glass, and a brush left soaking in a murky glass
+    // slowly discolors toward murk * MURK_EQ (the glass is big, so its
+    // murk doesn't drop when the brush takes some up)
+    const relaxF = (1 - Math.exp(-T.RINSE_RATE * dt)) * (0.3 + 0.7 * depth);
+    for (const p of PIGS) {
+      const delta = (brush.pigs[p] - glass.murk[p] * T.MURK_EQ) * relaxF;
+      if (delta > 0) {
+        brush.pigs[p] -= delta;
+        glass.murk[p] = Math.min(1, glass.murk[p] + delta * T.MURK_TO_GLASS);
+        if (delta > 0.0004 && wisps.length < 16) {
+          wisps.push({
+            dx: clamp(dx, -0.8, 0.8) + (Math.random() - 0.5) * 0.3,
+            dz: (Math.random() - 0.5) * 0.5,
+            y01: 1 - depth * 0.3,
+            r: 0.1 + Math.random() * 0.12, a: 0.5, vy: 0.35 + Math.random() * 0.25,
+            color: hexRgb(COLORS[p]),
+          });
+        }
+      } else if (delta < 0) {
+        brush.pigs[p] = Math.min(1, brush.pigs[p] - delta);
+      }
+    }
+    if (nowMs - rippleAt > 180) {
+      rippleAt = nowMs;
+      ripples.push({ dx: clamp(dx, -0.7, 0.7), dz: 0, r: 0.08, a: 0.4 });
+    }
+  }
+
+  function endDip() {
+    if (!dip.active) return;
+    dip.active = false;
+    if (dip.gained > 0.01) {
+      status('waterLoad(' + lerp(T.WATERLOAD_MIN, T.WATERLOAD_MAX, brush.water).toFixed(2)
+        + ').paintLoad(' + Math.min(1, totalPigs()).toFixed(2)
+        + ') — dipped ' + dip.maxDepth.toFixed(2) + ' deep');
+    }
+    dip.maxDepth = 0; dip.gained = 0;
+  }
+
+  function freshWater() {
+    glass.murk.rose = 0; glass.murk.yellow = 0; glass.murk.blue = 0;
+    wisps.length = 0;
+    updateMurkReadout();
+    status('// fresh water — glass rinsed (page state, no engine call)');
+  }
+
+  // the panel's live tally of how much pigment the glass water holds
+  let murkEl = null;
+  function updateMurkReadout() {
+    if (!murkEl) murkEl = document.getElementById('murkReadout');
+    if (!murkEl) return;
+    const m = glass.murk, tot = m.rose + m.yellow + m.blue;
+    murkEl.textContent = tot < 0.005
+      ? 'glass — clean water'
+      : 'glass pigment — rose ' + m.rose.toFixed(2) + ' · yellow ' + m.yellow.toFixed(2)
+        + ' · blue ' + m.blue.toFixed(2) + ' · Σ ' + tot.toFixed(2);
+  }
+
+  // ---- per-frame particle aging (wisps sink, ripples spread) --------------
+  function age(dt, nowMs) {
+    for (let w = wisps.length - 1; w >= 0; w--) {
+      const ws = wisps[w];
+      ws.y01 -= ws.vy * 0.3 * dt; ws.r += 0.12 * dt; ws.a -= 0.5 * dt;
+      if (ws.a <= 0 || ws.y01 <= 0.08) wisps.splice(w, 1);
+    }
+    for (let r = ripples.length - 1; r >= 0; r--) {
+      ripples[r].r += 0.9 * dt; ripples[r].a -= 0.8 * dt;
+      if (ripples[r].a <= 0) ripples.splice(r, 1);
+    }
+    if (nowMs - murkReadAt > 250) { murkReadAt = nowMs; updateMurkReadout(); }
+  }
+
+  return {
+    wc, T, PIGS, COLORS, BRUSH_R,
+    brush, glass, cakes, dip, wisps, ripples,
+    status, setupSheet,
+    totalPigs, mixColor, murkColor, fadeFactor, dominantPig,
+    dabAt, depleteOnPaper, swirlCake, dipTick, endDip, freshWater,
+    updateMurkReadout, age,
+  };
+}

@@ -1,0 +1,77 @@
+// main.jsx — boots the bench: creates the washes engine in a hidden host,
+// mounts the react-three-fiber scene into #stage, and wires the plain-DOM
+// side panel (drying, gravity, glass, sheet) exactly like the 2D bench did.
+import { createRoot } from 'react-dom/client';
+import { createSim } from './sim.js';
+import { BenchScene } from './BenchScene.jsx';
+
+function $(id) { return document.getElementById(id); }
+
+const statusEl = $('status');
+function status(m) { statusEl.textContent = m; }
+
+const sim = createSim($('engineHost'), status);
+const wc = sim.wc;
+
+createRoot($('stage')).render(<BenchScene sim={sim} />);
+
+// ---- panel ----------------------------------------------------------------
+$('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });
+$('fresh').addEventListener('click', function () { sim.freshWater(); });
+$('clear').addEventListener('click', function () {
+  wc.clearPaint(); wc.dry();
+  status('clearPaint() → dry()');
+});
+$('reset').addEventListener('click', function () {
+  wc.reset(); sim.setupSheet(); applyGravity(false);
+  status('reset() → dry()');
+});
+
+// ---- gravity + runs -------------------------------------------------------
+let gravDir = 'flat', runsOn = false;
+const gravEl = $('grav'), gravRead = $('gravReadout');
+const DIR_PILLS = { flat: $('gravFlat'), down: $('gravDown'), radial: $('gravRadial') };
+
+function applyGravity(echo) {
+  const s = Number(gravEl.value);
+  if (gravDir === 'flat') {
+    wc.gravityStrength(0).edgeMode('closed');
+    gravRead.textContent = 'gravityStrength(0) — flat on the table';
+    if (echo) status("gravityStrength(0).edgeMode('closed') — the sheet lies flat");
+  } else {
+    wc.edgeMode('closed-gravity').gravityDirection(gravDir).gravityStrength(s);
+    gravRead.textContent = "gravityDirection('" + gravDir + "').gravityStrength(" + s.toFixed(3) + ')';
+    if (echo) status("edgeMode('closed-gravity').gravityDirection('" + gravDir + "').gravityStrength(" + s.toFixed(3) + ')');
+  }
+}
+Object.keys(DIR_PILLS).forEach(function (d) {
+  DIR_PILLS[d].addEventListener('click', function () {
+    gravDir = d;
+    for (const k in DIR_PILLS) DIR_PILLS[k].classList.toggle('on', k === d);
+    applyGravity(true);
+  });
+});
+gravEl.addEventListener('input', function () { applyGravity(true); });
+$('runsToggle').addEventListener('click', function () {
+  runsOn = !runsOn;
+  wc.runs(runsOn);
+  $('runsToggle').textContent = 'runs(' + runsOn + ')';
+  status('runs(' + runsOn + ')' + (runsOn
+    ? ' — free water streams downhill, loaded strokes drip'
+    : ' — water stays where the brush put it'));
+});
+
+// ---- HTML gauge bars (wtr / pnt / cup), refreshed a few times a second ----
+const gWtr = $('gWtr'), gPnt = $('gPnt'), gCup = $('gCup');
+setInterval(function () {
+  const mk = sim.murkColor();
+  const pc = sim.mixColor(sim.brush.pigs);
+  gWtr.style.height = (sim.brush.water * 100).toFixed(1) + '%';
+  gPnt.style.height = (Math.min(1, sim.totalPigs()) * 100).toFixed(1) + '%';
+  gPnt.style.background = 'rgb(' + pc[0] + ',' + pc[1] + ',' + pc[2] + ')';
+  gCup.style.height = (Math.min(1, mk.tot) * 100).toFixed(1) + '%';
+  gCup.style.background = 'rgba(' + mk.c[0] + ',' + mk.c[1] + ',' + mk.c[2] + ','
+    + Math.max(0.35, mk.alpha).toFixed(2) + ')';
+}, 250);
+
+status("create({ layering: 'glaze' }) · dry() — dip the glass, swirl a cake, paint");
