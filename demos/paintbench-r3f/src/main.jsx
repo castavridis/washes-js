@@ -12,18 +12,24 @@ function status(m) { statusEl.textContent = m; }
 
 const sim = createSim($('engineHost'), status);
 const wc = sim.wc;
+window.__bench = sim; // smoke-test / console hook
 
 createRoot($('stage')).render(<BenchScene sim={sim} />);
 
 // ---- panel ----------------------------------------------------------------
 $('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });
-$('fresh').addEventListener('click', function () { sim.freshWater(); });
+$('fresh').addEventListener('click', function () {
+  sim.freshWater();
+  if (sim.phys) sim.phys.rightGlass(); // a refilled glass is an upright glass
+});
 $('clear').addEventListener('click', function () {
   wc.clearPaint(); wc.dry();
   status('clearPaint() → dry()');
 });
 $('reset').addEventListener('click', function () {
   wc.reset(); sim.setupSheet(); applyGravity(false);
+  sim.freshWater();
+  if (sim.phys) sim.phys.resetBench(); // stand the glass and pans back where they started
   status('reset() → dry()');
 });
 
@@ -74,4 +80,4 @@ setInterval(function () {
     + Math.max(0.35, mk.alpha).toFixed(2) + ')';
 }, 250);
 
-status("create({ layering: 'glaze' }) · dry() — dip the glass, swirl a cake, paint");
+status("create({ layering: 'glaze' }) · dry() — dip the glass, swirl a cake, paint. Mind the glass: the bench is rigid-body physics now, and it tips.");

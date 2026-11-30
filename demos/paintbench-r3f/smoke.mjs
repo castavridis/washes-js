@@ -74,6 +74,75 @@ console.log('after rinse:', await page.locator('#murkReadout').textContent());
 await page.waitForTimeout(800);
 await page.screenshot({ path: path.join(outDir, 'smoke-after.png') });
 
+// ---- physics checks -------------------------------------------------------
+const fails = [];
+
+// 5) bristle splay: pressing the brush into the paper must squash the cone
+await page.mouse.move(stage.x + stage.width * 0.5, stage.y + stage.height * 0.33);
+await page.mouse.down();
+await page.waitForTimeout(400);
+const splay = await page.evaluate(() => window.__bench.brush.splay);
+await page.mouse.up();
+console.log('splay while pressed on paper:', splay);
+if (!(splay > 0.2)) fails.push(`splay while painting should exceed 0.2, got ${splay}`);
+
+// 6) knock the glass over: press at bench level beside it and sweep through
+await drag([[0.34, 0.86], [0.26, 0.82], [0.18, 0.76], [0.10, 0.70], [0.04, 0.66]], 50);
+await page.waitForTimeout(1500);
+let spilled = await page.evaluate(() => window.__bench.glass.spilled);
+if (!spilled) { // one more, more violent, pass
+  await drag([[0.38, 0.88], [0.24, 0.80], [0.12, 0.72], [0.02, 0.64]], 25);
+  await page.waitForTimeout(1500);
+  spilled = await page.evaluate(() => window.__bench.glass.spilled);
+}
+console.log('glass spilled after sweep:', spilled);
+console.log('status:', await page.locator('#status').textContent());
+console.log('murk readout:', await page.locator('#murkReadout').textContent());
+await page.screenshot({ path: path.join(outDir, 'smoke-knocked.png') });
+if (!spilled) fails.push('sweeping through the glass should knock it over');
+
+// 7) dipping a spilled glass must not refill the brush
+const wtrBefore = await page.evaluate(() => window.__bench.brush.water);
+await page.mouse.move(stage.x + stage.width * 0.18, stage.y + stage.height * 0.72);
+await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+const wtrAfter = await page.evaluate(() => window.__bench.brush.water);
+console.log('water before/after dipping the spilled glass:', wtrBefore, wtrAfter);
+if (spilled && wtrAfter - wtrBefore > 0.02) fails.push('a spilled glass should not load water');
+
+// 8) Fresh water rights + refills the glass
+console.log('bodies before fresh:', await page.evaluate(() => {
+  const p = window.__bench.phys, out = {};
+  const dump = (b) => { const t = b.translation(); return [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)]; };
+  if (p.glassBody?.current) out.glass = dump(p.glassBody.current);
+  for (const k in p.cakeBodies) if (p.cakeBodies[k].current) out[k] = dump(p.cakeBodies[k].current);
+  return out;
+}));
+await page.locator('#fresh').click();
+await page.waitForTimeout(50);
+console.log('right after fresh:', await page.evaluate(() => {
+  const p = window.__bench.phys, b = p.glassBody?.current;
+  const t = b ? b.translation() : {};
+  return { spilled: window.__bench.glass.spilled, upY: p.glassUpY, x: +t.x?.toFixed(2), y: +t.y?.toFixed(2), z: +t.z?.toFixed(2) };
+}));
+await page.waitForTimeout(550);
+const freshState = await page.evaluate(() => ({
+  spilled: window.__bench.glass.spilled,
+  upY: window.__bench.phys ? window.__bench.phys.glassUpY : null,
+}));
+console.log('after Fresh water:', freshState);
+if (freshState.spilled) fails.push('Fresh water should un-spill the glass');
+if (freshState.upY != null && freshState.upY < 0.95) fails.push(`glass should stand upright after Fresh water, upY=${freshState.upY}`);
+
+// 9) dipping works again after the refill
+await page.mouse.move(stage.x + stage.width * 0.18, stage.y + stage.height * 0.72);
+await page.mouse.down(); await page.waitForTimeout(900); await page.mouse.up();
+const wtrRefilled = await page.evaluate(() => window.__bench.brush.water);
+console.log('water after dipping the refilled glass:', wtrRefilled);
+if (wtrAfter < 0.95 && !(wtrRefilled - wtrAfter > 0.02)) fails.push('dipping the refilled glass should load water again');
+await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
+
+if (fails.length) { console.error('PHYSICS FAILS:'); fails.forEach((f) => console.error(' -', f)); }
+
 // gauge sanity
 const gauges = await page.evaluate(() => ({
   wtr: document.getElementById('gWtr').style.height,
@@ -86,5 +155,6 @@ console.log('gauges:', gauges);
 if (errors.length) { console.error('CONSOLE ERRORS:'); errors.forEach((e) => console.error(' -', e)); }
 await browser.close();
 server.close();
-console.log(errors.length ? 'SMOKE: errors present' : 'SMOKE: ok');
-process.exit(errors.length ? 1 : 0);
+const bad = errors.length + fails.length;
+console.log(bad ? 'SMOKE: errors present' : 'SMOKE: ok');
+process.exit(bad ? 1 : 0);

@@ -8,7 +8,8 @@ await build({
   bundle: true,
   minify: true,
   format: 'iife',
-  target: 'es2019',
+  target: 'es2020', // @dimforge/rapier3d-compat (BigInt etc.) needs es2020+
+
   jsx: 'automatic',
   outfile: '../paintbench.bundle.js',
   define: { 'process.env.NODE_ENV': '"production"' },

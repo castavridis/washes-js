@@ -60,9 +60,10 @@ export function createSim(hostEl, statusFn) {
     water: 0.5,
     pigs: { rose: 0, yellow: 0, blue: 0 },
     press: 0.7,
+    splay: 0, // 0..1 — how hard the paper is squashing the bristles (set by the scene)
     down: false, zone: 'air', visible: false,
   };
-  const glass = { murk: { rose: 0, yellow: 0, blue: 0 } };
+  const glass = { murk: { rose: 0, yellow: 0, blue: 0 }, spilled: false };
   const cakes = { rose: { wear: 0 }, yellow: { wear: 0 }, blue: { wear: 0 } };
   const dip = { active: false, maxDepth: 0, gained: 0 };
   const wisps = [];   // {dx, dz, y01, r, a, vy, color} — glass-local; y01: 1 surface → 0 bottom
@@ -134,18 +135,20 @@ export function createSim(hostEl, statusFn) {
     const tot = totalPigs();
     const slots = activePigs();
     const fade = fadeFactor();
-    const nr = BRUSH_R * (0.6 + 0.4 * brush.water); // a parched brush paints narrower
+    // a parched brush paints narrower; squashed bristles splay the stroke wider
+    const nr = BRUSH_R * (0.6 + 0.4 * brush.water) * (1 + 0.5 * brush.splay);
+    const push = 0.85 + 0.45 * brush.splay; // leaning in presses more paint out
     if (tot < 0.04) {
       // clean wet brush: a water stroke scrubs and lifts instead of depositing
       pushBrushToEngine(1);
-      wc.stroke(nx, ny, { pigment: 'water', strength: T.STRENGTH_BASE * brush.press * fade, nradius: nr });
+      wc.stroke(nx, ny, { pigment: 'water', strength: T.STRENGTH_BASE * brush.press * push * fade, nradius: nr });
       if (announce) status('stroke(' + nx.toFixed(2) + ', ' + ny.toFixed(2) + ", { pigment: 'water' }) — a clean wet brush lifts paint");
     } else {
       pushBrushToEngine(slots.length);
       for (const k of slots) {
         wc.stroke(nx, ny, {
           pigment: k,
-          strength: T.STRENGTH_BASE * brush.press * fade * (brush.pigs[k] / tot),
+          strength: T.STRENGTH_BASE * brush.press * push * fade * (brush.pigs[k] / tot),
           nradius: nr,
         });
       }
@@ -185,6 +188,7 @@ export function createSim(hostEl, statusFn) {
   // depth ∈ (0,1]: how far below the waterline the tip sits. dx ∈ [-1,1]: where
   // across the glass, for wisp/ripple placement. Called every frame while dipping.
   function dipTick(depth, dx, dt, nowMs) {
+    if (glass.spilled) return; // nothing left to dip into
     dip.active = true;
     dip.maxDepth = Math.max(dip.maxDepth, depth);
     const dw = Math.min(1 - brush.water, depth * T.DIP_RATE * dt);
@@ -230,11 +234,23 @@ export function createSim(hostEl, statusFn) {
     dip.maxDepth = 0; dip.gained = 0;
   }
 
+  // the glass has been knocked past tipping — its water is on the table now.
+  // The scene calls this (and draws the puddle); the sim just empties the glass.
+  function spillGlass() {
+    glass.spilled = true;
+    glass.murk.rose = 0; glass.murk.yellow = 0; glass.murk.blue = 0;
+    wisps.length = 0; ripples.length = 0;
+    endDip();
+    updateMurkReadout();
+    status('// CRASH — the glass went over. Tap it to stand it up; Fresh water refills it.');
+  }
+
   function freshWater() {
     glass.murk.rose = 0; glass.murk.yellow = 0; glass.murk.blue = 0;
+    glass.spilled = false;
     wisps.length = 0;
     updateMurkReadout();
-    status('// fresh water — glass rinsed (page state, no engine call)');
+    status('// fresh water — glass refilled (page state, no engine call)');
   }
 
   // the panel's live tally of how much pigment the glass water holds
@@ -243,10 +259,12 @@ export function createSim(hostEl, statusFn) {
     if (!murkEl) murkEl = document.getElementById('murkReadout');
     if (!murkEl) return;
     const m = glass.murk, tot = m.rose + m.yellow + m.blue;
-    murkEl.textContent = tot < 0.005
-      ? 'glass — clean water'
-      : 'glass pigment — rose ' + m.rose.toFixed(2) + ' · yellow ' + m.yellow.toFixed(2)
-        + ' · blue ' + m.blue.toFixed(2) + ' · Σ ' + tot.toFixed(2);
+    murkEl.textContent = glass.spilled
+      ? 'glass — knocked over, empty'
+      : tot < 0.005
+        ? 'glass — clean water'
+        : 'glass pigment — rose ' + m.rose.toFixed(2) + ' · yellow ' + m.yellow.toFixed(2)
+          + ' · blue ' + m.blue.toFixed(2) + ' · Σ ' + tot.toFixed(2);
   }
 
   // ---- per-frame particle aging (wisps sink, ripples spread) --------------
@@ -268,7 +286,7 @@ export function createSim(hostEl, statusFn) {
     brush, glass, cakes, dip, wisps, ripples,
     status, setupSheet,
     totalPigs, mixColor, murkColor, fadeFactor, dominantPig,
-    dabAt, depleteOnPaper, swirlCake, dipTick, endDip, freshWater,
+    dabAt, depleteOnPaper, swirlCake, dipTick, endDip, spillGlass, freshWater,
     updateMurkReadout, age,
   };
 }
