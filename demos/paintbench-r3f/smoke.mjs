@@ -29,7 +29,9 @@ const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
 
-await page.goto(`http://127.0.0.1:${port}/demos/paintbench.html`);
+// fx=off: software rendering crawls under the post-processing composer;
+// the gesture suite runs without it, and a beauty shot with fx on comes last
+await page.goto(`http://127.0.0.1:${port}/demos/paintbench.html?fx=off`);
 await page.waitForFunction(() => window.__bench && window.__bench.phys && window.__bench.phys.project, null, { timeout: 15000 });
 await page.waitForTimeout(1200); // let physics settle
 
@@ -98,11 +100,13 @@ await page.screenshot({ path: path.join(outDir, 'smoke-after.png') });
   const p = await pt(2, 0.2, -2.6);
   await page.mouse.move(p.x, p.y);
   await page.mouse.down();
-  await page.waitForTimeout(400);
+  // the squash builds per rendered frame, so poll — software rendering is slow
+  const splayOk = await page.waitForFunction(() => window.__bench.brush.splay > 0.2, null, { timeout: 4000 })
+    .then(() => true).catch(() => false);
   const splay = await page.evaluate(() => window.__bench.brush.splay);
   await page.mouse.up();
   console.log('splay while pressed on paper:', splay);
-  if (!(splay > 0.2)) fails.push(`splay while painting should exceed 0.2, got ${splay}`);
+  if (!splayOk) fails.push(`splay while painting should exceed 0.2, got ${splay}`);
 }
 
 // 6) camera: right-drag orbits, wheel zooms (left button must NOT move it)
@@ -228,6 +232,16 @@ const gauges = await page.evaluate(() => ({
   murk: document.getElementById('murkReadout').textContent,
 }));
 console.log('gauges:', gauges);
+
+// beauty pass: reload with post-processing on, screenshot, no assertions.
+// Wait for the physics subtree (glass body) — the bench lives in Suspense.
+await page.goto(`http://127.0.0.1:${port}/demos/paintbench.html`);
+await page.waitForFunction(
+  () => window.__bench && window.__bench.phys && window.__bench.phys.glassBody
+    && window.__bench.phys.glassBody.current,
+  null, { timeout: 30000 });
+await page.waitForTimeout(2000);
+await page.screenshot({ path: path.join(outDir, 'smoke-beauty.png') });
 
 if (errors.length) { console.error('CONSOLE ERRORS:'); errors.forEach((e) => console.error(' -', e)); }
 await browser.close();

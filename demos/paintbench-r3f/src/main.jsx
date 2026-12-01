@@ -14,7 +14,10 @@ const sim = createSim($('engineHost'), status);
 const wc = sim.wc;
 window.__bench = sim; // smoke-test / console hook
 
-createRoot($('stage')).render(<BenchScene sim={sim} />);
+// ?fx=off skips post-processing (bloom/vignette) — for weak GPUs and the
+// headless smoke test, where software rendering makes the composer crawl
+const FX = new URLSearchParams(location.search).get('fx') !== 'off';
+createRoot($('stage')).render(<BenchScene sim={sim} fx={FX} />);
 
 // ---- HUD: kit drawer + camera presets --------------------------------------
 const drawer = $('drawer');

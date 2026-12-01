@@ -14,7 +14,13 @@ import {
   CuboidCollider, CylinderCollider, BallCollider, CapsuleCollider,
 } from '@react-three/rapier';
 import { OrbitControls } from 'three-stdlib';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
 import { PIGS, clamp, lerp, hexRgb } from './sim.js';
+import {
+  RococoStudio, TableLegs, makeWoodTexture, makeParquetTexture,
+  useCandlestickGeo, GOLD,
+} from './decor.jsx';
 
 // ---- bench layout, world units (roughly cm) -------------------------------
 export const L = {
@@ -143,48 +149,50 @@ function CameraRig({ phys }) {
 }
 
 // ---------------------------------------------------------------------------
+// IBL from three's built-in RoomEnvironment — this is what makes the gilt
+// mouldings and the mirror actually gleam instead of rendering near-black.
+function Env() {
+  const { gl, scene } = useThree();
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const tex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = tex;
+    scene.environmentIntensity = 0.35;
+    return () => { scene.environment = null; tex.dispose(); pmrem.dispose(); };
+  }, [gl, scene]);
+  return null;
+}
+
 function Table() {
+  const wood = useMemo(() => makeWoodTexture(), []);
   return (
     <RigidBody type="fixed" colliders={false} friction={0.9}>
       <CuboidCollider args={[L.table.w / 2, L.table.h / 2, L.table.d / 2]} position={[0, -L.table.h / 2, 0]} />
       <mesh position={[0, -L.table.h / 2, 0]} receiveShadow>
         <boxGeometry args={[L.table.w, L.table.h, L.table.d]} />
-        <meshStandardMaterial color="#241b11" roughness={0.85} metalness={0.05} />
+        <meshStandardMaterial map={wood} roughness={0.72} metalness={0.05} />
       </mesh>
+      {/* gilt edge banding, because rococo */}
+      <mesh position={[0, -0.06, 0]}>
+        <boxGeometry args={[L.table.w + 0.12, 0.12, L.table.d + 0.12]} />
+        <meshStandardMaterial {...GOLD} roughness={0.4} />
+      </mesh>
+      <TableLegs tableW={L.table.w} tableD={L.table.d} tableH={L.table.h} />
     </RigidBody>
   );
 }
 
 // Catches whatever gets knocked off the table edge.
 function Floor() {
+  const parquet = useMemo(() => makeParquetTexture(), []);
   return (
     <RigidBody type="fixed" colliders={false} friction={0.8}>
       <CuboidCollider args={[220, 0.5, 220]} position={[0, L.floorY - 0.5, 0]} />
       <mesh position={[0, L.floorY, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[440, 440]} />
-        <meshStandardMaterial color="#101113" roughness={1} />
+        <meshStandardMaterial map={parquet} roughness={0.85} />
       </mesh>
     </RigidBody>
-  );
-}
-
-// The studio set around the bench — scenery only, no physics.
-function Studio() {
-  return (
-    <group>
-      {/* back wall + skirting; the camera azimuth is clamped to face it */}
-      <mesh position={[0, 4, -13.5]}>
-        <planeGeometry args={[90, 44]} />
-        <meshStandardMaterial color="#17120e" roughness={1} />
-      </mesh>
-      <mesh position={[0, L.floorY + 1.5, -13.4]}>
-        <boxGeometry args={[90, 3, 0.4]} />
-        <meshStandardMaterial color="#0d0a08" roughness={1} />
-      </mesh>
-      {/* warm pool of light over the bench */}
-      <spotLight position={[0, 19, 5]} angle={0.55} penumbra={0.7} decay={1.35}
-        intensity={260} color="#ffdfbb" />
-    </group>
   );
 }
 
@@ -244,7 +252,36 @@ function Props({ phys, targets }) {
           </mesh>
         )}
       </Prop>
+      <Candlestick phys={phys} targets={targets} />
     </group>
+  );
+}
+
+// A turned brass candlestick — heavy, wobbles when clipped, candle and all.
+function Candlestick({ phys, targets }) {
+  const geo = useCandlestickGeo();
+  return (
+    <Prop phys={phys} targets={targets} id="candle"
+      home={[-11, 0.02, -6.4]} density={3} friction={0.7}
+      collider={(d) => <CylinderCollider args={[1.2, 0.5]} position={[0, 1.2, 0]} density={d} />}>
+      {(tag) => (
+        <group>
+          <mesh ref={tag} geometry={geo} castShadow>
+            <meshStandardMaterial {...GOLD} roughness={0.35} />
+          </mesh>
+          <mesh position={[0, 2.85, 0]} castShadow>
+            <cylinderGeometry args={[0.13, 0.15, 0.9, 10]} />
+            <meshStandardMaterial color="#efe3cc" roughness={0.6} />
+          </mesh>
+          {/* flame: emissive so the bloom catches it */}
+          <mesh position={[0, 3.45, 0]} scale={[1, 1.7, 1]}>
+            <sphereGeometry args={[0.09, 8, 8]} />
+            <meshStandardMaterial color="#ffdf9e" emissive="#ffac3f" emissiveIntensity={3.2} toneMapped={false} />
+          </mesh>
+          <pointLight position={[0, 3.6, 0]} intensity={4} distance={9} color="#ffb860" />
+        </group>
+      )}
+    </Prop>
   );
 }
 
@@ -871,7 +908,7 @@ function PointerRig({ sim, targets, hover, phys }) {
 }
 
 // ---------------------------------------------------------------------------
-export function BenchScene({ sim }) {
+export function BenchScene({ sim, fx = true }) {
   const targets = useMemo(() => ({}), []);
   const hover = useMemo(() => ({
     zone: 'air', down: false, visible: false, upright: true, dipIntent: false,
@@ -917,25 +954,18 @@ export function BenchScene({ sim }) {
 
   return (
     <Canvas
-      flat
       shadows
       dpr={[1, 2]}
       camera={{ position: [0, 15, 18], fov: 42 }}
       gl={{ antialias: true, alpha: false }}
     >
-      <color attach="background" args={['#0c0e11']} />
-      <fog attach="fog" args={['#0c0e11', 36, 90]} />
+      <color attach="background" args={['#1a120b']} />
+      <fog attach="fog" args={['#2a1c10', 42, 110]} />
+      <Env />
       <CameraRig phys={phys} />
       <group ref={shakeGroup}>
-        <ambientLight intensity={0.8} />
-        <directionalLight
-          castShadow position={[7, 13, 6]} intensity={1.5}
-          shadow-mapSize={[1024, 1024]}
-          shadow-camera-left={-17} shadow-camera-right={17}
-          shadow-camera-top={14} shadow-camera-bottom={-14}
-        />
-        <pointLight position={[-9, 6, 9]} intensity={55} color="#ffe8d0" />
-        <Studio />
+        <ambientLight intensity={0.35} color="#ffe9d2" />
+        <RococoStudio />
         <Suspense fallback={null}>
           <Physics gravity={GRAVITY} timeStep={1 / 60}>
             <Table />
@@ -958,6 +988,12 @@ export function BenchScene({ sim }) {
         </Suspense>
       </group>
       <PointerRig sim={sim} targets={targets} hover={hover} phys={phys} />
+      {fx && (
+        <EffectComposer>
+          <Bloom luminanceThreshold={0.95} luminanceSmoothing={0.2} intensity={0.3} mipmapBlur />
+          <Vignette eskil={false} offset={0.18} darkness={0.72} />
+        </EffectComposer>
+      )}
     </Canvas>
   );
 }
