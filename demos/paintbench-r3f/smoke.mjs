@@ -109,6 +109,34 @@ await page.screenshot({ path: path.join(outDir, 'smoke-after.png') });
   if (!splayOk) fails.push(`splay while painting should exceed 0.2, got ${splay}`);
 }
 
+// 5.5) easel: tilting the board must drive the engine's gravity, and the
+// tilted sheet must still take strokes (pressure now acts along its normal)
+{
+  await page.locator('#easel').fill('60');
+  await page.waitForTimeout(1000); // the board eases to its angle
+  const deg = await page.evaluate(() => window.__bench.phys.easelDeg());
+  const grav = await page.locator('#gravReadout').textContent();
+  console.log('easel at', deg.toFixed(1), '—', grav);
+  if (!(deg > 50)) fails.push(`easel should tilt to ~60°, got ${deg.toFixed(1)}`);
+  if (!/gravityStrength\(0\.02/.test(grav)) fails.push(`easel tilt should drive gravity, readout: ${grav}`);
+  // press the middle of the tilted board
+  const th = (60 * Math.PI) / 180, pivotZ = -2.6 + 9.45 / 2;
+  const cy = 0.05 + Math.sin(th) * (9.45 / 2);
+  const cz = pivotZ - Math.cos(th) * (9.45 / 2);
+  const p = await pt(2, cy + 0.1, cz);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  const tiltSplayOk = await page.waitForFunction(
+    () => window.__bench.brush.zone === 'paper' && window.__bench.brush.splay > 0.1,
+    null, { timeout: 4000 }).then(() => true).catch(() => false);
+  const st = await page.evaluate(() => ({ zone: window.__bench.brush.zone, splay: +window.__bench.brush.splay.toFixed(2) }));
+  await page.mouse.up();
+  console.log('pressed tilted sheet:', st);
+  if (!tiltSplayOk) fails.push(`pressing the tilted sheet should splay on zone paper, got ${JSON.stringify(st)}`);
+  await page.locator('#easel').fill('0');
+  await page.waitForTimeout(1000);
+}
+
 // 6) camera: right-drag orbits, wheel zooms (left button must NOT move it)
 {
   const cam0 = await page.evaluate(() => window.__bench.phys.getCamera());

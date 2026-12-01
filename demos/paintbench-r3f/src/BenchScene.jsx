@@ -26,7 +26,9 @@ import {
 export const L = {
   table: { w: 24, d: 16, h: 0.9 },
   paper: { w: 12.6, h: 9.45, x: 2, z: -2.6, y: 0.1 },
-  glass: { x: -8, z: 4.3, r: 1.4, h: 3.8, waterFrac: 0.6 },
+  // a stemmed goblet: foot → stem → bowl. r is the rim radius; the water
+  // sits in the bowl between bowlBase (interior floor) and waterTop.
+  glass: { x: -8, z: 4.3, r: 1.45, h: 4.6, bowlBase: 2.1, waterTop: 3.7 },
   cakeRow: { z: 5.2, w: 2.5, d: 2.5, hPan: 0.6, inset: 0.26 },
   cakes: [
     { pig: 'rose', x: -3.8 },
@@ -35,7 +37,6 @@ export const L = {
   ],
   floorY: -9.05, // where things land after rolling off the table
 };
-L.glass.waterY = L.glass.h * L.glass.waterFrac;
 
 // How much world pushes against the simulated painter: cm-sized bodies want
 // gravity far stronger than 9.81 to fall at a believable clip.
@@ -285,7 +286,18 @@ function Candlestick({ phys, targets }) {
   );
 }
 
-function Paper({ sim, targets }) {
+// The sheet rides a drawing board on a table easel: the board pivots around
+// its front edge, from flat on the table up to a steep set. The body is
+// kinematic so the colliders follow the tilt, and the HUD slider drives the
+// angle through phys.setEasel — main.jsx couples the same angle into the
+// engine's gravity, so paint really runs down the tilted sheet.
+function Paper({ sim, targets, phys }) {
+  const body = useRef();
+  const angle = useRef({ cur: 0, goal: 0 });
+  const eQuat = useMemo(() => new THREE.Quaternion(), []);
+  const eEuler = useMemo(() => new THREE.Euler(), []);
+  const pivotZ = L.paper.z + L.paper.h / 2; // the sheet's front (low) edge
+  const zOff = -L.paper.h / 2;
   const tex = useMemo(() => {
     const t = new THREE.CanvasTexture(sim.wc.canvas);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -293,23 +305,51 @@ function Paper({ sim, targets }) {
     return t;
   }, [sim]);
   useEffect(() => () => tex.dispose(), [tex]);
-  useFrame(() => { tex.needsUpdate = true; });
+  useEffect(() => {
+    phys.setEasel = (deg) => { angle.current.goal = clamp(deg, 0, 75) * Math.PI / 180; };
+    phys.easelDeg = () => angle.current.cur * 180 / Math.PI;
+  }, [phys]);
+  useFrame((_, dtRaw) => {
+    tex.needsUpdate = true;
+    const a = angle.current;
+    a.cur += (a.goal - a.cur) * Math.min(1, dtRaw * 4); // ease toward the set angle
+    const b = body.current;
+    if (b) {
+      eQuat.setFromEuler(eEuler.set(a.cur, 0, 0)); // +x rotation lifts the back edge
+      b.setNextKinematicRotation(eQuat);
+    }
+  });
   return (
-    <RigidBody type="fixed" colliders={false} position={[L.paper.x, 0, L.paper.z]} friction={0.95}>
-      <CuboidCollider args={[L.paper.w / 2 + 0.07, L.paper.y / 2, L.paper.h / 2 + 0.07]} position={[0, L.paper.y / 2, 0]} />
+    <RigidBody ref={body} type="kinematicPosition" colliders={false}
+      position={[L.paper.x, 0.05, pivotZ]} friction={0.95}>
+      <CuboidCollider args={[L.paper.w / 2 + 0.07, L.paper.y / 2, L.paper.h / 2 + 0.07]}
+        position={[0, L.paper.y / 2, zOff]} />
       {/* sheet body gives the paper a visible edge/thickness */}
-      <mesh position={[0, L.paper.y / 2, 0]} castShadow receiveShadow>
+      <mesh position={[0, L.paper.y / 2, zOff]} castShadow receiveShadow>
         <boxGeometry args={[L.paper.w + 0.14, L.paper.y, L.paper.h + 0.14]} />
         <meshStandardMaterial color="#e8ddd2" roughness={0.95} />
       </mesh>
       {/* live engine canvas; unlit so the sim's colors arrive untouched */}
       <mesh
-        position={[0, L.paper.y + 0.006, 0]}
+        position={[0, L.paper.y + 0.006, zOff]}
         rotation={[-Math.PI / 2, 0, 0]}
         ref={(m) => { targets.paper = m; if (m) m.userData.zone = 'paper'; }}
       >
         <planeGeometry args={[L.paper.w, L.paper.h]} />
         <meshBasicMaterial map={tex} toneMapped={false} />
+      </mesh>
+      {/* the board's easel furniture — tray at the pivot, rails up the sides */}
+      <mesh position={[0, 0.16, 0.42]} castShadow>
+        <boxGeometry args={[L.paper.w + 1.6, 0.26, 0.6]} />
+        <meshStandardMaterial color="#4e3826" roughness={0.7} />
+      </mesh>
+      <mesh position={[-(L.paper.w / 2 + 0.45), 0.02, zOff]} castShadow>
+        <boxGeometry args={[0.34, 0.16, L.paper.h + 1]} />
+        <meshStandardMaterial color="#4e3826" roughness={0.7} />
+      </mesh>
+      <mesh position={[L.paper.w / 2 + 0.45, 0.02, zOff]} castShadow>
+        <boxGeometry args={[0.34, 0.16, L.paper.h + 1]} />
+        <meshStandardMaterial color="#4e3826" roughness={0.7} />
       </mesh>
     </RigidBody>
   );
@@ -327,18 +367,26 @@ function Glass({ sim, targets, phys }) {
   const wispRefs = useRef([]);
   const rippleRefs = useRef([]);
 
-  // The cup is hollow: a ring of thin wall cuboids plus a weighted base, so
-  // the brush can dip through the opening but shoves the glass if it hits a
-  // wall. The dense base makes it bottom-heavy — it wobbles before it goes.
+  // The goblet is hollow where it matters: a ring of thin wall cuboids around
+  // the BOWL (so the brush can dip through the opening but shoves the goblet
+  // if it hits the wall), plus bowl floor, stem and a heavy foot underneath.
+  const bowlMidY = (g.bowlBase + g.h) / 2;
+  const bowlHalfH = (g.h - g.bowlBase) / 2;
   const walls = useMemo(() => {
     const out = [], rr = g.r - GLASS_WALL_T;
     for (let i = 0; i < GLASS_WALL_N; i++) {
       const a = (i / GLASS_WALL_N) * Math.PI * 2;
-      out.push({ pos: [Math.cos(a) * rr, g.h / 2, Math.sin(a) * rr], rot: [0, -a, 0] });
+      out.push({ pos: [Math.cos(a) * rr, (g.bowlBase + g.h) / 2, Math.sin(a) * rr], rot: [0, -a, 0] });
     }
     return out;
   }, [g]);
   const chordHalf = g.r * Math.tan(Math.PI / GLASS_WALL_N);
+  // the goblet's outer profile, foot to rim
+  const gobletGeo = useMemo(() => new THREE.LatheGeometry([
+    [0.02, 0.0], [1.05, 0.0], [1.08, 0.1], [0.5, 0.2], [0.24, 0.42], [0.21, 1.75],
+    [0.33, 1.95], [0.8, 2.12], [1.15, 2.45], [1.34, 2.95], [1.42, 3.6], [1.45, 4.6],
+  ].map(([r, y]) => new THREE.Vector2(r, y)), 28), []);
+  const waterDepth = g.waterTop - g.bowlBase;
 
   useEffect(() => {
     phys.glassBody = body;
@@ -409,7 +457,7 @@ function Glass({ sim, targets, phys }) {
       if (!m) continue;
       m.visible = !!w;
       if (w) {
-        m.position.set(w.dx * g.r * 0.8, 0.25 + w.y01 * (g.waterY - 0.4), w.dz * g.r * 0.8);
+        m.position.set(w.dx * g.r * 0.7, g.bowlBase + 0.25 + w.y01 * (waterDepth - 0.4), w.dz * g.r * 0.7);
         const s = w.r / 0.12;
         m.scale.setScalar(s);
         m.material.opacity = Math.max(0, w.a);
@@ -421,7 +469,7 @@ function Glass({ sim, targets, phys }) {
       if (!m) continue;
       m.visible = !!r;
       if (r) {
-        m.position.set(r.dx * g.r * 0.8, g.waterY + 0.015, r.dz * g.r * 0.8);
+        m.position.set(r.dx * g.r * 0.7, g.waterTop + 0.015, r.dz * g.r * 0.7);
         m.scale.setScalar(Math.max(0.05, r.r));
         m.material.opacity = Math.max(0, r.a);
       }
@@ -431,7 +479,7 @@ function Glass({ sim, targets, phys }) {
   return (
     <RigidBody
       ref={body} name="glass" position={[g.x, 0, g.z]} colliders={false}
-      friction={0.45} restitution={0.08} linearDamping={0.8} angularDamping={0.25}
+      friction={0.3} restitution={0.08} linearDamping={0.8} angularDamping={0.25}
       onCollisionEnter={(e) => {
         if (phys.hitLog) {
           phys.hitLog.push({
@@ -448,13 +496,14 @@ function Glass({ sim, targets, phys }) {
         if (!sim.glass.spilled && phys.glassUpY > 0.85) sim.status('// clink — careful with the glass');
       }}
     >
-      {/* a HEAVY tumbler (~3× the old mass, same ~35° tip angle): grazes rock
-          it on its base and it settles back; only a real hit takes it over */}
-      <CylinderCollider args={[0.07, g.r * 0.9]} position={[0, 0.07, 0]} density={1.7} />
-      {/* hollow wall ring */}
+      {/* heavy foot, slim stem, bowl floor, hollow bowl-wall ring — the foot
+          carries most of the mass so grazes rock the goblet and it recovers */}
+      <CylinderCollider args={[0.06, 1.05]} position={[0, 0.06, 0]} density={8} />
+      <CylinderCollider args={[0.85, 0.22]} position={[0, 1.05, 0]} density={2} />
+      <CylinderCollider args={[0.09, 0.75]} position={[0, g.bowlBase - 0.1, 0]} density={2} />
       {walls.map((w, i) => (
-        <CuboidCollider key={i} args={[GLASS_WALL_T, g.h / 2, chordHalf]}
-          position={w.pos} rotation={w.rot} density={5} />
+        <CuboidCollider key={i} args={[GLASS_WALL_T, bowlHalfH, chordHalf]}
+          position={w.pos} rotation={w.rot} density={1.5} />
       ))}
       {/* generous invisible hit volume so dipping is easy to aim */}
       <mesh
@@ -467,14 +516,14 @@ function Glass({ sim, targets, phys }) {
       </mesh>
       {/* everything watery hides the moment the glass goes over */}
       <group ref={waterGroup}>
-        {/* water body */}
-        <mesh position={[0, (g.waterY - 0.12) / 2 + 0.12, 0]} renderOrder={1}>
-          <cylinderGeometry args={[g.r * 0.9, g.r * 0.82, g.waterY - 0.12, 24]} />
+        {/* water body filling the bowl */}
+        <mesh position={[0, (g.bowlBase + 0.05 + g.waterTop) / 2, 0]} renderOrder={1}>
+          <cylinderGeometry args={[1.22, 0.8, waterDepth - 0.1, 24]} />
           <meshStandardMaterial ref={waterMat} transparent opacity={0.2} roughness={0.25} depthWrite={false} />
         </mesh>
         {/* waterline surface */}
-        <mesh position={[0, g.waterY, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
-          <circleGeometry args={[g.r * 0.9, 24]} />
+        <mesh position={[0, g.waterTop, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
+          <circleGeometry args={[1.22, 24]} />
           <meshBasicMaterial ref={surfMat} transparent opacity={0.3} depthWrite={false} />
         </mesh>
         {/* rinse wisps sinking through the water */}
@@ -488,24 +537,19 @@ function Glass({ sim, targets, phys }) {
         {/* dip ripples on the waterline */}
         {Array.from({ length: RIPPLE_POOL }, (_, i) => (
           <mesh key={'r' + i} visible={false} renderOrder={3}
-            rotation={[-Math.PI / 2, 0, 0]} position={[0, g.waterY + 0.015, 0]}
+            rotation={[-Math.PI / 2, 0, 0]} position={[0, g.waterTop + 0.015, 0]}
             ref={(m) => { rippleRefs.current[i] = m; }}>
             <ringGeometry args={[0.85, 1, 24]} />
             <meshBasicMaterial color="#dcebf5" transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
           </mesh>
         ))}
       </group>
-      {/* glass wall + base, drawn last over the water */}
-      <mesh position={[0, g.h / 2, 0]} renderOrder={4} castShadow>
-        <cylinderGeometry args={[g.r, g.r * 0.88, g.h, 28, 1, true]} />
+      {/* the goblet itself — one lathe, foot to rim, drawn over the water */}
+      <mesh geometry={gobletGeo} renderOrder={4} castShadow>
         <meshPhysicalMaterial
-          color="#dfeef4" transparent opacity={0.14} roughness={0.08} metalness={0}
+          color="#dfeef4" transparent opacity={0.18} roughness={0.08} metalness={0}
           side={THREE.DoubleSide} depthWrite={false}
         />
-      </mesh>
-      <mesh position={[0, 0.05, 0]}>
-        <cylinderGeometry args={[g.r * 0.88, g.r * 0.88, 0.1, 28]} />
-        <meshPhysicalMaterial color="#dfeef4" transparent opacity={0.3} roughness={0.1} depthWrite={false} />
       </mesh>
       {/* rim highlight */}
       <mesh position={[0, g.h, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={5}>
@@ -602,14 +646,41 @@ const GROUPS_OFF = 0x00000000; // member of none — interacts with nothing
 // pushes the tip past the paper surface; that splay is reported to the sim.
 const PARKED = { x: 0, y: 40, z: 0 }; // out of the world while the pointer is away
 
-function BrushRig({ sim, hover, phys }) {
+function BrushRig({ sim, hover, phys, targets }) {
   const body = useRef();
   const inner = useRef();
-  const cone = useRef();
-  const coneMat = useRef();
+  const fiberRefs = useRef([]);
   const drop = useRef();
   const tipCol = useRef();
   const handleCol = useRef();
+  // bristles: rings of thin strands clamped at the ferrule, tips gathered to
+  // a point; pressure rotates each strand outward about its base, so the tuft
+  // visibly splays into fibers instead of fattening a single cone
+  const fiberGeo = useMemo(() => {
+    const geo = new THREE.ConeGeometry(0.055, 1.7, 6);
+    geo.rotateX(Math.PI);      // apex down…
+    geo.translate(0, -0.85, 0); // …base at y=0, tip hanging at −1.7
+    return geo;
+  }, []);
+  const fiberMat = useMemo(() => new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.4 }), []);
+  const fibers = useMemo(() => {
+    let s = 12;
+    const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const out = [];
+    const rings = [[1, 0], [6, 0.4], [9, 0.72], [11, 1]];
+    for (const [count, ring] of rings) {
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + rnd() * 0.5;
+        out.push({
+          bx: Math.cos(a) * ring * 0.14, bz: Math.sin(a) * ring * 0.14,
+          dx: Math.cos(a), dz: Math.sin(a), ring,
+          lenJit: 0.88 + rnd() * 0.16, tilt: (rnd() - 0.3) * 0.05,
+          shadow: ring === 1 && i % 3 === 0, // a few casters stand in for all
+        });
+      }
+    }
+    return out;
+  }, []);
   const armed = useRef(null);
   const setArmed = (on) => {
     if (armed.current === on) return;
@@ -624,6 +695,12 @@ function BrushRig({ sim, hover, phys }) {
   const quat = useMemo(() => new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, 0, 0.3)), []);
   const tiltPaint = useMemo(() => new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, 0, 0.3)), []);
   const tiltDip = useMemo(() => new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.03, 0, 0.06)), []);
+  const nrm = useMemo(() => new THREE.Vector3(0, 1, 0), []);
+  const sPt = useMemo(() => new THREE.Vector3(), []);
+  const bPos = useMemo(() => new THREE.Vector3(), []);
+  const qAlign = useMemo(() => new THREE.Quaternion(), []);
+  const qGoal = useMemo(() => new THREE.Quaternion(), []);
+  const UPV = useMemo(() => new THREE.Vector3(0, 1, 0), []);
 
   useEffect(() => {
     phys.brushBody = body;
@@ -655,12 +732,19 @@ function BrushRig({ sim, hover, phys }) {
     }
     if (inner.current) inner.current.visible = true;
 
-    // where the bristles would press: the paper sheet, the tabletop, a pan top
+    // the surface the bristles press against, with its NORMAL — the paper may
+    // be tilted on the easel, so pressure acts along the sheet's normal
     const zone = hover.zone;
-    let surfY = null;
-    if (zone === 'paper') surfY = L.paper.y + 0.006;
-    else if (zone === 'bench') surfY = 0.011;
-    else if (zone === 'cake') surfY = hover.point.y;
+    let hasSurf = false;
+    nrm.set(0, 1, 0);
+    if (zone === 'paper' || zone === 'bench' || zone === 'cake') {
+      hasSurf = true;
+      sPt.copy(hover.point);
+      if (zone === 'paper' && targets.paper) {
+        nrm.set(0, 0, 1).transformDirection(targets.paper.matrixWorld).normalize();
+        if (nrm.y < 0) nrm.multiplyScalar(-1);
+      }
+    }
 
     target.copy(hover.point);
     // a deliberate dip (press that STARTED on the glass) goes in over the rim;
@@ -679,18 +763,22 @@ function BrushRig({ sim, hover, phys }) {
       } else {
         target.x = lerp(target.x, phys.glassX, 0.85);
         target.z = lerp(target.z, phys.glassZ, 0.85); // descend to the asked-for depth
+        // …but no deeper than the bowl: the goblet's stem is not for dipping
+        target.y = Math.max(target.y, (phys.glassY || 0) + L.glass.bowlBase + 0.15);
       }
     } else if (hover.down && zone === 'glass') {
       // a pressed sweep crossing the glass: the hand keeps its height and the
       // glass is simply in the way — this is how it gets knocked over
       target.y = vpos.y;
-    } else if (hover.down && surfY != null) {
-      target.y = surfY - 0.55 * sim.brush.press; // asks to go below the surface…
+    } else if (hover.down && hasSurf) {
+      target.copy(sPt).addScaledVector(nrm, -0.55 * sim.brush.press); // into the surface…
     } else if (zone === 'glass' && !hover.down) {
       // carried over the glass: stay above the rim so nothing scrapes the wall
       target.y = Math.max(hover.point.y, (phys.glassY || 0) + L.glass.h) + 0.7;
+    } else if (hasSurf) {
+      target.copy(sPt).addScaledVector(nrm, 0.7); // hover just off the surface
     } else {
-      target.y = (surfY != null ? surfY : hover.point.y) + (hover.down ? 0.05 : 0.7);
+      target.y = hover.point.y + (hover.down ? 0.05 : 0.7);
     }
     // while the bench is being reset under it, the hand lifts out of the way
     if (performance.now() < phys.yieldUntil) target.y += 7;
@@ -699,39 +787,51 @@ function BrushRig({ sim, hover, phys }) {
     if (vpos.y > 20) vpos.copy(target);
     else vpos.lerp(target, 0.55);
 
-    // …but the surface stops the tip: the shortfall becomes bristle splay
-    let pen = 0, y = vpos.y;
-    if (surfY != null && y < surfY + 0.01) {
-      pen = clamp((surfY + 0.01 - y) / 0.6, 0, 1);
-      y = surfY + 0.01;
+    // …but the surface stops the tip: the shortfall (measured along the
+    // surface normal) becomes bristle splay
+    let pen = 0;
+    bPos.copy(vpos);
+    if (hasSurf) {
+      const d = bPos.sub(sPt).dot(nrm) - 0.01; // signed height above the surface
+      if (d < 0) {
+        pen = clamp(-d / 0.6, 0, 1);
+        bPos.copy(vpos).addScaledVector(nrm, -d);
+      } else {
+        bPos.copy(vpos);
+      }
     }
     sim.brush.splay = pen;
 
-    b.setNextKinematicTranslation({ x: vpos.x, y, z: vpos.z });
-    quat.slerp(zone === 'glass' ? tiltDip : tiltPaint, 0.18);
+    b.setNextKinematicTranslation({ x: bPos.x, y: bPos.y, z: bPos.z });
+    // the hand keeps the brush face-on to whatever it works against
+    if (zone === 'glass') qGoal.copy(tiltDip);
+    else if (zone === 'paper') { qAlign.setFromUnitVectors(UPV, nrm); qGoal.copy(qAlign).multiply(tiltPaint); }
+    else qGoal.copy(tiltPaint);
+    quat.slerp(qGoal, 0.18);
     b.setNextKinematicRotation(quat);
     // how fast the hand is moving, and whether it could knock something over
-    phys.brushVel.set((vpos.x - prev.x) * 60, (y - prev.y) * 60, (vpos.z - prev.z) * 60);
-    prev.set(vpos.x, y, vpos.z);
+    phys.brushVel.set((bPos.x - prev.x) * 60, (bPos.y - prev.y) * 60, (bPos.z - prev.z) * 60);
+    prev.copy(bPos);
     phys.sweepArmed = colOn && !dipping;
 
-    // bristle cone: shortens as the reservoir dries, squashes+splays under load
+    // bristles: shorten as the reservoir dries, splay strand by strand under load
     const water = sim.brush.water;
     const len = 1.7 * (0.6 + 0.4 * water) * (1 - 0.38 * pen);
-    const fat = 1 + 1.1 * pen;
-    if (cone.current) {
-      cone.current.scale.set(fat, len / 1.7, fat);
-      cone.current.position.y = len / 2;
+    for (let i = 0; i < fibers.length; i++) {
+      const m = fiberRefs.current[i], f = fibers[i];
+      if (!m) continue;
+      const ang = f.tilt + (0.1 + 0.6 * pen) * f.ring;
+      m.position.set(f.bx, len, f.bz);
+      m.rotation.set(f.dz * ang, 0, -f.dx * ang);
+      m.scale.set(1, (len / 1.7) * f.lenJit, 1);
     }
     if (inner.current) inner.current.rotation.x = -0.18 * pen; // heels over as it loads up
-    if (coneMat.current) {
-      const tipC = sim.mixColor(sim.brush.pigs);
-      const loadT = clamp(sim.totalPigs() * 1.6, 0, 1);
-      setRGB255(coneMat.current.color, [
-        lerp(203, tipC[0], loadT), lerp(191, tipC[1], loadT), lerp(174, tipC[2], loadT),
-      ]);
-      coneMat.current.opacity = lerp(0.55, 1, water);
-    }
+    const tipC = sim.mixColor(sim.brush.pigs);
+    const loadT = clamp(sim.totalPigs() * 1.6, 0, 1);
+    setRGB255(fiberMat.color, [
+      lerp(203, tipC[0], loadT), lerp(191, tipC[1], loadT), lerp(174, tipC[2], loadT),
+    ]);
+    fiberMat.opacity = lerp(0.65, 1, water);
     if (drop.current) drop.current.visible = water > 0.7 && pen < 0.25; // squashed tip loses its bead
   });
 
@@ -743,11 +843,12 @@ function BrushRig({ sim, hover, phys }) {
       <BallCollider ref={tipCol} args={[0.3]} position={[0, 0.85, 0]} />
       <CapsuleCollider ref={handleCol} args={[0.85, 0.26]} position={[0, 2.1, 0]} />
       <group ref={inner} visible={false}>
-        {/* bristles — apex down, touching the group origin */}
-        <mesh ref={cone} rotation={[Math.PI, 0, 0]} position={[0, 0.85, 0]} castShadow>
-          <coneGeometry args={[0.3, 1.7, 14]} />
-          <meshStandardMaterial ref={coneMat} transparent roughness={0.4} />
-        </mesh>
+        {/* bristle strands — bases at the ferrule mouth, tips at the origin */}
+        {fibers.map((f, i) => (
+          <mesh key={i} geometry={fiberGeo} material={fiberMat} castShadow={f.shadow}
+            position={[f.bx, 1.7, f.bz]}
+            ref={(m) => { fiberRefs.current[i] = m; }} />
+        ))}
         <mesh ref={drop} position={[0.05, 0.22, 0.12]}>
           <sphereGeometry args={[0.09, 8, 8]} />
           <meshBasicMaterial color="#ffffff" transparent opacity={0.45} />
@@ -795,7 +896,7 @@ function PointerRig({ sim, targets, hover, phys }) {
         gup.set(0, 1, 0).transformDirection(h.object.matrixWorld);
         out.upright = gup.y > 0.85;
         const baseY = gpos.y - (g.h / 2) * gup.y;
-        out.depth = clamp((baseY + g.waterY - h.point.y) / (g.waterY - 0.2), 0, 1);
+        out.depth = clamp((baseY + g.waterTop - h.point.y) / (g.waterTop - g.bowlBase - 0.2), 0, 1);
         out.dx = clamp((h.point.x - gpos.x) / g.r, -1, 1);
       }
       return out;
@@ -922,7 +1023,7 @@ export function BenchScene({ sim, fx = true }) {
     clinkAt: 0, yieldUntil: 0, shoveUntil: 0, sweepArmed: false, crashAt: 0,
     brushVel: new THREE.Vector3(),
     spill: { active: false, settled: false, t: 0, x: 0, y: 0.016, z: 0, color: [150, 180, 200], alpha: 0.4 },
-    rightGlass() {}, disarmBrush() {}, setView() {}, project: null,
+    rightGlass() {}, disarmBrush() {}, setView() {}, setEasel() {}, project: null,
     _quat: new THREE.Quaternion(), _up: new THREE.Vector3(),
   }), []);
   phys.shakeGroup = shakeGroup;
@@ -978,12 +1079,12 @@ export function BenchScene({ sim, fx = true }) {
               <planeGeometry args={[L.table.w, L.table.d]} />
               <meshBasicMaterial />
             </mesh>
-            <Paper sim={sim} targets={targets} />
+            <Paper sim={sim} targets={targets} phys={phys} />
             <Glass sim={sim} targets={targets} phys={phys} />
             <Puddle sim={sim} phys={phys} />
             {L.cakes.map((c) => <Cake key={c.pig} sim={sim} targets={targets} phys={phys} pig={c.pig} x={c.x} />)}
             <Props phys={phys} targets={targets} />
-            <BrushRig sim={sim} hover={hover} phys={phys} />
+            <BrushRig sim={sim} hover={hover} phys={phys} targets={targets} />
           </Physics>
         </Suspense>
       </group>

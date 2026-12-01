@@ -29,6 +29,13 @@
   #brand .subline{ font-size:11px; color:var(--dim); }
   code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
   #viewbar{ display:flex; gap:6px; }
+  #easelChip{ display:flex; align-items:center; gap:9px; background:var(--chip);
+    border:1px solid var(--line); border-radius:12px; padding:8px 13px;
+    backdrop-filter:blur(6px); }
+  #easelChip .gtag{ font-size:10px; }
+  #easelChip input[type=range]{ width:130px; }
+  #easelReadout{ font:11px ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-width:34px; text-align:right; }
 
   button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
     border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer;
@@ -94,6 +101,11 @@
       <h1>Washes — painting bench</h1>
       <div class="subline"><code class="api">layering: 'glaze'</code> · react-three-fiber · rapier physics</div>
     </div>
+    <div id="easelChip" title="Easel tilt — gravity follows the angle">
+      <span class="gtag">EASEL</span>
+      <input type="range" id="easel" min="0" max="75" step="1" value="0">
+      <span id="easelReadout">flat</span>
+    </div>
     <div id="viewbar">
       <button class="pill view on" id="viewPainter">Painter</button>
       <button class="pill view" id="viewTop">Overhead</button>
@@ -128,6 +140,7 @@
       </div>
       <input type="range" id="grav" min="0" max="0.03" step="0.001" value="0.015">
       <div class="mini" id="gravReadout">gravityStrength(0) — flat on the table</div>
+      <div class="mini">The EASEL slider up top tilts the drawing board and drives this automatically — <code class="api">gravityStrength(0.03·sin θ)</code>, hanging <code class="api">'down'</code> the sheet. These pills remain for manual play (radial, custom strength).</div>
       <div class="row" style="margin-top:8px;">
         <button class="pill" id="runsToggle">runs(false)</button>
       </div>

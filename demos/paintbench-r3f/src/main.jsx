@@ -38,6 +38,27 @@ wireView('viewPainter', 'painter', 'painter view');
 wireView('viewTop', 'top', 'overhead — straight down on the sheet');
 wireView('viewLow', 'low', 'low angle past the glass');
 
+// ---- easel: the board's tilt drives the engine's gravity ------------------
+const easelEl = $('easel'), easelRead = $('easelReadout');
+function applyEasel() {
+  const deg = Number(easelEl.value);
+  if (sim.phys && sim.phys.setEasel) sim.phys.setEasel(deg);
+  if (deg < 3) {
+    wc.gravityStrength(0).edgeMode('closed');
+    easelRead.textContent = 'flat';
+    gravRead.textContent = 'gravityStrength(0) — flat on the table';
+    status("easel flat — gravityStrength(0).edgeMode('closed')");
+  } else {
+    const s = 0.03 * Math.sin(deg * Math.PI / 180);
+    wc.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(s);
+    gravEl.value = String(s);
+    easelRead.textContent = deg + '°';
+    gravRead.textContent = "easel " + deg + "° → gravityDirection('down').gravityStrength(" + s.toFixed(3) + ')';
+    status("easel " + deg + "° — edgeMode('closed-gravity').gravityDirection('down').gravityStrength(" + s.toFixed(3) + ') — wet paint runs down the tilt');
+  }
+}
+easelEl.addEventListener('input', applyEasel);
+
 // ---- panel ----------------------------------------------------------------
 $('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });
 $('fresh').addEventListener('click', function () {
