@@ -12,7 +12,8 @@
     "@react-three/rapier": "^2.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.178.0"
+    "three": "^0.178.0",
+    "three-stdlib": "^2.36.1"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

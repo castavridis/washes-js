@@ -16,6 +16,25 @@ window.__bench = sim; // smoke-test / console hook
 
 createRoot($('stage')).render(<BenchScene sim={sim} />);
 
+// ---- HUD: kit drawer + camera presets --------------------------------------
+const drawer = $('drawer');
+$('kitToggle').addEventListener('click', function () {
+  drawer.classList.toggle('open');
+  $('kitToggle').classList.toggle('on', drawer.classList.contains('open'));
+});
+function wireView(id, name, blurb) {
+  const el = $(id);
+  el.addEventListener('click', function () {
+    document.querySelectorAll('#viewbar .view').forEach(function (b) { b.classList.remove('on'); });
+    el.classList.add('on');
+    if (sim.phys && sim.phys.setView) sim.phys.setView(name);
+    status('// camera → ' + blurb + ' (right-drag orbits, wheel zooms)');
+  });
+}
+wireView('viewPainter', 'painter', 'painter view');
+wireView('viewTop', 'top', 'overhead — straight down on the sheet');
+wireView('viewLow', 'low', 'low angle past the glass');
+
 // ---- panel ----------------------------------------------------------------
 $('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });
 $('fresh').addEventListener('click', function () {

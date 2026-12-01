@@ -13,6 +13,7 @@ import {
   Physics, RigidBody,
   CuboidCollider, CylinderCollider, BallCollider, CapsuleCollider,
 } from '@react-three/rapier';
+import { OrbitControls } from 'three-stdlib';
 import { PIGS, clamp, lerp, hexRgb } from './sim.js';
 
 // ---- bench layout, world units (roughly cm) -------------------------------
@@ -51,16 +52,93 @@ function capSpeed(b, maxLin, maxAng) {
   }
 }
 
-// Widens the field of view on narrow stages so the whole bench stays framed.
-function FitCamera() {
-  const { camera, size } = useThree();
+// ---------------------------------------------------------------------------
+// CameraRig — the player's view. Left button stays the brush; right-drag
+// orbits, wheel zooms, middle-drag pans, two fingers orbit on touch. Preset
+// views tween smoothly, and a glass crash shakes the whole set for a beat.
+const VIEWS = {
+  painter: { pos: [0, 15, 18], tgt: [0, 0.3, -0.5] },
+  top: { pos: [2, 26, 1.8], tgt: [2, 0, -1.8] },
+  low: { pos: [-15, 3.8, 13.5], tgt: [-2, 1.4, 0.8] },
+};
+
+function CameraRig({ phys }) {
+  const { camera, gl } = useThree();
+  const ctrls = useRef();
+  const tween = useRef(null);
+
   useEffect(() => {
-    const aspect = size.width / Math.max(1, size.height);
-    const halfW = Math.tan(THREE.MathUtils.degToRad(29.5)); // bench half-width angle
-    camera.fov = clamp(2 * THREE.MathUtils.radToDeg(Math.atan(halfW / aspect)), 36, 54);
-    camera.lookAt(0, 0.3, -0.5);
-    camera.updateProjectionMatrix();
-  }, [camera, size]);
+    const c = new OrbitControls(camera, gl.domElement);
+    c.enableDamping = true;
+    c.dampingFactor = 0.12;
+    c.minDistance = 7;
+    c.maxDistance = 48;
+    c.minPolarAngle = 0.1;
+    c.maxPolarAngle = 1.45; // down to just above table level, never underneath
+    c.minAzimuthAngle = -1.25; // the set has a back wall — stay in front of it
+    c.maxAzimuthAngle = 1.25;
+    c.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+    c.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    camera.position.set(...VIEWS.painter.pos);
+    c.target.set(...VIEWS.painter.tgt);
+    c.update();
+    ctrls.current = c;
+    const cancelTween = () => { tween.current = null; };
+    c.addEventListener('start', cancelTween);
+    const noCtx = (e) => e.preventDefault();
+    gl.domElement.addEventListener('contextmenu', noCtx);
+
+    phys.setView = (name) => {
+      const v = VIEWS[name];
+      if (!v) return;
+      tween.current = {
+        p0: camera.position.clone(), t0: c.target.clone(),
+        p1: new THREE.Vector3(...v.pos), t1: new THREE.Vector3(...v.tgt), k: 0,
+      };
+    };
+    phys.getCamera = () => ({ pos: camera.position.toArray(), target: c.target.toArray() });
+    // world → CSS pixels, so tests (and anything else) can aim at bench objects
+    phys.project = (x, y, z) => {
+      const v = new THREE.Vector3(x, y, z).project(camera);
+      const r = gl.domElement.getBoundingClientRect();
+      return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+    };
+    return () => {
+      c.removeEventListener('start', cancelTween);
+      gl.domElement.removeEventListener('contextmenu', noCtx);
+      c.dispose();
+    };
+  }, [camera, gl, phys]);
+
+  useFrame((_, dtRaw) => {
+    const c = ctrls.current;
+    if (!c) return;
+    const dt = Math.min(0.05, dtRaw);
+    const tw = tween.current;
+    if (tw) {
+      tw.k = Math.min(1, tw.k + dt * 2.2);
+      const e = 1 - Math.pow(1 - tw.k, 3);
+      camera.position.lerpVectors(tw.p0, tw.p1, e);
+      c.target.lerpVectors(tw.t0, tw.t1, e);
+      if (tw.k >= 1) tween.current = null;
+    }
+    // keep the pan target on the set
+    c.target.x = clamp(c.target.x, -11, 11);
+    c.target.y = clamp(c.target.y, 0, 7);
+    c.target.z = clamp(c.target.z, -8, 9);
+    c.update();
+    // crash shake: the whole set judders when the glass goes over
+    const g = phys.shakeGroup && phys.shakeGroup.current;
+    if (g) {
+      const since = performance.now() - phys.crashAt;
+      if (since < 450) {
+        const a = 0.22 * Math.exp(-since / 140);
+        g.position.set((Math.random() * 2 - 1) * a, (Math.random() * 2 - 1) * a * 0.6, (Math.random() * 2 - 1) * a);
+      } else if (g.position.lengthSq() > 0) {
+        g.position.set(0, 0, 0);
+      }
+    }
+  });
   return null;
 }
 
@@ -84,9 +162,89 @@ function Floor() {
       <CuboidCollider args={[220, 0.5, 220]} position={[0, L.floorY - 0.5, 0]} />
       <mesh position={[0, L.floorY, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[440, 440]} />
-        <meshStandardMaterial color="#0a0b0d" roughness={1} />
+        <meshStandardMaterial color="#101113" roughness={1} />
       </mesh>
     </RigidBody>
+  );
+}
+
+// The studio set around the bench — scenery only, no physics.
+function Studio() {
+  return (
+    <group>
+      {/* back wall + skirting; the camera azimuth is clamped to face it */}
+      <mesh position={[0, 4, -13.5]}>
+        <planeGeometry args={[90, 44]} />
+        <meshStandardMaterial color="#17120e" roughness={1} />
+      </mesh>
+      <mesh position={[0, L.floorY + 1.5, -13.4]}>
+        <boxGeometry args={[90, 3, 0.4]} />
+        <meshStandardMaterial color="#0d0a08" roughness={1} />
+      </mesh>
+      {/* warm pool of light over the bench */}
+      <spotLight position={[0, 19, 5]} angle={0.55} penumbra={0.7} decay={1.35}
+        intensity={260} color="#ffdfbb" />
+    </group>
+  );
+}
+
+// Small knockable clutter — pure physics toys that make the bench feel alive.
+function Prop({ phys, targets, id, home, rot = [0, 0, 0], density = 0.4,
+  friction = 0.9, restitution = 0.15, collider, children }) {
+  const body = useRef();
+  useEffect(() => { phys.propBodies[id] = { body, home, rot }; }, [phys, id, home, rot]);
+  useFrame(() => { if (body.current) capSpeed(body.current, 25, 25); });
+  const tag = (m) => { targets['prop_' + id] = m; if (m) m.userData.zone = 'bench'; };
+  return (
+    <RigidBody ref={body} name={'prop_' + id} position={home} rotation={rot}
+      colliders={false} friction={friction} restitution={restitution}
+      linearDamping={0.6} angularDamping={0.7}>
+      {collider(density)}
+      {children(tag)}
+    </RigidBody>
+  );
+}
+
+function Props({ phys, targets }) {
+  return (
+    <group>
+      <Prop phys={phys} targets={targets} id="pencil"
+        home={[9.6, 0.15, 4.9]} rot={[0, 0.7, Math.PI / 2]} density={0.5}
+        collider={(d) => <CapsuleCollider args={[1.35, 0.13]} density={d} />}>
+        {(tag) => (
+          <group>
+            <mesh ref={tag} castShadow>
+              <cylinderGeometry args={[0.13, 0.13, 2.7, 10]} />
+              <meshStandardMaterial color="#d8a33c" roughness={0.6} />
+            </mesh>
+            <mesh position={[0, -1.55, 0]} castShadow>
+              <coneGeometry args={[0.13, 0.4, 10]} />
+              <meshStandardMaterial color="#e8d9c2" roughness={0.8} />
+            </mesh>
+          </group>
+        )}
+      </Prop>
+      <Prop phys={phys} targets={targets} id="sponge"
+        home={[8.7, 0.36, -3.6]} rot={[0, -0.3, 0]} density={0.25} friction={1.1}
+        collider={(d) => <CuboidCollider args={[0.8, 0.35, 0.55]} density={d} />}>
+        {(tag) => (
+          <mesh ref={tag} castShadow receiveShadow>
+            <boxGeometry args={[1.6, 0.7, 1.1]} />
+            <meshStandardMaterial color="#6f9aab" roughness={0.95} />
+          </mesh>
+        )}
+      </Prop>
+      <Prop phys={phys} targets={targets} id="crumple"
+        home={[-10.6, 0.56, -4.2]} density={0.12} restitution={0.5}
+        collider={(d) => <BallCollider args={[0.55]} density={d} />}>
+        {(tag) => (
+          <mesh ref={tag} castShadow>
+            <icosahedronGeometry args={[0.55, 0]} />
+            <meshStandardMaterial color="#cfc8ba" roughness={0.9} flatShading />
+          </mesh>
+        )}
+      </Prop>
+    </group>
   );
 }
 
@@ -183,6 +341,7 @@ function Glass({ sim, targets, phys }) {
       // past the tipping point with water still in it → spill
       if (phys._up.y < 0.5 && !sim.glass.spilled) {
         const mk = sim.murkColor(); // snapshot the murk before the sim empties it
+        phys.crashAt = performance.now(); // the camera rig shakes the set
         phys.spill.active = true;
         phys.spill.settled = false;
         phys.spill.t = 0;
@@ -620,6 +779,7 @@ function PointerRig({ sim, targets, hover, phys }) {
     }
 
     function onDown(e) {
+      if (e.button !== 0) return; // other buttons belong to the camera rig
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       const c = classify(e);
@@ -668,7 +828,8 @@ function PointerRig({ sim, targets, hover, phys }) {
       }
     }
 
-    function onUp() {
+    function onUp(e) {
+      if (e && e.type === 'pointerup' && e.button !== 0) return;
       if (!hover.down) return;
       hover.down = false; sim.brush.down = false;
       hover.dipIntent = false;
@@ -714,15 +875,17 @@ export function BenchScene({ sim }) {
     point: new THREE.Vector3(), nx: 0, ny: 0, depth: 0, dx: 0,
   }), []);
   // shared mutable physics state: live glass transform, spill, reset hooks
+  const shakeGroup = useRef();
   const phys = useMemo(() => ({
-    glassBody: null, cakeBodies: {},
+    glassBody: null, cakeBodies: {}, propBodies: {},
     glassX: L.glass.x, glassY: 0, glassZ: L.glass.z, glassUpY: 1,
-    clinkAt: 0, yieldUntil: 0, shoveUntil: 0, sweepArmed: false,
+    clinkAt: 0, yieldUntil: 0, shoveUntil: 0, sweepArmed: false, crashAt: 0,
     brushVel: new THREE.Vector3(),
     spill: { active: false, settled: false, t: 0, x: 0, y: 0.016, z: 0, color: [150, 180, 200], alpha: 0.4 },
-    rightGlass() {}, disarmBrush() {},
+    rightGlass() {}, disarmBrush() {}, setView() {}, project: null,
     _quat: new THREE.Quaternion(), _up: new THREE.Vector3(),
   }), []);
+  phys.shakeGroup = shakeGroup;
   phys.resetBench = () => {
     phys.yieldUntil = performance.now() + 800;
     phys.disarmBrush();
@@ -733,6 +896,16 @@ export function BenchScene({ sim }) {
       if (!b) continue;
       b.setTranslation({ x: c.x, y: 0.02, z: L.cakeRow.z }, true);
       b.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+      b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+    for (const k in phys.propBodies) {
+      const { body: pb, home, rot } = phys.propBodies[k];
+      const b = pb.current;
+      if (!b) continue;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]));
+      b.setTranslation({ x: home[0], y: home[1], z: home[2] }, true);
+      b.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
       b.setLinvel({ x: 0, y: 0, z: 0 }, true);
       b.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
@@ -747,35 +920,40 @@ export function BenchScene({ sim }) {
       camera={{ position: [0, 15, 18], fov: 42 }}
       gl={{ antialias: true, alpha: false }}
     >
-      <color attach="background" args={['#0e1013']} />
-      <FitCamera />
-      <ambientLight intensity={0.85} />
-      <directionalLight
-        castShadow position={[7, 13, 6]} intensity={1.6}
-        shadow-mapSize={[1024, 1024]}
-        shadow-camera-left={-17} shadow-camera-right={17}
-        shadow-camera-top={14} shadow-camera-bottom={-14}
-      />
-      <pointLight position={[-9, 6, 9]} intensity={60} color="#ffe8d0" />
-      <Suspense fallback={null}>
-        <Physics gravity={GRAVITY} timeStep={1 / 60}>
-          <Table />
-          <Floor />
-          <mesh // bare tabletop is also a zone, so the brush stays visible over it
-            position={[0, 0.011, 0]} rotation={[-Math.PI / 2, 0, 0]}
-            ref={(m) => { targets.bench = m; if (m) m.userData.zone = 'bench'; }}
-            visible={false}
-          >
-            <planeGeometry args={[L.table.w, L.table.d]} />
-            <meshBasicMaterial />
-          </mesh>
-          <Paper sim={sim} targets={targets} />
-          <Glass sim={sim} targets={targets} phys={phys} />
-          <Puddle sim={sim} phys={phys} />
-          {L.cakes.map((c) => <Cake key={c.pig} sim={sim} targets={targets} phys={phys} pig={c.pig} x={c.x} />)}
-          <BrushRig sim={sim} hover={hover} phys={phys} />
-        </Physics>
-      </Suspense>
+      <color attach="background" args={['#0c0e11']} />
+      <fog attach="fog" args={['#0c0e11', 36, 90]} />
+      <CameraRig phys={phys} />
+      <group ref={shakeGroup}>
+        <ambientLight intensity={0.8} />
+        <directionalLight
+          castShadow position={[7, 13, 6]} intensity={1.5}
+          shadow-mapSize={[1024, 1024]}
+          shadow-camera-left={-17} shadow-camera-right={17}
+          shadow-camera-top={14} shadow-camera-bottom={-14}
+        />
+        <pointLight position={[-9, 6, 9]} intensity={55} color="#ffe8d0" />
+        <Studio />
+        <Suspense fallback={null}>
+          <Physics gravity={GRAVITY} timeStep={1 / 60}>
+            <Table />
+            <Floor />
+            <mesh // bare tabletop is also a zone, so the brush stays visible over it
+              position={[0, 0.011, 0]} rotation={[-Math.PI / 2, 0, 0]}
+              ref={(m) => { targets.bench = m; if (m) m.userData.zone = 'bench'; }}
+              visible={false}
+            >
+              <planeGeometry args={[L.table.w, L.table.d]} />
+              <meshBasicMaterial />
+            </mesh>
+            <Paper sim={sim} targets={targets} />
+            <Glass sim={sim} targets={targets} phys={phys} />
+            <Puddle sim={sim} phys={phys} />
+            {L.cakes.map((c) => <Cake key={c.pig} sim={sim} targets={targets} phys={phys} pig={c.pig} x={c.x} />)}
+            <Props phys={phys} targets={targets} />
+            <BrushRig sim={sim} hover={hover} phys={phys} />
+          </Physics>
+        </Suspense>
+      </group>
       <PointerRig sim={sim} targets={targets} hover={hover} phys={phys} />
     </Canvas>
   );

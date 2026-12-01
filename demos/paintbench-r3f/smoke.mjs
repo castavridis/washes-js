@@ -1,5 +1,7 @@
-// smoke.mjs — loads the R3F paintbench in headless chromium, drives a
-// dip → swirl → stroke sequence through real pointer events, and screenshots.
+// smoke.mjs — loads the R3F paintbench in headless chromium, drives the
+// painting loop and the physics through real pointer events, and screenshots.
+// Gestures aim by PROJECTING world coordinates through the live camera
+// (window.__bench.phys.project), so the test survives layout/camera changes.
 // Run from demos/paintbench-r3f: node smoke.mjs
 import { chromium } from 'playwright';
 import http from 'node:http';
@@ -28,70 +30,116 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(String(e)));
 
 await page.goto(`http://127.0.0.1:${port}/demos/paintbench.html`);
-await page.waitForTimeout(2500);
+await page.waitForFunction(() => window.__bench && window.__bench.phys && window.__bench.phys.project, null, { timeout: 15000 });
+await page.waitForTimeout(1200); // let physics settle
 
-const stage = await page.locator('#stage canvas').boundingBox();
-if (!stage) { console.error('FAIL: no R3F canvas'); process.exit(1); }
-console.log('stage canvas:', stage);
-console.log('status:', await page.locator('#status').textContent());
+const fails = [];
 
-// Helper: drag through a list of points inside the stage (fractions of the box)
-async function drag(pts, stepDelay = 30) {
-  const abs = pts.map(([fx, fy]) => [stage.x + stage.width * fx, stage.y + stage.height * fy]);
-  await page.mouse.move(abs[0][0], abs[0][1]);
+// world → CSS pixels through the live camera
+const pt = (x, y, z) => page.evaluate(([a, b, c]) => window.__bench.phys.project(a, b, c), [x, y, z]);
+
+// drag through a list of world points
+async function dragWorld(worldPts, stepDelay = 30) {
+  const abs = [];
+  for (const w of worldPts) abs.push(await pt(...w));
+  await page.mouse.move(abs[0].x, abs[0].y);
   await page.mouse.down();
-  for (const [x, y] of abs.slice(1)) {
-    await page.mouse.move(x, y, { steps: 6 });
+  for (const p of abs.slice(1)) {
+    await page.mouse.move(p.x, p.y, { steps: 6 });
     await page.waitForTimeout(stepDelay);
   }
   await page.mouse.up();
 }
 
-// Report what the sim thinks is under a few probe points by reading status after acts.
-// 1) dip the glass (left-front) and hold
-const dipPt = await page.evaluate(() => window.__benchProbe || null);
-await page.mouse.move(stage.x + stage.width * 0.18, stage.y + stage.height * 0.72);
-await page.mouse.down();
-await page.waitForTimeout(1200);
-await page.mouse.up();
-console.log('after dip:', await page.locator('#status').textContent());
+// bench anchors (world units): glass front at dip height, yellow cake, paper line
+const GLASS_FRONT = [-8, 1.0, 6.0];
+const CAKE = [-0.6, 0.9, 5.2];
+
+console.log('status:', await page.locator('#status').textContent());
+
+// 1) dip the glass and hold
+{
+  const p = await pt(...GLASS_FRONT);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.waitForTimeout(1200);
+  await page.mouse.up();
+  console.log('after dip:', await page.locator('#status').textContent());
+}
 
 // 2) swirl the middle cake
-await drag([[0.47, 0.78], [0.5, 0.74], [0.53, 0.78], [0.5, 0.81], [0.47, 0.78], [0.53, 0.74]]);
+await dragWorld([
+  [-1.1, 0.9, 5.0], [-0.4, 0.9, 4.7], [0, 0.9, 5.2], [-0.4, 0.9, 5.7],
+  [-1.1, 0.9, 5.3], [-0.2, 0.9, 4.8],
+]);
 console.log('after swirl:', await page.locator('#status').textContent());
 
 // 3) paint a stroke across the paper
-await drag([[0.35, 0.35], [0.45, 0.3], [0.55, 0.33], [0.65, 0.3], [0.72, 0.35]]);
+await dragWorld([
+  [-1.8, 0.2, -2.0], [0, 0.2, -3.2], [2, 0.2, -2.4], [4, 0.2, -3.2], [5.6, 0.2, -2.2],
+]);
 console.log('after stroke:', await page.locator('#status').textContent());
 
 // 4) rinse the dirty brush back in the glass — murk should rise
-await page.mouse.move(stage.x + stage.width * 0.18, stage.y + stage.height * 0.72);
-await page.mouse.down();
-await page.waitForTimeout(900);
-await page.mouse.up();
-console.log('after rinse:', await page.locator('#murkReadout').textContent());
+{
+  const p = await pt(...GLASS_FRONT);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.waitForTimeout(900);
+  await page.mouse.up();
+  console.log('after rinse:', await page.locator('#murkReadout').textContent());
+}
 
 await page.waitForTimeout(800);
 await page.screenshot({ path: path.join(outDir, 'smoke-after.png') });
 
-// ---- physics checks -------------------------------------------------------
-const fails = [];
-
 // 5) bristle splay: pressing the brush into the paper must squash the cone
-await page.mouse.move(stage.x + stage.width * 0.5, stage.y + stage.height * 0.33);
-await page.mouse.down();
-await page.waitForTimeout(400);
-const splay = await page.evaluate(() => window.__bench.brush.splay);
-await page.mouse.up();
-console.log('splay while pressed on paper:', splay);
-if (!(splay > 0.2)) fails.push(`splay while painting should exceed 0.2, got ${splay}`);
+{
+  const p = await pt(2, 0.2, -2.6);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.waitForTimeout(400);
+  const splay = await page.evaluate(() => window.__bench.brush.splay);
+  await page.mouse.up();
+  console.log('splay while pressed on paper:', splay);
+  if (!(splay > 0.2)) fails.push(`splay while painting should exceed 0.2, got ${splay}`);
+}
 
-// 6) knock the glass over: press at bench level beside it and sweep through
-await drag([[0.34, 0.86], [0.26, 0.82], [0.18, 0.76], [0.10, 0.70], [0.04, 0.66]], 50);
+// 6) camera: right-drag orbits, wheel zooms (left button must NOT move it)
+{
+  const cam0 = await page.evaluate(() => window.__bench.phys.getCamera());
+  const mid = await pt(0, 0.5, 0);
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(mid.x + 180, mid.y + 60, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(400);
+  const cam1 = await page.evaluate(() => window.__bench.phys.getCamera());
+  const moved = Math.hypot(...cam0.pos.map((v, i) => v - cam1.pos[i]));
+  console.log('camera moved by orbit:', moved.toFixed(2));
+  if (!(moved > 1)) fails.push(`right-drag should orbit the camera, moved ${moved}`);
+  const dist1 = Math.hypot(...cam1.pos.map((v, i) => v - cam1.target[i]));
+  await page.mouse.wheel(0, -600);
+  await page.waitForTimeout(400);
+  const cam2 = await page.evaluate(() => window.__bench.phys.getCamera());
+  const dist2 = Math.hypot(...cam2.pos.map((v, i) => v - cam2.target[i]));
+  console.log('distance before/after wheel zoom:', dist1.toFixed(2), dist2.toFixed(2));
+  if (!(dist2 < dist1 - 0.5)) fails.push('wheel should zoom the camera in');
+  // back to the painter preset so the knock geometry below is predictable
+  await page.locator('#viewPainter').click();
+  await page.waitForTimeout(900);
+}
+
+// 7) knock the glass over: press at bench level beside it and sweep through
+await dragWorld([
+  [-3.5, 0.05, 5.6], [-5.5, 0.05, 5.0], [-8, 0.05, 4.3], [-10.5, 0.05, 3.8], [-12, 0.05, 3.4],
+], 50);
 await page.waitForTimeout(1500);
 let spilled = await page.evaluate(() => window.__bench.glass.spilled);
 if (!spilled) { // one more, more violent, pass
-  await drag([[0.38, 0.88], [0.24, 0.80], [0.12, 0.72], [0.02, 0.64]], 25);
+  await dragWorld([
+    [-3, 0.05, 6.0], [-6, 0.05, 5.0], [-9, 0.05, 4.0], [-12, 0.05, 3.2],
+  ], 25);
   await page.waitForTimeout(1500);
   spilled = await page.evaluate(() => window.__bench.glass.spilled);
 }
@@ -101,15 +149,18 @@ console.log('murk readout:', await page.locator('#murkReadout').textContent());
 await page.screenshot({ path: path.join(outDir, 'smoke-knocked.png') });
 if (!spilled) fails.push('sweeping through the glass should knock it over');
 
-// 7) dipping a spilled glass must not refill the brush
+// 8) dipping a spilled glass must not refill the brush
 const wtrBefore = await page.evaluate(() => window.__bench.brush.water);
-await page.mouse.move(stage.x + stage.width * 0.18, stage.y + stage.height * 0.72);
-await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+{
+  const p = await pt(...GLASS_FRONT);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+}
 const wtrAfter = await page.evaluate(() => window.__bench.brush.water);
 console.log('water before/after dipping the spilled glass:', wtrBefore, wtrAfter);
 if (spilled && wtrAfter - wtrBefore > 0.02) fails.push('a spilled glass should not load water');
 
-// 8) Fresh water rights + refills the glass
+// 9) Fresh water (in the kit drawer) rights + refills the glass
 console.log('bodies before fresh:', await page.evaluate(() => {
   const p = window.__bench.phys, out = {};
   const dump = (b) => { const t = b.translation(); return [+t.x.toFixed(2), +t.y.toFixed(2), +t.z.toFixed(2)]; };
@@ -117,14 +168,10 @@ console.log('bodies before fresh:', await page.evaluate(() => {
   for (const k in p.cakeBodies) if (p.cakeBodies[k].current) out[k] = dump(p.cakeBodies[k].current);
   return out;
 }));
+await page.locator('#kitToggle').click();
 await page.locator('#fresh').click();
-await page.waitForTimeout(50);
-console.log('right after fresh:', await page.evaluate(() => {
-  const p = window.__bench.phys, b = p.glassBody?.current;
-  const t = b ? b.translation() : {};
-  return { spilled: window.__bench.glass.spilled, upY: p.glassUpY, x: +t.x?.toFixed(2), y: +t.y?.toFixed(2), z: +t.z?.toFixed(2) };
-}));
-await page.waitForTimeout(550);
+await page.locator('#kitToggle').click();
+await page.waitForTimeout(600);
 const freshState = await page.evaluate(() => ({
   spilled: window.__bench.glass.spilled,
   upY: window.__bench.phys ? window.__bench.phys.glassUpY : null,
@@ -133,9 +180,12 @@ console.log('after Fresh water:', freshState);
 if (freshState.spilled) fails.push('Fresh water should un-spill the glass');
 if (freshState.upY != null && freshState.upY < 0.95) fails.push(`glass should stand upright after Fresh water, upY=${freshState.upY}`);
 
-// 9) dipping works again after the refill
-await page.mouse.move(stage.x + stage.width * 0.18, stage.y + stage.height * 0.72);
-await page.mouse.down(); await page.waitForTimeout(900); await page.mouse.up();
+// 10) dipping works again after the refill
+{
+  const p = await pt(...GLASS_FRONT);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.waitForTimeout(900); await page.mouse.up();
+}
 const wtrRefilled = await page.evaluate(() => window.__bench.brush.water);
 console.log('water after dipping the refilled glass:', wtrRefilled);
 if (wtrAfter < 0.95 && !(wtrRefilled - wtrAfter > 0.02)) fails.push('dipping the refilled glass should load water again');
