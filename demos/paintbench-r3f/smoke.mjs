@@ -130,6 +130,33 @@ await page.screenshot({ path: path.join(outDir, 'smoke-after.png') });
   await page.waitForTimeout(900);
 }
 
+// 6.5) a slow graze should wobble the glass — not fling it, not topple it
+{
+  const g0 = await page.evaluate(() => {
+    const t = window.__bench.phys.glassBody.current.translation();
+    return [t.x, t.z];
+  });
+  // a genuinely slow, continuous push: many tiny hops, ~2.5 world units/sec
+  const grazePts = [];
+  for (let i = 0; i <= 26; i++) {
+    const t = i / 26;
+    grazePts.push([-5.6 + (-9.6 - -5.6) * t, 0.05, 5.2 + (3.9 - 5.2) * t]);
+  }
+  await dragWorld(grazePts, 60);
+  await page.waitForTimeout(1300);
+  const st = await page.evaluate(() => {
+    const p = window.__bench.phys;
+    const t = p.glassBody.current.translation();
+    return { sp: window.__bench.glass.spilled, up: +p.glassUpY.toFixed(3), x: +t.x.toFixed(2), z: +t.z.toFixed(2) };
+  });
+  const drift = Math.hypot(st.x - g0[0], st.z - g0[1]);
+  console.log('after slow graze:', st, 'drift:', drift.toFixed(2));
+  if (st.sp) fails.push('a slow graze should not topple the glass');
+  if (!st.sp && st.up < 0.97) fails.push(`glass should settle upright after a slow graze, upY=${st.up}`);
+  // the push itself travels ~4 units into the glass; "flung" means well beyond that
+  if (drift > 5) fails.push(`a slow graze should not fling the glass (drifted ${drift.toFixed(2)})`);
+}
+
 // 7) knock the glass over: press at bench level beside it and sweep through
 await dragWorld([
   [-3.5, 0.05, 5.6], [-5.5, 0.05, 5.0], [-8, 0.05, 4.3], [-10.5, 0.05, 3.8], [-12, 0.05, 3.4],

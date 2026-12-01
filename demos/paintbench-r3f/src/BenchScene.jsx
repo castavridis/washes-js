@@ -320,15 +320,18 @@ function Glass({ sim, targets, phys }) {
   useFrame(() => {
     const b = body.current;
     if (b) {
-      capSpeed(b, 40, 30); // a shoved glass tumbles; it does not reach orbit
+      // tight caps: a heavy tumbler tips and rolls in place, it never flies
+      capSpeed(b, 14, 14);
       // a fast pressed sweep that just clinked the glass keeps pushing high on
-      // the wall for a beat — the solver alone only bulldozes it sideways
+      // the wall for a beat — the solver alone only bulldozes it sideways.
+      // The push scales with hand speed: a slow graze wobbles, a sweep topples.
       if (!sim.glass.spilled && phys.sweepArmed && performance.now() < phys.shoveUntil) {
         const d = phys.brushVel, hs = Math.hypot(d.x, d.z);
         if (hs > 5) {
+          const k = 18 * clamp(hs / 25, 0.35, 1);
           const t0 = b.translation();
           b.applyImpulseAtPoint(
-            { x: (d.x / hs) * 7, y: 0, z: (d.z / hs) * 7 },
+            { x: (d.x / hs) * k, y: 0, z: (d.z / hs) * k },
             { x: t0.x, y: t0.y + 3.4, z: t0.z }, true);
         }
       }
@@ -391,7 +394,7 @@ function Glass({ sim, targets, phys }) {
   return (
     <RigidBody
       ref={body} name="glass" position={[g.x, 0, g.z]} colliders={false}
-      friction={1.3} restitution={0.08} linearDamping={0.3} angularDamping={0.5}
+      friction={0.45} restitution={0.08} linearDamping={0.8} angularDamping={0.25}
       onCollisionEnter={(e) => {
         if (phys.hitLog) {
           phys.hitLog.push({
@@ -408,13 +411,13 @@ function Glass({ sim, targets, phys }) {
         if (!sim.glass.spilled && phys.glassUpY > 0.85) sim.status('// clink — careful with the glass');
       }}
     >
-      {/* base: heavy enough to wobble back from a graze, light enough to go
-          over when really hit (tip angle ≈ 36° with these densities) */}
-      <CylinderCollider args={[0.07, g.r * 0.9]} position={[0, 0.07, 0]} density={0.5} />
+      {/* a HEAVY tumbler (~3× the old mass, same ~35° tip angle): grazes rock
+          it on its base and it settles back; only a real hit takes it over */}
+      <CylinderCollider args={[0.07, g.r * 0.9]} position={[0, 0.07, 0]} density={1.7} />
       {/* hollow wall ring */}
       {walls.map((w, i) => (
         <CuboidCollider key={i} args={[GLASS_WALL_T, g.h / 2, chordHalf]}
-          position={w.pos} rotation={w.rot} density={1.5} />
+          position={w.pos} rotation={w.rot} density={5} />
       ))}
       {/* generous invisible hit volume so dipping is easy to aim */}
       <mesh
