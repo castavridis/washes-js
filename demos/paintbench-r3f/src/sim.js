@@ -115,6 +115,52 @@ export function createSim(hostEl, statusFn) {
   })();
   for (const d of DRAWER_CAKES) refreshColor(d.slug);
 
+  // ---- the cakes are MINI WASHES ------------------------------------------
+  // Each tray slot runs its own tiny engine instance in 'mixed' layering (no
+  // glaze fix), pre-filled with a saturated slab of its pigment. A wet brush
+  // genuinely LIFTS pigment off the surface — swirl marks stay visible, damp
+  // darkens via the mini's own wetDarken, and stains are real paint strokes
+  // in the foreign pigment's channel.
+  const cakeHosts = [];
+  const cakeWash = [null, null, null];
+  function initCakeWash(slot) {
+    if (cakeWash[slot]) {
+      try { cakeWash[slot].destroy(); } catch (e) { /* older engines */ }
+      cakeWash[slot] = null;
+    }
+    let host = cakeHosts[slot];
+    if (!host) {
+      host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-12000px;top:0;width:128px;height:128px;';
+      document.body.appendChild(host);
+      cakeHosts[slot] = host;
+    }
+    try {
+      const mini = window.Washes.create(host, { gpu: false, pointer: false, canvasScale: 1, seed: 20 + slot });
+      mini.palette(wc.palette()); // the tray's three channels, stains included
+      mini.paperColor('#d8d2c6'); // the pan's binder shows where pigment lifts
+      try { mini.wetDarken(wc.wetDarken()); } catch (e) { /* older engines */ }
+      mini.evaporation(14);
+      // a saturated slab of the slot's own pigment
+      mini.paintLoad(1).waterLoad(0.35);
+      for (let gy = 0; gy < 4; gy++) {
+        for (let gx = 0; gx < 4; gx++) {
+          mini.stroke(0.125 + gx * 0.25, 0.125 + gy * 0.25,
+            { pigment: slot, strength: 1, nradius: 0.3 });
+        }
+      }
+      mini.penUp();
+      mini.dry();
+      cakeWash[slot] = mini;
+    } catch (e) {
+      cakeWash[slot] = null; // the slab falls back to its flat color
+    }
+  }
+  for (let s = 0; s < 3; s++) initCakeWash(s);
+  function cakeWashCanvas(slot) {
+    return cakeWash[slot] ? cakeWash[slot].canvas : null;
+  }
+
   // ---- state --------------------------------------------------------------
   const zeroByPig = () => Object.fromEntries(PIGS.map((k) => [k, 0]));
   const brush = {
@@ -248,18 +294,24 @@ export function createSim(hostEl, statusFn) {
   }
 
   let toolEchoAt = 0;
+  let maskRect = null; // the engine canvas's CSS box, for pixel radii
   function dabAt(nx, ny, announce) {
-    // the masking kit paints resist, not pigment — no water needed
+    // the masking kit paints resist, not pigment — no water needed.
+    // The dab is a CIRCLE: mask radii are display PIXELS, so the rounded
+    // rect must be sized in px per axis with radius = half the px size.
     if (tool === 'mask' || tool === 'erase') {
-      const r = tool === 'mask' ? 0.022 : 0.034;
-      const splayR = r * (1 + 0.5 * brush.splay);
-      if (tool === 'mask') wc.mask(nx - splayR, ny - splayR, splayR * 2, splayR * 2, splayR);
-      else wc.unmask(nx - splayR, ny - splayR, splayR * 2, splayR * 2, splayR);
+      if (!maskRect) maskRect = wc.canvas.getBoundingClientRect();
+      const r = (tool === 'mask' ? 0.016 : 0.024) * (1 + 0.5 * brush.splay); // the No. 2's gauge
+      const rPx = r * Math.min(maskRect.width, maskRect.height);
+      const nw = (2 * rPx) / maskRect.width;
+      const nh = (2 * rPx) / maskRect.height;
+      if (tool === 'mask') wc.mask(nx - nw / 2, ny - nh / 2, nw, nh, rPx);
+      else wc.unmask(nx - nw / 2, ny - nh / 2, nw, nh, rPx);
       const now = performance.now();
       if (announce || now - toolEchoAt > 600) {
         toolEchoAt = now;
-        status((tool === 'mask' ? 'mask(' : 'unmask(') + (nx - splayR).toFixed(2) + ', '
-          + (ny - splayR).toFixed(2) + ', ' + (splayR * 2).toFixed(2) + ', ' + (splayR * 2).toFixed(2) + ')');
+        status((tool === 'mask' ? 'mask(' : 'unmask(') + (nx - nw / 2).toFixed(2) + ', '
+          + (ny - nh / 2).toFixed(2) + ', ' + nw.toFixed(2) + ', ' + nh.toFixed(2) + ', ' + rPx.toFixed(0) + 'px)');
       }
       return;
     }
@@ -307,11 +359,25 @@ export function createSim(hostEl, statusFn) {
 
   // ---- cakes --------------------------------------------------------------
   let stainEchoAt = 0;
-  function swirlCake(pig, dist) {
+  function swirlCake(pig, dist, u, v) {
     if (tool !== 'brush') return; // the masking pen has no business in the pans
     const cake = cakes[pig];
+    const slot = PIGS.indexOf(pig);
+    const mini = cakeWash[slot];
+    const cu = u === undefined ? 0.5 : clamp(u, 0.05, 0.95);
+    const cv = v === undefined ? 0.5 : clamp(v, 0.05, 0.95);
     // the brush wets the slab regardless of pickup — damp shows, then dries
     cake.damp = Math.min(1, cake.damp + dist * 0.5 * Math.sqrt(brush.water));
+    // the wet bristles work the mini wash: a water stroke in 'mixed' layering
+    // re-suspends and LIFTS the dried slab — the swirl marks are real
+    if (mini && brush.water > 0.05) {
+      mini.paintLoad(0).waterLoad(0.35 + 0.6 * brush.water);
+      mini.stroke(cu, cv, {
+        pigment: 'water',
+        strength: 0.45 * Math.sqrt(brush.water),
+        nradius: 0.15 * (1 + 0.6 * brush.splay),
+      });
+    }
     // a loaded brush DIRTIES the pan: foreign pigment rubs onto the surface
     // and sits there as a stain, like a real paintbox
     for (const p of PIGS) {
@@ -321,6 +387,15 @@ export function createSim(hostEl, statusFn) {
         const move = Math.min(carry, dist * 0.5 * carry);
         brush.pigs[p] = carry - move;
         cake.stain[p] = Math.min(0.6, (cake.stain[p] || 0) + move * 0.85);
+        if (mini) {
+          // the stain is literal paint on the slab, in the foreign channel
+          mini.paintLoad(Math.min(1, move * 10)).waterLoad(0.25);
+          mini.stroke(cu, cv, {
+            pigment: PIGS.indexOf(p),
+            strength: Math.min(1, move * 10),
+            nradius: 0.17,
+          });
+        }
         const now = performance.now();
         if (now - stainEchoAt > 900) {
           stainEchoAt = now;
@@ -508,9 +583,17 @@ export function createSim(hostEl, statusFn) {
     glass.murk[slug] = glass.murk[oldSlug] || 0;
     delete brush.pigs[oldSlug];
     delete glass.murk[oldSlug];
-    // …but the cake itself is a fresh, dry, unstained slab
+    // …but the cake itself is a fresh, dry, unstained slab: a new mini wash
+    // for the swapped slot, and the other minis re-read the palette so their
+    // stain channels recolor with it
     cakes[slug] = freshCake();
     delete cakes[oldSlug];
+    initCakeWash(slot);
+    for (let s = 0; s < 3; s++) {
+      if (s !== slot && cakeWash[s]) {
+        try { cakeWash[s].palette(wc.palette()); } catch (e) { /* keep old colors */ }
+      }
+    }
     updateMurkReadout();
     status("palette(['" + next.join("', '") + "']) — '" + slug + "' takes slot "
       + (slot + 1) + '; existing strokes repaint in the new pigment');
@@ -525,6 +608,6 @@ export function createSim(hostEl, statusFn) {
     dabAt, depleteOnPaper, swirlCake, dipTick, endDip, spillGlass, freshWater,
     updateMurkReadout, age, swapCake, refreshColor,
     BRUSHES, pickBrush, brushScale, activeBrushIndex, tipColor,
-    DRAWER_CAKES, cakeStainInfo, dampFactor, setTool, activeTool,
+    DRAWER_CAKES, cakeStainInfo, dampFactor, setTool, activeTool, cakeWashCanvas,
   };
 }

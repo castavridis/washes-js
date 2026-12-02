@@ -788,7 +788,9 @@ function Cake({ sim, targets, phys, slot, x }) {
   const slabMat = useRef();
   const taggedMeshes = useRef([]);
   const colorCache = useRef({ slug: null, rgb: [200, 200, 200] });
+  const texCache = useRef({ canvas: null, tex: null });
   useEffect(() => { phys.cakeBodies[slot] = body; }, [phys, slot]);
+  useEffect(() => () => { if (texCache.current.tex) texCache.current.tex.dispose(); }, []);
 
   useFrame(() => {
     if (body.current) capSpeed(body.current, 30, 25);
@@ -801,23 +803,38 @@ function Cake({ sim, targets, phys, slot, x }) {
       for (const m of taggedMeshes.current) if (m) m.userData.pig = pig;
     }
     if (!slabMat.current) return;
+    // the slab IS a mini wash: texture its live canvas (the instance — and
+    // its canvas — is replaced when the drawer swaps this slot)
+    const canvas = sim.cakeWashCanvas(slot);
+    const tc = texCache.current;
+    if (canvas !== tc.canvas) {
+      if (tc.tex) tc.tex.dispose();
+      tc.canvas = canvas;
+      tc.tex = canvas ? new THREE.CanvasTexture(canvas) : null;
+      if (tc.tex) tc.tex.colorSpace = THREE.SRGBColorSpace;
+      slabMat.current.map = tc.tex;
+      slabMat.current.needsUpdate = true;
+    }
+    if (tc.tex) tc.tex.needsUpdate = true;
     const cake = sim.cakes[pig] || { wear: 0, damp: 0, stain: {} };
     const working = sim.brush.down && sim.brush.zone === 'cake' && sim.hoverPig === pig;
-    // dampness darkens the slab by the SAME factor wetDarken darkens the
-    // sheet (sim.dampFactor reads the engine knob), plus a wet gloss; it
-    // dries away over a few seconds (sim.age decays cake.damp)
+    // damp gloss; the darkening and the stains live in the mini wash itself
     const damp = Math.max(cake.damp, working ? 0.9 : 0);
-    let r = cc.rgb[0], g2 = cc.rgb[1], b2 = cc.rgb[2];
-    // foreign pigment staining the surface tints it until washed off
-    const st = sim.cakeStainInfo(pig);
-    if (st.rgb) {
-      const t = Math.min(0.65, st.tot * 1.4);
-      r = r * (1 - t) + st.rgb[0] * t;
-      g2 = g2 * (1 - t) + st.rgb[1] * t;
-      b2 = b2 * (1 - t) + st.rgb[2] * t;
+    if (tc.tex) {
+      slabMat.current.color.setRGB(1, 1, 1);
+    } else {
+      // fallback: no mini wash (older engine) — the flat tinted slab
+      const st = sim.cakeStainInfo(pig);
+      let r = cc.rgb[0], g2 = cc.rgb[1], b2 = cc.rgb[2];
+      if (st.rgb) {
+        const t = Math.min(0.65, st.tot * 1.4);
+        r = r * (1 - t) + st.rgb[0] * t;
+        g2 = g2 * (1 - t) + st.rgb[1] * t;
+        b2 = b2 * (1 - t) + st.rgb[2] * t;
+      }
+      const f = (1 - 0.3 * cake.wear) * (1 - sim.dampFactor() * damp);
+      setRGB255(slabMat.current.color, [r * f, g2 * f, b2 * f]);
     }
-    const f = (1 - 0.3 * cake.wear) * (1 - sim.dampFactor() * damp);
-    setRGB255(slabMat.current.color, [r * f, g2 * f, b2 * f]);
     slabMat.current.roughness = 0.55 - 0.45 * damp;
   });
   const tag = (m) => {
@@ -1543,7 +1560,10 @@ function PointerRig({ sim, targets, hover, phys }) {
       const h = hits[0], zone = h.object.userData.zone || 'bench';
       const out = { zone, point: h.point };
       if (zone === 'paper' && h.uv) { out.nx = h.uv.x; out.ny = 1 - h.uv.y; }
-      if (zone === 'cake') out.pig = h.object.userData.pig;
+      if (zone === 'cake') {
+        out.pig = h.object.userData.pig;
+        if (h.uv) { out.cu = h.uv.x; out.cv = 1 - h.uv.y; } // where on the slab
+      }
       if (zone === 'brushpick') out.brushId = h.object.userData.brushId;
       if (zone === 'drawercake') { out.slug = h.object.userData.slug; out.label = h.object.userData.label; }
       if (zone === 'toolpick') out.toolId = h.object.userData.toolId;
@@ -1652,7 +1672,7 @@ function PointerRig({ sim, targets, hover, phys }) {
         sim.dabAt(c.nx, c.ny, false);
         flow.prevPaper = { nx: c.nx, ny: c.ny };
       } else if (c.zone === 'cake' && flow.prevCake && c.pig) {
-        sim.swirlCake(c.pig, c.point.distanceTo(flow.prevCake));
+        sim.swirlCake(c.pig, c.point.distanceTo(flow.prevCake), c.cu, c.cv);
         flow.prevCake = c.point.clone();
       }
     }
