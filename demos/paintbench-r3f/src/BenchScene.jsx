@@ -209,7 +209,7 @@ function Prop({ phys, targets, id, home, rot = [0, 0, 0], density = 0.4,
   );
 }
 
-function Props({ sim, phys, targets }) {
+function Props({ sim, phys, targets, hover }) {
   return (
     <group>
       <Prop phys={phys} targets={targets} id="pencil"
@@ -249,36 +249,130 @@ function Props({ sim, phys, targets }) {
         )}
       </Prop>
       <Candlestick phys={phys} targets={targets} />
-      <Pitcher sim={sim} phys={phys} targets={targets} />
+      <Pitcher sim={sim} phys={phys} targets={targets} hover={hover} />
     </group>
   );
 }
 
 // A porcelain-and-gold water pitcher: tap it to pour fresh water (rights and
-// refills the goblet). When the goblet is spilled it glows an invitation.
-function Pitcher({ sim, phys, targets }) {
+// refills the goblet). It brightens under the pointer, glows an invitation
+// while the goblet lies spilled, and on a tap it flies to the goblet, tips,
+// pours a visible stream while the bowl refills, and returns home.
+const POUR = { fly: 0.5, pour: 0.75, back: 0.55 }; // phase lengths, seconds
+
+function Pitcher({ sim, phys, targets, hover }) {
   const geo = useMemo(() => new THREE.LatheGeometry([
     [0.05, 0], [0.62, 0], [0.68, 0.1], [0.5, 0.3], [0.72, 0.8], [1.02, 1.5],
     [0.98, 2.1], [0.62, 2.6], [0.5, 2.9], [0.6, 3.15], [0.68, 3.3],
   ].map(([r, y]) => new THREE.Vector2(r, y)), 24), []);
   const ind = useRef();
-  useFrame(() => {
-    const m = ind.current;
-    if (!m) return;
-    const want = sim.glass.spilled; // "refill me"
-    m.visible = want;
-    if (want) m.material.opacity = 0.55 + 0.3 * Math.sin(performance.now() / 160);
-    phys.indPitcher = want ? m.material.opacity : 0; // smoke-test readout
+  const porcMat = useRef();
+  const stream = useRef();
+  const pour = useRef({ t0: 0, poured: false, from: new THREE.Vector3() }).current;
+  const HOME = useMemo(() => new THREE.Vector3(11, 0.02, -0.5), []);
+  const qHome = useMemo(() => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -0.7, 0)), []);
+  const qPour = useMemo(() => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.25)), []);
+  const PERCH = useMemo(() => new THREE.Vector3(L.glass.x + 2.3, L.glass.h + 2.6, L.glass.z), []);
+  const vA = useMemo(() => new THREE.Vector3(), []);
+  const qA = useMemo(() => new THREE.Quaternion(), []);
+
+  useEffect(() => {
+    phys._pour = pour; // debug/test visibility
+    phys.startPour = () => {
+      if (pour.t0 > 0) return false; // already pouring
+      const b = phys.propBodies.pitcher?.body.current;
+      if (!b) return false;
+      phys.rightGlass(); // the goblet stands to receive (also yields the brush)
+      // the flying pitcher is a stage prop, not a battering ram: ghost its
+      // colliders for the flight (its tipped cylinder was clipping the goblet)
+      for (let i = 0; i < b.numColliders(); i++) b.collider(i).setCollisionGroups(0);
+      const t = b.translation();
+      pour.from.set(t.x, t.y, t.z);
+      pour.t0 = performance.now(); // wall clock — fps-independent duration
+      pour.poured = false;
+      return true;
+    };
+  }, [phys, pour]);
+
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(0.05, dtRaw);
+    // indicator ring: spill invitation, or a soft hover acknowledgement
+    const hovered = hover.visible && hover.zone === 'pitcher' && pour.t0 === 0;
+    if (ind.current) {
+      const m = ind.current;
+      const want = sim.glass.spilled || hovered;
+      m.visible = want;
+      if (want) {
+        m.material.opacity = sim.glass.spilled
+          ? 0.55 + 0.3 * Math.sin(performance.now() / 160)
+          : 0.35 + 0.12 * Math.sin(performance.now() / 220);
+      }
+      phys.indPitcher = sim.glass.spilled && m.visible ? m.material.opacity : 0; // smoke readout
+    }
+    if (porcMat.current) {
+      porcMat.current.emissiveIntensity = hovered ? 0.22 + 0.08 * Math.sin(performance.now() / 220) : 0;
+    }
+    // the pour: a scripted kinematic flight — out, tip and stream, and home
+    const b = phys.propBodies.pitcher?.body.current;
+    if (pour.t0 > 0 && b) {
+      const tSec = (performance.now() - pour.t0) / 1000;
+      const { fly, pour: pr, back } = POUR;
+      let pos, rot, streamOn = false;
+      if (tSec < fly) {
+        const k = 1 - Math.pow(1 - tSec / fly, 3);
+        pos = vA.lerpVectors(pour.from, PERCH, k);
+        pos.y += Math.sin(k * Math.PI) * 1.6; // a little arc
+        rot = qA.copy(qHome).slerp(qPour, k * 0.5);
+      } else if (tSec < fly + pr) {
+        const k = (tSec - fly) / pr;
+        pos = vA.copy(PERCH);
+        rot = qA.copy(qHome).slerp(qPour, 0.5 + 0.5 * Math.min(1, k * 3));
+        streamOn = k > 0.15 && k < 0.92;
+        if (!pour.poured && k > 0.3) { pour.poured = true; sim.freshWater(); }
+      } else if (tSec < fly + pr + back) {
+        const k = 1 - Math.pow(1 - (tSec - fly - pr) / back, 3);
+        pos = vA.lerpVectors(PERCH, HOME, k);
+        pos.y += Math.sin(k * Math.PI) * 1.6;
+        rot = qA.copy(qPour).slerp(qHome, Math.min(1, k * 1.6));
+      } else {
+        pour.t0 = 0;
+        pos = vA.copy(HOME);
+        rot = qA.copy(qHome);
+        for (let i = 0; i < b.numColliders(); i++) b.collider(i).setCollisionGroups(0xffffffff);
+      }
+      b.setTranslation({ x: pos.x, y: pos.y, z: pos.z }, true);
+      b.setRotation({ x: rot.x, y: rot.y, z: rot.z, w: rot.w }, true);
+      b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      b.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      if (stream.current) {
+        stream.current.visible = streamOn;
+        if (streamOn) {
+          const topY = PERCH.y + 0.4, botY = L.glass.waterTop - 0.3;
+          stream.current.position.set(L.glass.x + 0.35, (topY + botY) / 2, L.glass.z);
+          stream.current.scale.set(1, topY - botY, 1);
+        }
+      }
+    } else if (stream.current) {
+      stream.current.visible = false;
+    }
   });
+
   return (
-    <Prop phys={phys} targets={targets} id="pitcher" zone="pitcher"
-      home={[11, 0.02, -0.5]} rot={[0, -0.7, 0]} density={2.5} friction={0.8}
-      collider={(d) => <CylinderCollider args={[1.65, 0.95]} position={[0, 1.65, 0]} density={d} />}>
-      {(tag) => (
-        <group>
-          <mesh ref={tag} geometry={geo} castShadow>
-            <meshStandardMaterial color="#f3eee4" roughness={0.22} metalness={0.02} />
-          </mesh>
+    <group>
+      {/* the falling water, drawn in world space while the pour runs */}
+      <mesh ref={stream} visible={false} renderOrder={6}>
+        <cylinderGeometry args={[0.09, 0.14, 1, 10]} />
+        <meshBasicMaterial color="#bfe4ff" transparent opacity={0.65} depthWrite={false} />
+      </mesh>
+      <Prop phys={phys} targets={targets} id="pitcher" zone="pitcher"
+        home={[11, 0.02, -0.5]} rot={[0, -0.7, 0]} density={2.5} friction={0.8}
+        collider={(d) => <CylinderCollider args={[1.65, 0.95]} position={[0, 1.65, 0]} density={d} />}>
+        {(tag) => (
+          <group>
+            <mesh ref={tag} geometry={geo} castShadow>
+              <meshStandardMaterial ref={porcMat} color="#f3eee4" roughness={0.22} metalness={0.02}
+                emissive="#7fb7e8" emissiveIntensity={0} />
+            </mesh>
           {/* gold lip, foot band and handle */}
           <mesh position={[0, 3.3, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.68, 0.045, 8, 28]} />
@@ -297,15 +391,16 @@ function Pitcher({ sim, phys, targets }) {
             <coneGeometry args={[0.3, 0.75, 10]} />
             <meshStandardMaterial color="#f3eee4" roughness={0.22} />
           </mesh>
-          {/* "pour me" indicator while the goblet lies spilled */}
+          {/* indicator ring: spill invitation / hover acknowledgement */}
           <mesh ref={ind} position={[0, 3.45, 0]} rotation={[-Math.PI / 2, 0, 0]}
             visible={false} renderOrder={6}>
             <torusGeometry args={[0.82, 0.07, 8, 32]} />
             <meshBasicMaterial color="#2f9bff" transparent opacity={0} depthWrite={false} />
           </mesh>
-        </group>
-      )}
-    </Prop>
+          </group>
+        )}
+      </Prop>
+    </group>
   );
 }
 
@@ -458,8 +553,8 @@ function Glass({ sim, targets, phys, hover }) {
   useFrame(() => {
     const b = body.current;
     if (b) {
-      // tight caps: a heavy tumbler tips and rolls in place, it never flies
-      capSpeed(b, 14, 14);
+      // tight caps: a heavy goblet tips and rolls in place, it never flies
+      capSpeed(b, 10, 11);
       // a fast pressed sweep that just clinked the glass keeps pushing high on
       // the wall for a beat — the solver alone only bulldozes it sideways.
       // The push scales with hand speed: a slow graze wobbles, a sweep topples.
@@ -571,7 +666,7 @@ function Glass({ sim, targets, phys, hover }) {
     >
       {/* heavy foot, slim stem, bowl floor, hollow bowl-wall ring — the foot
           carries most of the mass so grazes rock the goblet and it recovers */}
-      <CylinderCollider args={[0.06, 1.05]} position={[0, 0.06, 0]} density={8} />
+      <CylinderCollider args={[0.06, 1.05]} position={[0, 0.06, 0]} density={10} />
       <CylinderCollider args={[0.85, 0.22]} position={[0, 1.05, 0]} density={2} />
       <CylinderCollider args={[0.09, 0.75]} position={[0, g.bowlBase - 0.1, 0]} density={2} />
       {walls.map((w, i) => (
@@ -1060,9 +1155,9 @@ function PointerRig({ sim, targets, hover, phys }) {
       updateHover(e, c);
       if (c.zone === 'pitcher') {
         // the porcelain pitcher pours: fresh water, goblet righted and refilled
-        sim.freshWater();
-        phys.rightGlass();
-        sim.status('// the pitcher pours — fresh water, goblet righted and refilled');
+        if (phys.startPour && phys.startPour()) {
+          sim.status('// the pitcher pours — fresh water, goblet righted and refilled');
+        }
         return;
       }
       if (c.zone === 'glass' && c.upright === false) {
@@ -1223,7 +1318,7 @@ export function BenchScene({ sim, fx = true }) {
             <Glass sim={sim} targets={targets} phys={phys} hover={hover} />
             <Puddle sim={sim} phys={phys} />
             {L.cakes.map((c) => <Cake key={c.pig} sim={sim} targets={targets} phys={phys} pig={c.pig} x={c.x} />)}
-            <Props sim={sim} phys={phys} targets={targets} />
+            <Props sim={sim} phys={phys} targets={targets} hover={hover} />
             <BrushRig sim={sim} hover={hover} phys={phys} targets={targets} />
           </Physics>
         </Suspense>

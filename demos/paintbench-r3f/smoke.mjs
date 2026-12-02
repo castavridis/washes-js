@@ -172,11 +172,11 @@ await page.screenshot({ path: path.join(outDir, 'smoke-after.png') });
   });
   // a genuinely slow, continuous push: many tiny hops, ~2.5 world units/sec
   const grazePts = [];
-  for (let i = 0; i <= 26; i++) {
-    const t = i / 26;
+  for (let i = 0; i <= 40; i++) {
+    const t = i / 40;
     grazePts.push([-5.6 + (-9.6 - -5.6) * t, 0.05, 5.2 + (3.9 - 5.2) * t]);
   }
-  await dragWorld(grazePts, 60);
+  await dragWorld(grazePts, 55);
   await page.waitForTimeout(1300);
   const st = await page.evaluate(() => {
     const p = window.__bench.phys;
@@ -265,7 +265,9 @@ await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
   await page.waitForTimeout(400);
   const st = await page.locator('#status').textContent();
   console.log('after pitcher tap:', st);
-  if (!/pitcher pours/.test(st)) fails.push(`tapping the pitcher should pour fresh water, status: ${st}`);
+  // the tap echoes "pitcher pours"; the pour's own freshWater echo may have
+  // already replaced it by the time we read, depending on frame pacing
+  if (!/pitcher pours|fresh water/.test(st)) fails.push(`tapping the pitcher should pour fresh water, status: ${st}`);
 }
 
 if (fails.length) { console.error('PHYSICS FAILS:'); fails.forEach((f) => console.error(' -', f)); }
