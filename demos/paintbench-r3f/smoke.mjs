@@ -37,6 +37,19 @@ await page.waitForTimeout(1200); // let physics settle
 
 const fails = [];
 
+// the bench boots with the board tilted (36°) and gravity applied — verify,
+// then flatten for the gesture suite's flat-sheet geometry
+{
+  await page.waitForFunction(() => typeof window.__bench.phys.easelDeg === 'function', null, { timeout: 20000 });
+  const deg = await page.evaluate(() => window.__bench.phys.easelDeg());
+  const grav = await page.locator('#gravReadout').textContent();
+  console.log('boot easel:', deg.toFixed(1), '—', grav);
+  if (!(deg > 25)) fails.push(`bench should boot tilted ~36°, got ${deg.toFixed(1)}`);
+  if (!/gravityStrength\(0\.01/.test(grav)) fails.push(`boot tilt should drive gravity, readout: ${grav}`);
+  await page.locator('#easel').fill('0');
+  await page.waitForTimeout(1000);
+}
+
 // world → CSS pixels through the live camera
 const pt = (x, y, z) => page.evaluate(([a, b, c]) => window.__bench.phys.project(a, b, c), [x, y, z]);
 
@@ -77,6 +90,11 @@ await dragWorld([
   [-1.1, 0.9, 5.3], [-0.2, 0.9, 4.8],
 ]);
 console.log('after swirl:', await page.locator('#status').textContent());
+{
+  const damp = await page.evaluate(() => +window.__bench.cakes[window.__bench.PIGS[1]].damp.toFixed(2));
+  console.log('cake damp after swirl:', damp);
+  if (!(damp > 0.1)) fails.push(`swirling should dampen the cake, got ${damp}`);
+}
 
 // 3) paint a stroke across the paper
 await dragWorld([
@@ -268,6 +286,38 @@ await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
   // the tap echoes "pitcher pours"; the pour's own freshWater echo may have
   // already replaced it by the time we read, depending on frame pacing
   if (!/pitcher pours|fresh water/.test(st)) fails.push(`tapping the pitcher should pour fresh water, status: ${st}`);
+}
+
+// 12) the cake drawer: swap slot 3 for a library pigment (tray stays 3)
+{
+  await page.locator('#cakesToggle').click();
+  await page.locator('#traySlots .swatch').nth(2).click();
+  await page.locator('#cakeLibrary .swatch:not(.intray)').first().click();
+  await page.waitForTimeout(400);
+  const st = await page.evaluate(() => ({
+    pigs: [...window.__bench.PIGS],
+    channels: window.__bench.wc.channels(),
+  }));
+  console.log('after cake swap:', st);
+  if (st.channels !== 3) fails.push(`the tray must stay three channels, got ${st.channels}`);
+  if (st.pigs[2] === 'blue') fails.push('slot 3 should hold the new library pigment');
+  if (st.pigs.length !== 3) fails.push(`three cakes max, got ${st.pigs.length}`);
+  await page.locator('#cakesToggle').click();
+}
+
+// 13) the brush rack: pick the small No. 2, engine size follows
+{
+  const p = await pt(1.0, 0.5, 7.15);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(300);
+  const st = await page.evaluate(() => ({
+    idx: window.__bench.activeBrushIndex(), size: window.__bench.wc.brushSize(),
+  }));
+  console.log('after picking No. 2:', st);
+  if (st.idx !== 0 || Math.abs(st.size - 0.016) > 1e-6) {
+    fails.push(`picking the No. 2 should set brushSize(0.016), got ${JSON.stringify(st)}`);
+  }
 }
 
 if (fails.length) { console.error('PHYSICS FAILS:'); fails.forEach((f) => console.error(' -', f)); }

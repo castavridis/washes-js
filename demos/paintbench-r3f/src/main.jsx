@@ -25,6 +25,44 @@ $('kitToggle').addEventListener('click', function () {
   drawer.classList.toggle('open');
   $('kitToggle').classList.toggle('on', drawer.classList.contains('open'));
 });
+
+// ---- the cake drawer: three tray slots, twelve library cakes --------------
+const cakeDrawer = $('cakeDrawer');
+$('cakesToggle').addEventListener('click', function () {
+  cakeDrawer.classList.toggle('open');
+  $('cakesToggle').classList.toggle('on', cakeDrawer.classList.contains('open'));
+});
+let traySlot = 0; // which of the three slots the next library pick fills
+function cakeSwatch(hex, label) {
+  const b = document.createElement('button');
+  b.className = 'swatch';
+  b.innerHTML = '<i></i><span></span>';
+  b.querySelector('i').style.background = hex;
+  b.querySelector('span').textContent = label;
+  return b;
+}
+function renderCakeDrawer() {
+  const tray = $('traySlots'), lib = $('cakeLibrary');
+  tray.innerHTML = ''; lib.innerHTML = '';
+  sim.PIGS.forEach(function (slug, i) {
+    const b = cakeSwatch(sim.COLORS[slug], 'slot ' + (i + 1) + ' · ' + slug);
+    if (i === traySlot) b.classList.add('on');
+    b.addEventListener('click', function () { traySlot = i; renderCakeDrawer(); });
+    tray.appendChild(b);
+  });
+  let records = [];
+  try { records = wc.pigmentLibrary(); } catch (e) { /* pre-2.5 engine */ }
+  records.forEach(function (rec) {
+    const inTray = sim.PIGS.includes(rec.slug);
+    const b = cakeSwatch(wc.pigmentColor(rec.slug, { thickness: 1.6 }), rec.name);
+    if (inTray) b.classList.add('intray');
+    else b.addEventListener('click', function () {
+      if (sim.swapCake(traySlot, rec.slug)) renderCakeDrawer();
+    });
+    lib.appendChild(b);
+  });
+}
+renderCakeDrawer();
 function wireView(id, name, blurb) {
   const el = $(id);
   el.addEventListener('click', function () {
@@ -58,6 +96,12 @@ function applyEasel() {
   }
 }
 easelEl.addEventListener('input', applyEasel);
+// the bench boots with the board already tilted (36° by default): apply the
+// slider's value — gravity included — as soon as the scene has registered
+(function bootEasel() {
+  if (sim.phys && sim.phys.setEasel && sim.phys.easelDeg) applyEasel();
+  else requestAnimationFrame(bootEasel);
+})();
 
 // ---- panel ----------------------------------------------------------------
 $('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });
@@ -114,7 +158,7 @@ $('runsToggle').addEventListener('click', function () {
 const gWtr = $('gWtr'), gPnt = $('gPnt'), gCup = $('gCup');
 setInterval(function () {
   const mk = sim.murkColor();
-  const pc = sim.mixColor(sim.brush.pigs);
+  const pc = sim.tipColor(); // KM-true, same as the brush tip
   gWtr.style.height = (sim.brush.water * 100).toFixed(1) + '%';
   gPnt.style.height = (Math.min(1, sim.totalPigs()) * 100).toFixed(1) + '%';
   gPnt.style.background = 'rgb(' + pc[0] + ',' + pc[1] + ',' + pc[2] + ')';
