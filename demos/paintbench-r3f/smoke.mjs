@@ -65,8 +65,10 @@ console.log('status:', await page.locator('#status').textContent());
   await page.mouse.move(p.x, p.y);
   await page.mouse.down();
   await page.waitForTimeout(1200);
+  const rimGlow = await page.evaluate(() => +(window.__bench.phys.indRim ?? 0).toFixed(2));
   await page.mouse.up();
-  console.log('after dip:', await page.locator('#status').textContent());
+  console.log('after dip:', await page.locator('#status').textContent(), '· rim glow mid-dip:', rimGlow);
+  if (!(rimGlow > 0.3)) fails.push(`the goblet rim should glow while dipping, got ${rimGlow}`);
 }
 
 // 2) swirl the middle cake
@@ -207,6 +209,11 @@ console.log('status:', await page.locator('#status').textContent());
 console.log('murk readout:', await page.locator('#murkReadout').textContent());
 await page.screenshot({ path: path.join(outDir, 'smoke-knocked.png') });
 if (!spilled) fails.push('sweeping through the glass should knock it over');
+if (spilled) {
+  const pitcherGlow = await page.evaluate(() => +(window.__bench.phys.indPitcher ?? 0).toFixed(2));
+  console.log('pitcher glow while spilled:', pitcherGlow);
+  if (!(pitcherGlow > 0.2)) fails.push(`the pitcher should glow while the goblet lies spilled, got ${pitcherGlow}`);
+}
 
 // 8) dipping a spilled glass must not refill the brush
 const wtrBefore = await page.evaluate(() => window.__bench.brush.water);
@@ -249,6 +256,17 @@ const wtrRefilled = await page.evaluate(() => window.__bench.brush.water);
 console.log('water after dipping the refilled glass:', wtrRefilled);
 if (wtrAfter < 0.95 && !(wtrRefilled - wtrAfter > 0.02)) fails.push('dipping the refilled glass should load water again');
 await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
+
+// 11) tapping the porcelain pitcher pours fresh water
+{
+  const p = await pt(11, 2.2, -0.5);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(400);
+  const st = await page.locator('#status').textContent();
+  console.log('after pitcher tap:', st);
+  if (!/pitcher pours/.test(st)) fails.push(`tapping the pitcher should pour fresh water, status: ${st}`);
+}
 
 if (fails.length) { console.error('PHYSICS FAILS:'); fails.forEach((f) => console.error(' -', f)); }
 

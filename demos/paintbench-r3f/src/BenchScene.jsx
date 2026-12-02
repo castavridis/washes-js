@@ -173,11 +173,6 @@ function Table() {
         <boxGeometry args={[L.table.w, L.table.h, L.table.d]} />
         <meshStandardMaterial map={wood} roughness={0.72} metalness={0.05} />
       </mesh>
-      {/* gilt edge banding, because rococo */}
-      <mesh position={[0, -0.06, 0]}>
-        <boxGeometry args={[L.table.w + 0.12, 0.12, L.table.d + 0.12]} />
-        <meshStandardMaterial {...GOLD} roughness={0.4} />
-      </mesh>
       <TableLegs tableW={L.table.w} tableD={L.table.d} tableH={L.table.h} />
     </RigidBody>
   );
@@ -199,11 +194,11 @@ function Floor() {
 
 // Small knockable clutter — pure physics toys that make the bench feel alive.
 function Prop({ phys, targets, id, home, rot = [0, 0, 0], density = 0.4,
-  friction = 0.9, restitution = 0.15, collider, children }) {
+  friction = 0.9, restitution = 0.15, zone = 'bench', collider, children }) {
   const body = useRef();
   useEffect(() => { phys.propBodies[id] = { body, home, rot }; }, [phys, id, home, rot]);
   useFrame(() => { if (body.current) capSpeed(body.current, 25, 25); });
-  const tag = (m) => { targets['prop_' + id] = m; if (m) m.userData.zone = 'bench'; };
+  const tag = (m) => { targets['prop_' + id] = m; if (m) m.userData.zone = zone; };
   return (
     <RigidBody ref={body} name={'prop_' + id} position={home} rotation={rot}
       colliders={false} friction={friction} restitution={restitution}
@@ -214,7 +209,7 @@ function Prop({ phys, targets, id, home, rot = [0, 0, 0], density = 0.4,
   );
 }
 
-function Props({ phys, targets }) {
+function Props({ sim, phys, targets }) {
   return (
     <group>
       <Prop phys={phys} targets={targets} id="pencil"
@@ -254,7 +249,63 @@ function Props({ phys, targets }) {
         )}
       </Prop>
       <Candlestick phys={phys} targets={targets} />
+      <Pitcher sim={sim} phys={phys} targets={targets} />
     </group>
+  );
+}
+
+// A porcelain-and-gold water pitcher: tap it to pour fresh water (rights and
+// refills the goblet). When the goblet is spilled it glows an invitation.
+function Pitcher({ sim, phys, targets }) {
+  const geo = useMemo(() => new THREE.LatheGeometry([
+    [0.05, 0], [0.62, 0], [0.68, 0.1], [0.5, 0.3], [0.72, 0.8], [1.02, 1.5],
+    [0.98, 2.1], [0.62, 2.6], [0.5, 2.9], [0.6, 3.15], [0.68, 3.3],
+  ].map(([r, y]) => new THREE.Vector2(r, y)), 24), []);
+  const ind = useRef();
+  useFrame(() => {
+    const m = ind.current;
+    if (!m) return;
+    const want = sim.glass.spilled; // "refill me"
+    m.visible = want;
+    if (want) m.material.opacity = 0.55 + 0.3 * Math.sin(performance.now() / 160);
+    phys.indPitcher = want ? m.material.opacity : 0; // smoke-test readout
+  });
+  return (
+    <Prop phys={phys} targets={targets} id="pitcher" zone="pitcher"
+      home={[11, 0.02, -0.5]} rot={[0, -0.7, 0]} density={2.5} friction={0.8}
+      collider={(d) => <CylinderCollider args={[1.65, 0.95]} position={[0, 1.65, 0]} density={d} />}>
+      {(tag) => (
+        <group>
+          <mesh ref={tag} geometry={geo} castShadow>
+            <meshStandardMaterial color="#f3eee4" roughness={0.22} metalness={0.02} />
+          </mesh>
+          {/* gold lip, foot band and handle */}
+          <mesh position={[0, 3.3, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.68, 0.045, 8, 28]} />
+            <meshStandardMaterial {...GOLD} roughness={0.3} />
+          </mesh>
+          <mesh position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.66, 0.045, 8, 28]} />
+            <meshStandardMaterial {...GOLD} roughness={0.3} />
+          </mesh>
+          <mesh position={[1.02, 2.2, 0]} rotation={[0, 0, -0.2]}>
+            <torusGeometry args={[0.62, 0.075, 8, 24, Math.PI * 1.1]} />
+            <meshStandardMaterial {...GOLD} roughness={0.3} />
+          </mesh>
+          {/* spout */}
+          <mesh position={[-0.62, 3.1, 0]} rotation={[0, 0, 0.85]} castShadow>
+            <coneGeometry args={[0.3, 0.75, 10]} />
+            <meshStandardMaterial color="#f3eee4" roughness={0.22} />
+          </mesh>
+          {/* "pour me" indicator while the goblet lies spilled */}
+          <mesh ref={ind} position={[0, 3.45, 0]} rotation={[-Math.PI / 2, 0, 0]}
+            visible={false} renderOrder={6}>
+            <torusGeometry args={[0.82, 0.07, 8, 32]} />
+            <meshBasicMaterial color="#2f9bff" transparent opacity={0} depthWrite={false} />
+          </mesh>
+        </group>
+      )}
+    </Prop>
   );
 }
 
@@ -358,7 +409,7 @@ function Paper({ sim, targets, phys }) {
 const WISP_POOL = 16, RIPPLE_POOL = 8;
 const GLASS_WALL_N = 10, GLASS_WALL_T = 0.09;
 
-function Glass({ sim, targets, phys }) {
+function Glass({ sim, targets, phys, hover }) {
   const g = L.glass;
   const body = useRef();
   const waterMat = useRef();
@@ -366,6 +417,8 @@ function Glass({ sim, targets, phys }) {
   const waterGroup = useRef();
   const wispRefs = useRef([]);
   const rippleRefs = useRef([]);
+  const rimInd = useRef();
+  const waterInd = useRef();
 
   // The goblet is hollow where it matters: a ring of thin wall cuboids around
   // the BOWL (so the brush can dip through the opening but shoves the goblet
@@ -440,6 +493,26 @@ function Glass({ sim, targets, phys }) {
     }
     const spilled = sim.glass.spilled;
     if (waterGroup.current) waterGroup.current.visible = !spilled;
+    // dip indicators: the rim breathes when the goblet is dippable under the
+    // pointer, and rim + waterline glow steadily while a dip is in progress
+    const tNow = performance.now() / 1000;
+    const canDip = hover.visible && hover.zone === 'glass' && !spilled && phys.glassUpY > 0.85;
+    const dipNow = sim.dip.active || (hover.down && hover.dipIntent && hover.zone === 'glass' && !spilled);
+    if (rimInd.current) {
+      const m = rimInd.current;
+      m.visible = canDip || dipNow;
+      m.material.opacity = dipNow
+        ? 0.75 + 0.25 * Math.sin(tNow * 8)
+        : canDip ? 0.35 + 0.18 * Math.sin(tNow * 4.5) : 0;
+      m.scale.setScalar(dipNow ? 1 : 1 + 0.04 * Math.sin(tNow * 4.5));
+      phys.indRim = m.visible ? m.material.opacity : 0; // smoke-test readout
+    }
+    if (waterInd.current) {
+      waterInd.current.visible = dipNow && !spilled;
+      if (waterInd.current.visible) {
+        waterInd.current.material.opacity = 0.3 + 0.15 * Math.sin(tNow * 8 + 1);
+      }
+    }
     if (spilled) return;
     const mk = sim.murkColor();
     if (waterMat.current) {
@@ -556,6 +629,18 @@ function Glass({ sim, targets, phys }) {
         <torusGeometry args={[g.r, 0.035, 8, 36]} />
         <meshBasicMaterial color="#e1ebf0" transparent opacity={0.5} />
       </mesh>
+      {/* dip-mode indicators */}
+      <mesh ref={rimInd} position={[0, g.h + 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}
+        visible={false} renderOrder={6}>
+        <torusGeometry args={[g.r + 0.18, 0.09, 8, 40]} />
+        <meshBasicMaterial color="#2f9bff" transparent opacity={0} depthWrite={false} />
+      </mesh>
+      <mesh ref={waterInd} position={[0, g.waterTop + 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}
+        visible={false} renderOrder={6}>
+        <ringGeometry args={[0.55, 1.1, 32]} />
+        <meshBasicMaterial color="#5fb8ff" transparent opacity={0}
+          depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
     </RigidBody>
   );
 }
@@ -662,7 +747,11 @@ function BrushRig({ sim, hover, phys, targets }) {
     geo.translate(0, -0.85, 0); // …base at y=0, tip hanging at −1.7
     return geo;
   }, []);
-  const fiberMat = useMemo(() => new THREE.MeshStandardMaterial({ transparent: true, roughness: 0.4 }), []);
+  const fiberMat = useMemo(() => new THREE.MeshStandardMaterial({
+    transparent: true, roughness: 0.4,
+    emissive: new THREE.Color('#4fb2ff'), emissiveIntensity: 0, // lights up while dipping
+  }), []);
+  const bend = useMemo(() => new THREE.Vector2(), []); // the tuft's shared spine lag
   const fibers = useMemo(() => {
     let s = 12;
     const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -814,17 +903,27 @@ function BrushRig({ sim, hover, phys, targets }) {
     prev.copy(bPos);
     phys.sweepArmed = colOn && !dipping;
 
-    // bristles: shorten as the reservoir dries, splay strand by strand under load
+    // The tuft moves as one body, not 27 loose hairs: a lagged spine bend
+    // drags every tip behind the stroke, and wetness sets lateral cohesion —
+    // a wet tuft gathers to a point, a dry one frays. This is the spring-mass
+    // brush skeleton of Chu & Tai (IEEE CG&A 2004; MoXi, SIGGRAPH 2005) and
+    // WetBrush (SIGGRAPH Asia 2015) in miniature: one spring for the spine,
+    // one cohesion term, per-strand jitter on top.
     const water = sim.brush.water;
     const len = 1.7 * (0.6 + 0.4 * water) * (1 - 0.38 * pen);
+    const bk = 0.012;
+    bend.x += (clamp(phys.brushVel.z * bk, -0.45, 0.45) - bend.x) * 0.22;
+    bend.y += (clamp(-phys.brushVel.x * bk, -0.45, 0.45) - bend.y) * 0.22;
+    const fray = 0.16 * (1 - water); // dry bristles lose cohesion
     for (let i = 0; i < fibers.length; i++) {
       const m = fiberRefs.current[i], f = fibers[i];
       if (!m) continue;
-      const ang = f.tilt + (0.1 + 0.6 * pen) * f.ring;
+      const ang = f.tilt + (0.06 + 0.6 * pen + fray) * f.ring;
       m.position.set(f.bx, len, f.bz);
-      m.rotation.set(f.dz * ang, 0, -f.dx * ang);
+      m.rotation.set(f.dz * ang + bend.x, 0, -f.dx * ang + bend.y);
       m.scale.set(1, (len / 1.7) * f.lenJit, 1);
     }
+    fiberMat.emissiveIntensity = dipping ? 0.55 + 0.25 * Math.sin(performance.now() / 110) : 0;
     if (inner.current) inner.current.rotation.x = -0.18 * pen; // heels over as it loads up
     const tipC = sim.mixColor(sim.brush.pigs);
     const loadT = clamp(sim.totalPigs() * 1.6, 0, 1);
@@ -925,6 +1024,13 @@ function PointerRig({ sim, targets, hover, phys }) {
       el.setPointerCapture(e.pointerId);
       const c = classify(e);
       updateHover(e, c);
+      if (c.zone === 'pitcher') {
+        // the porcelain pitcher pours: fresh water, goblet righted and refilled
+        sim.freshWater();
+        phys.rightGlass();
+        sim.status('// the pitcher pours — fresh water, goblet righted and refilled');
+        return;
+      }
       if (c.zone === 'glass' && c.upright === false) {
         // tapping a fallen glass stands it back up (it comes back empty)
         phys.rightGlass();
@@ -1080,10 +1186,10 @@ export function BenchScene({ sim, fx = true }) {
               <meshBasicMaterial />
             </mesh>
             <Paper sim={sim} targets={targets} phys={phys} />
-            <Glass sim={sim} targets={targets} phys={phys} />
+            <Glass sim={sim} targets={targets} phys={phys} hover={hover} />
             <Puddle sim={sim} phys={phys} />
             {L.cakes.map((c) => <Cake key={c.pig} sim={sim} targets={targets} phys={phys} pig={c.pig} x={c.x} />)}
-            <Props phys={phys} targets={targets} />
+            <Props sim={sim} phys={phys} targets={targets} />
             <BrushRig sim={sim} hover={hover} phys={phys} targets={targets} />
           </Physics>
         </Suspense>
