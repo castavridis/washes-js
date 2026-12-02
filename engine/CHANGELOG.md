@@ -4,6 +4,13 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**Fixed: mask stamps render immediately.** `mask()`/`unmask()` (all entry
+points through `maskRectDisplay`/`unmaskRectDisplay`) set mask cells but
+never marked them render-dirty or woke the render loop, so the amber tint
+only appeared on the next unrelated repaint. Both now mark the touched
+region dirty and wake the canvas; rendered values are unchanged (goldens
+bit-exact).
+
 **`wetDarken(x)` — wet paper renders darker until it dries.** A render-only
 knob (0..1, default 0 = off, bit-exact with previous output): wet cells
 darken in proportion to their wetness — the way real paper darkens where it

@@ -11022,6 +11022,11 @@ function _ensureTextureNoise(mode) {
         if (rMaxX > maskRectMaxX) maskRectMaxX = rMaxX;
         if (rMinY < maskRectMinY) maskRectMinY = rMinY;
         if (rMaxY > maskRectMaxY) maskRectMaxY = rMaxY;
+        // v2.6 — a mask stamp is a VISIBLE act (the amber tint): mark the
+        // stamped cells render-dirty and wake the loop, so the tint shows
+        // immediately instead of waiting for the next unrelated repaint.
+        _markRenderDirty(rMinX, rMinY, rMaxX, rMaxY);
+        markCanvasActive();
       }
     }
     function unmaskRectDisplay(displayX, displayY, displayW, displayH, radii) {
@@ -11120,6 +11125,10 @@ function _ensureTextureNoise(mode) {
       // If we cleared ALL masked cells, flip maskActive off so the
       // mask-tracking machinery returns to the fast no-mask path.
       if (anyCleared) {
+        // v2.6 — same visibility rule as maskRectDisplay: clearing tint is
+        // a visible act; repaint the touched region right away.
+        _markRenderDirty(iMinX, iMinY, iMaxX, iMaxY);
+        markCanvasActive();
         // Quick check: any mask still set anywhere? Scan once to find out.
         // This is O(N) but only runs on unmask, which is rare.
         let stillAny = false;
