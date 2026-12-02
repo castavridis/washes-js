@@ -742,7 +742,7 @@ function BrushRig({ sim, hover, phys, targets }) {
   // a point; pressure rotates each strand outward about its base, so the tuft
   // visibly splays into fibers instead of fattening a single cone
   const fiberGeo = useMemo(() => {
-    const geo = new THREE.ConeGeometry(0.055, 1.7, 6);
+    const geo = new THREE.ConeGeometry(0.07, 1.7, 6); // coarse, boar-bristle gauge
     geo.rotateX(Math.PI);      // apex down…
     geo.translate(0, -0.85, 0); // …base at y=0, tip hanging at −1.7
     return geo;
@@ -763,7 +763,7 @@ function BrushRig({ sim, hover, phys, targets }) {
         out.push({
           bx: Math.cos(a) * ring * 0.14, bz: Math.sin(a) * ring * 0.14,
           dx: Math.cos(a), dz: Math.sin(a), ring,
-          lenJit: 0.88 + rnd() * 0.16, tilt: (rnd() - 0.3) * 0.05,
+          lenJit: 0.94 + rnd() * 0.08, tilt: (rnd() - 0.3) * 0.025, // evenly cut, stiff
           shadow: ring === 1 && i % 3 === 0, // a few casters stand in for all
         });
       }
@@ -903,22 +903,23 @@ function BrushRig({ sim, hover, phys, targets }) {
     prev.copy(bPos);
     phys.sweepArmed = colOn && !dipping;
 
-    // The tuft moves as one body, not 27 loose hairs: a lagged spine bend
-    // drags every tip behind the stroke, and wetness sets lateral cohesion —
-    // a wet tuft gathers to a point, a dry one frays. This is the spring-mass
-    // brush skeleton of Chu & Tai (IEEE CG&A 2004; MoXi, SIGGRAPH 2005) and
-    // WetBrush (SIGGRAPH Asia 2015) in miniature: one spring for the spine,
-    // one cohesion term, per-strand jitter on top.
+    // Boar-hair dynamics: the tuft deforms almost entirely as ONE body — a
+    // stiff, snappy spine spring that bends with the stroke (harder under
+    // pressure) and springs straight the moment the load lifts. Per-strand
+    // motion is a whisper on top: a modest flare under heavy load and a
+    // slight dry fray. The structure is still the spring-mass brush skeleton
+    // of Chu & Tai (IEEE CG&A 2004; MoXi, SIGGRAPH 2005) / WetBrush
+    // (SIGGRAPH Asia 2015) — just with a boar's stiffness constants.
     const water = sim.brush.water;
-    const len = 1.7 * (0.6 + 0.4 * water) * (1 - 0.38 * pen);
-    const bk = 0.012;
-    bend.x += (clamp(phys.brushVel.z * bk, -0.45, 0.45) - bend.x) * 0.22;
-    bend.y += (clamp(-phys.brushVel.x * bk, -0.45, 0.45) - bend.y) * 0.22;
-    const fray = 0.16 * (1 - water); // dry bristles lose cohesion
+    const len = 1.7 * (0.6 + 0.4 * water) * (1 - 0.42 * pen);
+    const bk = 0.008 * (1 + 0.9 * pen); // pressure loads the spine harder
+    bend.x += (clamp(phys.brushVel.z * bk, -0.32, 0.32) - bend.x) * 0.38;
+    bend.y += (clamp(-phys.brushVel.x * bk, -0.32, 0.32) - bend.y) * 0.38;
+    const fray = 0.06 * (1 - water); // stiff bristles barely fray when dry
     for (let i = 0; i < fibers.length; i++) {
       const m = fiberRefs.current[i], f = fibers[i];
       if (!m) continue;
-      const ang = f.tilt + (0.06 + 0.6 * pen + fray) * f.ring;
+      const ang = f.tilt + (0.02 + 0.18 * pen + fray) * f.ring;
       m.position.set(f.bx, len, f.bz);
       m.rotation.set(f.dz * ang + bend.x, 0, -f.dx * ang + bend.y);
       m.scale.set(1, (len / 1.7) * f.lenJit, 1);
