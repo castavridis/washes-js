@@ -2448,6 +2448,13 @@ function initGpuSim(gl, GW, GH) {
     // the top dried band (staining pigments fast, liftable ones slowly),
     // so running water leaves a stain trail. 0 = off.
     let _wetStain = 0.25;
+    // v2.6 — wetDarken: render-only knob (0..1, default 0 = off, bit-exact).
+    // Wet cells render darker — the way real paper darkens where it is
+    // soaked — scaled by the cell's wetness, so the effect fades as the
+    // sheet dries. Applies to bare paper and painted cells alike, before
+    // the mask tint (which is a UI overlay, not part of the sheet).
+    let _wetDarken = 0;
+    const WET_DARKEN_MAX = 0.3; // fraction of the colour removed at full knob + full wet
     // v2.4 — runs: free water flows downhill under gravity (sim-core RUNS)
     let _runs = false;
     // v2.5 — lift-off bead gather: at stroke end (pointer lift / penUp),
@@ -6909,6 +6916,15 @@ function createSimCore(env) {
               _kmLayerN(_rwx, xt, PR, PG, PB);
               R = _kmR; G = _kmG; B = _kmB;
             }
+            // v2.6 — wet darkening (render-only; default 0 leaves the
+            // branch untaken and the output bit-exact)
+            if (_wetDarken > 0) {
+              const _wf = wet[i];
+              if (_wf > 0.003) {
+                const _f = 1 - _wetDarken * WET_DARKEN_MAX * (_wf > 1 ? 1 : _wf);
+                R *= _f; G *= _f; B *= _f;
+              }
+            }
             let alpha = xt >= ALPHA_FULL_AT ? 255
               : transparentBg ? xt * ALPHA_SCALE
               : 255;
@@ -7059,6 +7075,17 @@ function createSimCore(env) {
             R = kmReflect(Kr, Sr, thickness, PR);
             G = kmReflect(Kg, Sg, thickness, PG);
             B = kmReflect(Kb, Sb, thickness, PB);
+          }
+
+          // v2.6 — wet darkening (render-only; default 0 leaves the branch
+          // untaken and the output bit-exact). Same math as the generic-CH
+          // branch and the WebGL shader.
+          if (_wetDarken > 0) {
+            const _wf = wet[i];
+            if (_wf > 0.003) {
+              const _f = 1 - _wetDarken * WET_DARKEN_MAX * (_wf > 1 ? 1 : _wf);
+              R *= _f; G *= _f; B *= _f;
+            }
           }
 
           // Alpha: pigment thickness determines opacity in the body-bg-shows-
@@ -11310,6 +11337,7 @@ function _ensureTextureNoise(mode) {
     uniform vec3 uPigS2;
 
     uniform float uDebugTint;     // 0.0 = off; >0 tints visible green
+    uniform float uWetDarken;     // v2.6 — wet cells render darker (0..1)
     uniform bool uSmokeTest;      // true = render-only checkerboard smoke test
     uniform bool uGpuTextureTest; // true = render uPaint+uExtra texture RGB directly
     uniform bool uGpuWetTextureTest; // true = render fluid wet channel directly
@@ -11451,6 +11479,11 @@ function _ensureTextureNoise(mode) {
         );
       }
 
+      // v2.6 — wet darkening, mirroring the CPU render (before mask tint)
+      if (uWetDarken > 0.0 && wet > 0.003) {
+        rgb *= 1.0 - uWetDarken * 0.3 * min(wet, 1.0);
+      }
+
       float alpha = xt >= ALPHA_FULL_AT ? 1.0 : (xt / ALPHA_FULL_AT);
 
       // Mask tint — same continuous ramp as CPU render
@@ -11536,6 +11569,7 @@ function _ensureTextureNoise(mode) {
         uPigS1: gl.getUniformLocation(gpuProgram, "uPigS1"),
         uPigS2: gl.getUniformLocation(gpuProgram, "uPigS2"),
         uDebugTint: gl.getUniformLocation(gpuProgram, "uDebugTint"),
+        uWetDarken: gl.getUniformLocation(gpuProgram, "uWetDarken"),
         uSmokeTest: gl.getUniformLocation(gpuProgram, "uSmokeTest"),
         uGpuTextureTest: gl.getUniformLocation(gpuProgram, "uGpuTextureTest"),
         uGpuWetTextureTest: gl.getUniformLocation(
@@ -11884,6 +11918,7 @@ function _ensureTextureNoise(mode) {
         PIGMENTS[2].S[2],
       );
       gl.uniform1f(gpuUniforms.uDebugTint, gpuDebugTint ? 1.0 : 0.0);
+      gl.uniform1f(gpuUniforms.uWetDarken, _wetDarken);
       gl.uniform1i(gpuUniforms.uSmokeTest, gpuSmokeTest ? 1 : 0);
       gl.uniform1i(gpuUniforms.uGpuTextureTest, gpuTextureTest ? 1 : 0);
       gl.uniform1i(gpuUniforms.uGpuWetTextureTest, gpuWetTextureTest ? 1 : 0);
@@ -14000,6 +14035,11 @@ function _ensureTextureNoise(mode) {
       const _w = +options.wetStain;
       if (isFinite(_w)) _wetStain = _w < 0 ? 0 : _w > 1 ? 1 : _w;
       else console.warn("[washes] create: wetStain must be a number 0..1; got", options.wetStain);
+    }
+    if (options.wetDarken !== undefined) {
+      const _w = +options.wetDarken;
+      if (isFinite(_w)) _wetDarken = _w < 0 ? 0 : _w > 1 ? 1 : _w;
+      else console.warn("[washes] create: wetDarken must be a number 0..1; got", options.wetDarken);
     }
     // v2.4 — runs (water flows downhill while gravity is on)
     if (options.runs !== undefined) _runs = !!options.runs;
@@ -16690,6 +16730,22 @@ function _ensureTextureNoise(mode) {
         return api;
       },
 
+      // v2.6 — wet darkening: wet cells render darker, like real paper that
+      // is soaked, and the effect fades as they dry. Render-only (the sim is
+      // untouched); 0 (the default) is bit-exact with previous output.
+      wetDarken(x) {
+        if (x === undefined) return _wetDarken;
+        const n = +x;
+        if (!isFinite(n))
+          throw new Error("wetDarken: expected a number 0..1, got " + JSON.stringify(x));
+        const next = n < 0 ? 0 : n > 1 ? 1 : n;
+        if (next !== _wetDarken) {
+          _wetDarken = next;
+          if (useGPU && gpuAvailable) gpuRender(); else render(true);
+        }
+        return api;
+      },
+
       gouacheMode(v) {
         // v2.6 — with an N-channel custom palette the stock/gouache sets
         // (forever 3-long) can't become active; say so instead of silently
@@ -17388,6 +17444,8 @@ function _ensureTextureNoise(mode) {
           // v2.5 — pigment permanence
           scrub: _pigmentScrub,
           wetStain: _wetStain,
+          // v2.6 — wet-darkening render knob
+          wetDarken: _wetDarken,
           // v2.5 — lift-off bead gather
           liftBead: _liftBead,
           // v2.5 — droplet beading
@@ -17604,6 +17662,8 @@ function _ensureTextureNoise(mode) {
           // v2.5 — pigment permanence (settings, same rule as reactivation)
           scrub: _pigmentScrub,
           wetStain: _wetStain,
+          // v2.6 — wet-darkening render knob (a setting)
+          wetDarken: _wetDarken,
           // v2.4 — runs (a setting, like the gravity it depends on)
           runs: _runs,
           // v2.5 — lift-off bead gather (a setting, same rule as runs)
@@ -17671,6 +17731,7 @@ function _ensureTextureNoise(mode) {
         if (p.reactivation !== undefined) api.reactivation(p.reactivation);
         if (p.scrub !== undefined) api.scrub(p.scrub);
         if (p.wetStain !== undefined) api.wetStain(p.wetStain);
+        if (p.wetDarken !== undefined) api.wetDarken(p.wetDarken);
         if (p.runs !== undefined) api.runs(p.runs);
         if (p.liftBead !== undefined) api.liftBead(p.liftBead);
         if (p.beading !== undefined) api.beading(p.beading);
@@ -17825,7 +17886,7 @@ function _ensureTextureNoise(mode) {
       "quality", "dryness",
       "dryPaperReject", "dryAnisotropy", "dryBrushSkip", "mobile",
       "cursorPreview", "perf", "layering", "reactivation", "runs",
-      "scrub", "wetStain", "liftBead", "beading", "beadingLead",
+      "scrub", "wetStain", "wetDarken", "liftBead", "beading", "beadingLead",
     ]);
 
     const v2 = {};
@@ -18147,7 +18208,7 @@ function _ensureTextureNoise(mode) {
         "rainbowColor", "scale", "canvasScale", "quality",
         "autoPerf", "perfLevel", "remeasure", "displayRect",
         "layering", "reactivation", "runs", "scrub", "wetStain",
-        "liftBead", "beading", "beadingLead"],
+        "wetDarken", "liftBead", "beading", "beadingLead"],
       debug: ["diagnose", "perf", "perfMetrics", "webgl", "webglAvailable",
         "webglDebugTint", "webglSmokeTest", "webglGpuTextureTest",
         "webglGpuWetTextureTest", "webglGpuVelocityTextureTest",

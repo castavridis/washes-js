@@ -42,6 +42,7 @@ export function createSim(hostEl, statusFn) {
   });
   function setupSheet() {
     wc.paperColor('#fdf3ee').brushSize(0.035).evaporation(10);
+    wc.wetDarken(0.55); // v2.6 — wet paper reads darker until it dries
     wc.dry(); // the sheet starts damp; glazes need a dry base
   }
   setupSheet();

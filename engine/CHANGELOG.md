@@ -4,6 +4,17 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**`wetDarken(x)` — wet paper renders darker until it dries.** A render-only
+knob (0..1, default 0 = off, bit-exact with previous output): wet cells
+darken in proportion to their wetness — the way real paper darkens where it
+is soaked — and the effect fades as the water evaporates, vanishing on
+`dry()`. Applies to bare damp paper and painted cells alike, before the
+mask tint, on the CPU render (both the 3-channel fast path and the generic
+N-channel branch) and the WebGL render (new `uWetDarken` uniform) in the
+same math. Also a `create()` option and a preset/state field; the setter
+re-renders immediately. Covered by `tests/wet-darken.test.mjs`
+(`npm run test:wetdarken`); the harness goldens pin the knob-off path.
+
 **N simultaneous pigment channels: `palette()` length sets the count.**
 The sim was hard-wired to exactly 3 pigment channels — a literal `3`
 (usually hand-unrolled `g0/g1/g2`) through the core, codec, worker,

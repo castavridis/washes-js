@@ -578,6 +578,8 @@ export interface Preset {
   scrub?: number;
   /** v2.5 — glaze wet-stain rate (0..1). See `wetStain()`. */
   wetStain?: number;
+  /** v2.6 — wet-darkening render strength (0..1). See `wetDarken()`. */
+  wetDarken?: number;
   /** v2.4 — runs (free water flows downhill under gravity). */
   runs?: boolean;
   /** v2.5 — lift-off bead gather strength (0..1). See `liftBead()`. */
@@ -636,6 +638,8 @@ export interface CreateOptions {
   scrub?: number;
   /** v2.5 — initial wet-stain rate (0..1, default 0.25). See `wetStain()`. */
   wetStain?: number;
+  /** v2.6 — initial wet-darkening render strength (0..1, default 0). See `wetDarken()`. */
+  wetDarken?: number;
   /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
   runs?: boolean;
   /** v2.5 — initial lift-off bead gather strength (0..1, default 0). See `liftBead()`. */
@@ -1291,6 +1295,16 @@ export interface WashesInstance {
    */
   wetStain(): number;
   wetStain(x: number): WashesInstance;
+  /**
+   * v2.6 — wet darkening, 0..1 (clamped; default 0 = off, bit-exact with
+   * previous output): wet cells render darker — the way real paper darkens
+   * where it is soaked — scaled by each cell's wetness, so the effect fades
+   * as the sheet dries and vanishes on dry(). Render-only: the simulation,
+   * deposits and saved dynamics are untouched. Applies to bare damp paper
+   * and painted cells alike, on the CPU and WebGL render paths both.
+   */
+  wetDarken(): number;
+  wetDarken(x: number): WashesInstance;
   /**
    * v2.4 — runs: let FREE water — whatever a cell holds above what the
    * paper absorbs — flow downhill while gravity is on, carrying its

@@ -63,6 +63,9 @@ jobs:
         run: node tests/pigment-library.test.mjs
       - name: N channels (v2.6 CH contract, @3 round-trip, worker, forceGenericCh)
         run: node tests/n-channels.test.mjs
+
+      - name: wetDarken render knob (v2.6, render-only)
+        run: node tests/wet-darken.test.mjs
       - name: npm pack sanity (tarball assembles with declared files)
         run: npm pack --dry-run
       - name: standalone build (classic-script parse + global attach)
