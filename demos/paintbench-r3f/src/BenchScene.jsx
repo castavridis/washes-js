@@ -741,17 +741,27 @@ function BrushRig({ sim, hover, phys, targets }) {
   // bristles: rings of thin strands clamped at the ferrule, tips gathered to
   // a point; pressure rotates each strand outward about its base, so the tuft
   // visibly splays into fibers instead of fattening a single cone
-  const fiberGeo = useMemo(() => {
-    const geo = new THREE.ConeGeometry(0.07, 1.7, 6); // coarse, boar-bristle gauge
-    geo.rotateX(Math.PI);      // apex down…
-    geo.translate(0, -0.85, 0); // …base at y=0, tip hanging at −1.7
-    return geo;
+  // Each strand is a 3-segment chain (root → mid → tip), so the tuft CURVES
+  // against the paper instead of rotating rigidly: under pressure the distal
+  // joints fold toward the stroke direction and the tip lies along the sheet,
+  // the classic "J" buckle of a pressed brush.
+  const segGeos = useMemo(() => {
+    const a = new THREE.CylinderGeometry(0.058, 0.07, 0.62, 6);
+    a.translate(0, -0.31, 0);
+    const bg = new THREE.CylinderGeometry(0.038, 0.058, 0.62, 6);
+    bg.translate(0, -0.31, 0);
+    const c = new THREE.ConeGeometry(0.038, 0.52, 6);
+    c.rotateX(Math.PI);
+    c.translate(0, -0.26, 0); // apex hanging at −0.52
+    return [a, bg, c];
   }, []);
+  const STRAND_LEN = 1.76; // 0.62 + 0.62 + 0.52
   const fiberMat = useMemo(() => new THREE.MeshStandardMaterial({
     transparent: true, roughness: 0.4,
     emissive: new THREE.Color('#4fb2ff'), emissiveIntensity: 0, // lights up while dipping
   }), []);
   const bend = useMemo(() => new THREE.Vector2(), []); // the tuft's shared spine lag
+  const fold = useMemo(() => new THREE.Vector2(), []); // contact buckle against the sheet
   const fibers = useMemo(() => {
     let s = 12;
     const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -915,14 +925,28 @@ function BrushRig({ sim, hover, phys, targets }) {
     const bk = 0.008 * (1 + 0.9 * pen); // pressure loads the spine harder
     bend.x += (clamp(phys.brushVel.z * bk, -0.32, 0.32) - bend.x) * 0.38;
     bend.y += (clamp(-phys.brushVel.x * bk, -0.32, 0.32) - bend.y) * 0.38;
+    // contact buckle: pressed bristles fold toward the stroke direction (or
+    // the brush's resting lean when the hand holds still), tip-most first
+    const hs = Math.hypot(phys.brushVel.x, phys.brushVel.z);
+    let bdx = 0.76, bdz = 0.65;
+    if (hs > 2) { bdx = phys.brushVel.x / hs; bdz = phys.brushVel.z / hs; }
+    const fMag = 1.15 * pen;
+    fold.x += (bdz * fMag - fold.x) * 0.3;
+    fold.y += (-bdx * fMag - fold.y) * 0.3;
     const fray = 0.06 * (1 - water); // stiff bristles barely fray when dry
+    const sc = len / 1.7;
     for (let i = 0; i < fibers.length; i++) {
-      const m = fiberRefs.current[i], f = fibers[i];
-      if (!m) continue;
+      const r = fiberRefs.current[i], f = fibers[i];
+      if (!r || !r.j0 || !r.j1 || !r.j2) continue;
       const ang = f.tilt + (0.02 + 0.18 * pen + fray) * f.ring;
-      m.position.set(f.bx, len, f.bz);
-      m.rotation.set(f.dz * ang + bend.x, 0, -f.dx * ang + bend.y);
-      m.scale.set(1, (len / 1.7) * f.lenJit, 1);
+      r.j0.position.set(f.bx, len, f.bz);
+      r.j0.scale.setScalar(sc * f.lenJit * (1.7 / STRAND_LEN));
+      // the shared bend distributes down the chain (a curve, not a hinge),
+      // and the contact fold concentrates at the tip segments
+      r.j0.rotation.set(0.55 * bend.x + f.dz * ang + 0.25 * fold.x, 0,
+        0.55 * bend.y - f.dx * ang + 0.25 * fold.y);
+      r.j1.rotation.set(0.3 * bend.x + 0.45 * fold.x, 0, 0.3 * bend.y + 0.45 * fold.y);
+      r.j2.rotation.set(0.15 * bend.x + 0.8 * fold.x, 0, 0.15 * bend.y + 0.8 * fold.y);
     }
     fiberMat.emissiveIntensity = dipping ? 0.55 + 0.25 * Math.sin(performance.now() / 110) : 0;
     if (inner.current) inner.current.rotation.x = -0.18 * pen; // heels over as it loads up
@@ -943,11 +967,20 @@ function BrushRig({ sim, hover, phys, targets }) {
       <BallCollider ref={tipCol} args={[0.3]} position={[0, 0.85, 0]} />
       <CapsuleCollider ref={handleCol} args={[0.85, 0.26]} position={[0, 2.1, 0]} />
       <group ref={inner} visible={false}>
-        {/* bristle strands — bases at the ferrule mouth, tips at the origin */}
+        {/* bristle strands — jointed chains from the ferrule mouth down */}
         {fibers.map((f, i) => (
-          <mesh key={i} geometry={fiberGeo} material={fiberMat} castShadow={f.shadow}
-            position={[f.bx, 1.7, f.bz]}
-            ref={(m) => { fiberRefs.current[i] = m; }} />
+          <group key={i} position={[f.bx, 1.7, f.bz]}
+            ref={(g) => { fiberRefs.current[i] = (fiberRefs.current[i] || {}); fiberRefs.current[i].j0 = g; }}>
+            <mesh geometry={segGeos[0]} material={fiberMat} castShadow={f.shadow} />
+            <group position={[0, -0.62, 0]}
+              ref={(g) => { fiberRefs.current[i] = (fiberRefs.current[i] || {}); fiberRefs.current[i].j1 = g; }}>
+              <mesh geometry={segGeos[1]} material={fiberMat} />
+              <group position={[0, -0.62, 0]}
+                ref={(g) => { fiberRefs.current[i] = (fiberRefs.current[i] || {}); fiberRefs.current[i].j2 = g; }}>
+                <mesh geometry={segGeos[2]} material={fiberMat} />
+              </group>
+            </group>
+          </group>
         ))}
         <mesh ref={drop} position={[0.05, 0.22, 0.12]}>
           <sphereGeometry args={[0.09, 8, 8]} />
