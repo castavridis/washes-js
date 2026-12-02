@@ -210,7 +210,12 @@ function Prop({ phys, targets, id, home, rot = [0, 0, 0], density = 0.4,
   );
 }
 
-function Props({ sim, phys, targets, hover }) {
+function Props({ sim, phys, targets, hover, lite = false }) {
+  // in lite mode only the FUNCTIONAL pitcher stays; the toys (and the
+  // candle's point light) are environment, and the environment is off
+  if (lite) {
+    return <Pitcher sim={sim} phys={phys} targets={targets} hover={hover} />;
+  }
   return (
     <group>
       <Prop phys={phys} targets={targets} id="pencil"
@@ -1693,7 +1698,7 @@ function PointerRig({ sim, targets, hover, phys }) {
 }
 
 // ---------------------------------------------------------------------------
-export function BenchScene({ sim, fx = true }) {
+export function BenchScene({ sim, fx = true, lite = false }) {
   const targets = useMemo(() => ({}), []);
   const hover = useMemo(() => ({
     zone: 'air', down: false, visible: false, upright: true, dipIntent: false,
@@ -1739,18 +1744,26 @@ export function BenchScene({ sim, fx = true }) {
 
   return (
     <Canvas
-      shadows
-      dpr={[1, 2]}
+      shadows={!lite}
+      dpr={lite ? 1 : [1, 2]}
       camera={{ position: [0, 15, 18], fov: 42 }}
-      gl={{ antialias: true, alpha: false }}
+      gl={{ antialias: !lite, alpha: false }}
     >
-      <color attach="background" args={['#1a120b']} />
-      <fog attach="fog" args={['#2a1c10', 42, 110]} />
-      <Env />
+      <color attach="background" args={[lite ? '#16120d' : '#1a120b']} />
+      {!lite && <fog attach="fog" args={['#2a1c10', 42, 110]} />}
+      {!lite && <Env />}
       <CameraRig phys={phys} />
       <group ref={shakeGroup}>
-        <ambientLight intensity={0.35} color="#ffe9d2" />
-        <RococoStudio />
+        <ambientLight intensity={lite ? 0.8 : 0.35} color="#ffe9d2" />
+        {lite ? (
+          // minimal rig: two cheap lights, no set, no shadows, no IBL
+          <group>
+            <directionalLight position={[-10, 14, 8]} intensity={1.7} color="#ffd9ae" />
+            <hemisphereLight args={['#fff2dd', '#3a2c1e', 0.55]} />
+          </group>
+        ) : (
+          <RococoStudio />
+        )}
         <Suspense fallback={null}>
           <Physics gravity={GRAVITY} timeStep={1 / 60}>
             <Table />
@@ -1767,7 +1780,7 @@ export function BenchScene({ sim, fx = true }) {
             <Glass sim={sim} targets={targets} phys={phys} hover={hover} />
             <Puddle sim={sim} phys={phys} />
             {L.cakes.map((c) => <Cake key={c.slot} sim={sim} targets={targets} phys={phys} slot={c.slot} x={c.x} />)}
-            <Props sim={sim} phys={phys} targets={targets} hover={hover} />
+            <Props sim={sim} phys={phys} targets={targets} hover={hover} lite={lite} />
             <BrushRack sim={sim} targets={targets} hover={hover} />
             <CakeDrawer3D sim={sim} targets={targets} phys={phys} hover={hover} />
             <MaskKit sim={sim} targets={targets} hover={hover} />

@@ -14,10 +14,13 @@ const sim = createSim($('engineHost'), status);
 const wc = sim.wc;
 window.__bench = sim; // smoke-test / console hook
 
-// ?fx=off skips post-processing (bloom/vignette) — for weak GPUs and the
-// headless smoke test, where software rendering makes the composer crawl
-const FX = new URLSearchParams(location.search).get('fx') !== 'off';
-createRoot($('stage')).render(<BenchScene sim={sim} fx={FX} />);
+// ?fx=off skips post-processing (bloom/vignette); ?lite=1 strips the whole
+// environment (set, shadows, IBL, fx, toys) so the frame budget goes to the
+// watercolor simulation — the bench's painting loop at full speed
+const params = new URLSearchParams(location.search);
+const LITE = params.get('lite') != null && params.get('lite') !== '0';
+const FX = !LITE && params.get('fx') !== 'off';
+createRoot($('stage')).render(<BenchScene sim={sim} fx={FX} lite={LITE} />);
 
 // ---- HUD: kit drawer + camera presets --------------------------------------
 const drawer = $('drawer');

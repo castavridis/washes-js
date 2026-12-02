@@ -389,6 +389,35 @@ await page.waitForFunction(
   null, { timeout: 30000 });
 await page.waitForTimeout(2000);
 await page.screenshot({ path: path.join(outDir, 'smoke-beauty.png') });
+const measureFps = () => page.evaluate(() => new Promise((res) => {
+  let n = 0;
+  const t0 = performance.now();
+  const tick = () => {
+    n += 1;
+    if (performance.now() - t0 < 1500) requestAnimationFrame(tick);
+    else res(+(n / ((performance.now() - t0) / 1000)).toFixed(1));
+  };
+  requestAnimationFrame(tick);
+}));
+const fpsFull = await measureFps();
+
+// 15) lite mode: minimal environment, the sim at full speed — still paints
+{
+  await page.goto(`http://127.0.0.1:${port}/demos/paintbench.html?lite=1`);
+  await page.waitForFunction(() => typeof window.__bench?.phys?.easelDeg === 'function', null, { timeout: 30000 });
+  await page.waitForTimeout(1200);
+  await page.locator('#easel').fill('0');
+  await page.waitForTimeout(900);
+  await dragWorld([
+    [-1.8, 0.2, -2.0], [0, 0.2, -3.2], [2, 0.2, -2.4], [4, 0.2, -3.2],
+  ]);
+  const st = await page.locator('#status').textContent();
+  console.log('lite stroke:', st.slice(0, 60));
+  if (!/stroke\(/.test(st)) fails.push(`lite mode should still paint, status: ${st}`);
+  const fpsLite = await measureFps();
+  console.log(`render fps — full set: ${fpsFull} · lite: ${fpsLite}`);
+  await page.screenshot({ path: path.join(outDir, 'smoke-lite.png') });
+}
 
 if (errors.length) { console.error('CONSOLE ERRORS:'); errors.forEach((e) => console.error(' -', e)); }
 await browser.close();
