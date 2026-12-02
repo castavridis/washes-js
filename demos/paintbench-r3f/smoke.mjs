@@ -288,21 +288,33 @@ await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
   if (!/pitcher pours|fresh water/.test(st)) fails.push(`tapping the pitcher should pour fresh water, status: ${st}`);
 }
 
-// 12) the cake drawer: swap slot 3 for a library pigment (tray stays 3)
+// 12) the 3D cake drawer: slide out, select slot 3, fly a library cake in
 {
   await page.locator('#cakesToggle').click();
-  await page.locator('#traySlots .swatch').nth(2).click();
-  await page.locator('#cakeLibrary .swatch:not(.intray)').first().click();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(1300); // slide + camera lean-in
+  const pan = await page.evaluate(() => {
+    const t = window.__bench.phys.cakeBodies[2].current.translation();
+    return [t.x, t.y + 0.7, t.z];
+  });
+  let p = await pt(...pan);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(250);
+  const cp = await page.evaluate(() => window.__bench.phys.cakeDrawer.cakeWorldPos('french-ultramarine'));
+  p = await pt(...cp);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(1200); // the flight + the palette() landing
   const st = await page.evaluate(() => ({
     pigs: [...window.__bench.PIGS],
     channels: window.__bench.wc.channels(),
   }));
   console.log('after cake swap:', st);
   if (st.channels !== 3) fails.push(`the tray must stay three channels, got ${st.channels}`);
-  if (st.pigs[2] === 'blue') fails.push('slot 3 should hold the new library pigment');
+  if (st.pigs[2] !== 'french-ultramarine') fails.push(`slot 3 should hold french-ultramarine, got ${st.pigs[2]}`);
   if (st.pigs.length !== 3) fails.push(`three cakes max, got ${st.pigs.length}`);
   await page.locator('#cakesToggle').click();
+  await page.waitForTimeout(1100); // slide shut + camera back
 }
 
 // 13) the brush rack: pick the small No. 2, engine size follows
@@ -318,6 +330,43 @@ await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
   if (st.idx !== 0 || Math.abs(st.size - 0.016) > 1e-6) {
     fails.push(`picking the No. 2 should set brushSize(0.016), got ${JSON.stringify(st)}`);
   }
+}
+
+// 14) the flat wash brush, the masking fluid, and the mask eraser
+{
+  let p = await pt(1.0 + 5 * 1.15, 0.5, 7.15); // the flat 1"
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(250);
+  const flat = await page.evaluate(() => ({
+    idx: window.__bench.activeBrushIndex(), size: window.__bench.wc.brushSize(),
+  }));
+  console.log('after picking the flat:', flat);
+  if (flat.idx !== 5 || Math.abs(flat.size - 0.09) > 1e-6) {
+    fails.push(`picking the flat should set brushSize(0.09), got ${JSON.stringify(flat)}`);
+  }
+  // masking fluid: lay resist across the sheet's middle
+  p = await pt(-4.6, 0.6, 7.0);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(250);
+  await dragWorld([[1, 0.2, -2.6], [2, 0.2, -2.6], [3, 0.2, -2.6]], 90);
+  const masked = await page.evaluate(() => window.__bench.wc.sample(0.5, 0.49).mask);
+  console.log('mask after the pen:', masked);
+  if (!(masked > 0.1)) fails.push(`the masking pen should lay resist, mask=${masked}`);
+  // the eraser rubs it off
+  p = await pt(-5.9, 0.45, 7.05);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(250);
+  await dragWorld([[0.6, 0.2, -2.6], [2, 0.2, -2.6], [3.4, 0.2, -2.6]], 90);
+  const erased = await page.evaluate(() => window.__bench.wc.sample(0.5, 0.49).mask);
+  console.log('mask after the eraser:', erased);
+  if (!(erased < 0.1)) fails.push(`the eraser should clear the resist, mask=${erased}`);
+  // and the hand takes the No. 8 back
+  p = await pt(1.0 + 2 * 1.15, 0.5, 7.15);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down(); await page.mouse.up();
 }
 
 if (fails.length) { console.error('PHYSICS FAILS:'); fails.forEach((f) => console.error(' -', f)); }

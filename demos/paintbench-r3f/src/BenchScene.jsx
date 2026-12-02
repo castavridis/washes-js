@@ -67,6 +67,7 @@ const VIEWS = {
   painter: { pos: [0, 15, 18], tgt: [0, 0.3, -0.5] },
   top: { pos: [2, 26, 1.8], tgt: [2, 0, -1.8] },
   low: { pos: [-15, 3.8, 13.5], tgt: [-2, 1.4, 0.8] },
+  drawer: { pos: [0, 13.5, 15.5], tgt: [0.5, -0.4, 5.8] }, // looking down into the cake drawer
 };
 
 function CameraRig({ phys }) {
@@ -795,13 +796,23 @@ function Cake({ sim, targets, phys, slot, x }) {
       for (const m of taggedMeshes.current) if (m) m.userData.pig = pig;
     }
     if (!slabMat.current) return;
-    const cake = sim.cakes[pig] || { wear: 0, damp: 0 };
+    const cake = sim.cakes[pig] || { wear: 0, damp: 0, stain: {} };
     const working = sim.brush.down && sim.brush.zone === 'cake' && sim.hoverPig === pig;
-    // dampness: the water the brush leaves darkens and glosses the slab,
-    // then dries away over a few seconds (sim.age decays cake.damp)
+    // dampness darkens the slab by the SAME factor wetDarken darkens the
+    // sheet (sim.dampFactor reads the engine knob), plus a wet gloss; it
+    // dries away over a few seconds (sim.age decays cake.damp)
     const damp = Math.max(cake.damp, working ? 0.9 : 0);
-    const f = (1 - 0.3 * cake.wear) * (1 - 0.3 * damp);
-    setRGB255(slabMat.current.color, [cc.rgb[0] * f, cc.rgb[1] * f, cc.rgb[2] * f]);
+    let r = cc.rgb[0], g2 = cc.rgb[1], b2 = cc.rgb[2];
+    // foreign pigment staining the surface tints it until washed off
+    const st = sim.cakeStainInfo(pig);
+    if (st.rgb) {
+      const t = Math.min(0.65, st.tot * 1.4);
+      r = r * (1 - t) + st.rgb[0] * t;
+      g2 = g2 * (1 - t) + st.rgb[1] * t;
+      b2 = b2 * (1 - t) + st.rgb[2] * t;
+    }
+    const f = (1 - 0.3 * cake.wear) * (1 - sim.dampFactor() * damp);
+    setRGB255(slabMat.current.color, [r * f, g2 * f, b2 * f]);
     slabMat.current.roughness = 0.55 - 0.45 * damp;
   });
   const tag = (m) => {
@@ -838,6 +849,256 @@ function Cake({ sim, targets, phys, slot, x }) {
 const GROUPS_ON = 0xffffffff; // member of all groups, filters all
 const GROUPS_OFF = 0x00000000; // member of none — interacts with nothing
 
+// ---------------------------------------------------------------------------
+// The cake drawer, in the furniture: a real drawer under the tabletop that
+// slides out (🎨 pill or its knob), holding the stock trio and the twelve
+// Curtis library cakes. Tap a tray cake to pick the slot, tap a drawer cake
+// and the two slabs fly past each other — the newcomer lands in the pan as
+// palette([a,b,c]) swaps the channel. Three cakes in the tray, always.
+const CDRAW = { x: 0, y: -0.4, w: 8.8, h: 0.6, d: 3.6, zClosed: 6.2, slide: 3.1 };
+
+function CakeDrawer3D({ sim, targets, phys, hover }) {
+  const group = useRef();
+  const knobMat = useRef();
+  const ring = useRef();
+  const minis = useRef([]);
+  const fxNew = useRef();
+  const fxOld = useRef();
+  const slide = useRef(0);
+  const state = useRef({ open: false, sel: 0, fx: null }).current;
+  const cells = useMemo(() => sim.DRAWER_CAKES.map((dc, i) => ({
+    ...dc,
+    lx: -3.3 + (i % 5) * 1.62,
+    lz: -1.08 + Math.floor(i / 5) * 1.02,
+  })), [sim]);
+
+  useEffect(() => {
+    phys.cakeDrawer = {
+      toggle() {
+        state.open = !state.open;
+        // the camera leans in over the open drawer, and steps back after
+        phys.setView(state.open ? 'drawer' : 'painter');
+        sim.status(state.open ? '// the cake drawer slides out' : '// the cake drawer slides shut');
+      },
+      isOpen() { return state.open; },
+      slot() { return state.sel; },
+      selectSlot(i) {
+        if (i >= 0 && i < 3) { state.sel = i; sim.status('// tray slot ' + (i + 1) + " ('" + sim.PIGS[i] + "') selected for the next swap"); }
+      },
+      cakeWorldPos(slug) {
+        const cell = cells.find((c) => c.slug === slug);
+        if (!cell || !group.current) return null;
+        // the top face of the slab as it sits in the tray — a ray through
+        // this point actually intersects the mesh
+        return [CDRAW.x + cell.lx, CDRAW.y + 0.13, group.current.position.z + cell.lz];
+      },
+      swapTo(slug) {
+        if (state.fx) return false;
+        if (sim.PIGS.includes(slug)) { sim.status('// ' + slug + ' is already in the tray — three cakes, no doubles'); return false; }
+        const from = phys.cakeDrawer.cakeWorldPos(slug);
+        const pan = phys.cakeBodies[state.sel]?.current;
+        if (!from || !pan) return false;
+        const t = pan.translation();
+        state.fx = {
+          t0: performance.now(), slug, slot: state.sel,
+          from, to: [t.x, t.y + 0.75, t.z],
+          cNew: hexRgb(sim.COLORS[slug]), cOld: hexRgb(sim.COLORS[sim.PIGS[state.sel]]),
+        };
+        return true;
+      },
+    };
+  }, [phys, sim, cells, state]);
+
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(0.05, dtRaw);
+    const g = group.current;
+    if (!g) return;
+    slide.current += ((state.open ? 1 : 0) - slide.current) * Math.min(1, dt * 6);
+    g.position.z = CDRAW.zClosed + slide.current * CDRAW.slide;
+    const tNow = performance.now();
+    // knob acknowledges the pointer
+    if (knobMat.current) {
+      const hovered = hover.visible && hover.zone === 'drawerknob';
+      knobMat.current.emissiveIntensity = hovered ? 0.3 + 0.1 * Math.sin(tNow / 200) : 0;
+    }
+    // minis: live colors; in-tray cakes sit ghosted; the flying one hides
+    for (let i = 0; i < cells.length; i++) {
+      const m = minis.current[i];
+      if (!m) continue;
+      const cell = cells[i];
+      const inTray = sim.PIGS.includes(cell.slug);
+      const flying = state.fx && state.fx.slug === cell.slug;
+      m.visible = !flying;
+      const rgb = hexRgb(sim.COLORS[cell.slug]);
+      const mute = inTray ? 0.35 : 1;
+      setRGB255(m.material.color, [rgb[0] * mute + 40 * (1 - mute), rgb[1] * mute + 36 * (1 - mute), rgb[2] * mute + 30 * (1 - mute)]);
+      m.position.y = inTray ? -0.04 : 0.04; // claimed cakes sit sunken
+    }
+    // selection ring over the chosen tray pan while the drawer is open
+    if (ring.current) {
+      const pan = phys.cakeBodies[state.sel]?.current;
+      ring.current.visible = state.open && !!pan;
+      if (pan) {
+        const t = pan.translation();
+        ring.current.position.set(t.x, t.y + 0.75, t.z);
+        ring.current.material.opacity = 0.45 + 0.2 * Math.sin(tNow / 220);
+      }
+    }
+    // the swap flight: new cake out of the drawer, old cake back into it
+    if (state.fx) {
+      const fx = state.fx;
+      const k = Math.min(1, (tNow - fx.t0) / 650);
+      const e = k * k * (3 - 2 * k);
+      const arc = Math.sin(e * Math.PI) * 2.3;
+      if (fxNew.current) {
+        fxNew.current.visible = true;
+        fxNew.current.position.set(
+          lerp(fx.from[0], fx.to[0], e), lerp(fx.from[1], fx.to[1], e) + arc, lerp(fx.from[2], fx.to[2], e));
+        setRGB255(fxNew.current.material.color, fx.cNew);
+      }
+      if (fxOld.current) {
+        fxOld.current.visible = true;
+        fxOld.current.position.set(
+          lerp(fx.to[0], fx.from[0], e), lerp(fx.to[1], fx.from[1], e) + arc, lerp(fx.to[2], fx.from[2], e));
+        setRGB255(fxOld.current.material.color, fx.cOld);
+      }
+      if (k >= 1) {
+        sim.swapCake(fx.slot, fx.slug); // the landing is the palette() call
+        state.fx = null;
+        if (fxNew.current) fxNew.current.visible = false;
+        if (fxOld.current) fxOld.current.visible = false;
+      }
+    }
+  });
+
+  return (
+    <group>
+      {/* the two slabs in flight during a swap */}
+      <mesh ref={fxNew} visible={false} castShadow>
+        <boxGeometry args={[1.0, 0.18, 0.62]} />
+        <meshStandardMaterial roughness={0.55} />
+      </mesh>
+      <mesh ref={fxOld} visible={false} castShadow>
+        <boxGeometry args={[1.0, 0.18, 0.62]} />
+        <meshStandardMaterial roughness={0.55} />
+      </mesh>
+      {/* selection ring over the chosen tray slot */}
+      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} visible={false} renderOrder={6}>
+        <torusGeometry args={[1.6, 0.07, 8, 32]} />
+        <meshBasicMaterial color="#2f9bff" transparent opacity={0} depthWrite={false} />
+      </mesh>
+      {/* the drawer itself — an OPEN tray: floor, low walls, cakes proud */}
+      <group ref={group} position={[CDRAW.x, CDRAW.y, CDRAW.zClosed]}>
+        <mesh position={[0, -0.2, 0]} castShadow>
+          <boxGeometry args={[CDRAW.w, 0.2, CDRAW.d]} />
+          <meshStandardMaterial color="#3a2c1d" roughness={0.9} />
+        </mesh>
+        {/* walls */}
+        <mesh position={[0, -0.05, CDRAW.d / 2 - 0.08]} castShadow>
+          <boxGeometry args={[CDRAW.w, 0.5, 0.16]} />
+          <meshStandardMaterial color="#54402c" roughness={0.7} />
+        </mesh>
+        <mesh position={[0, -0.05, -(CDRAW.d / 2 - 0.08)]}>
+          <boxGeometry args={[CDRAW.w, 0.5, 0.16]} />
+          <meshStandardMaterial color="#54402c" roughness={0.7} />
+        </mesh>
+        <mesh position={[CDRAW.w / 2 - 0.08, -0.05, 0]}>
+          <boxGeometry args={[0.16, 0.5, CDRAW.d]} />
+          <meshStandardMaterial color="#54402c" roughness={0.7} />
+        </mesh>
+        <mesh position={[-(CDRAW.w / 2 - 0.08), -0.05, 0]}>
+          <boxGeometry args={[0.16, 0.5, CDRAW.d]} />
+          <meshStandardMaterial color="#54402c" roughness={0.7} />
+        </mesh>
+        {/* knob + its generous pick volume */}
+        <mesh position={[0, 0.02, CDRAW.d / 2 + 0.12]}>
+          <sphereGeometry args={[0.16, 12, 10]} />
+          <meshStandardMaterial {...GOLD} roughness={0.3}
+            emissive="#7fb7e8" emissiveIntensity={0} ref={knobMat} />
+        </mesh>
+        <mesh visible={false} position={[0, 0.02, CDRAW.d / 2 + 0.1]}
+          ref={(m) => { targets.drawerknob = m; if (m) m.userData.zone = 'drawerknob'; }}>
+          <boxGeometry args={[2.2, 0.9, 0.7]} />
+          <meshBasicMaterial />
+        </mesh>
+        {/* the cakes on offer, sitting proud on the tray floor */}
+        {cells.map((cell, i) => (
+          <mesh key={cell.slug} position={[cell.lx, 0.04, cell.lz]} castShadow
+            ref={(m) => {
+              minis.current[i] = m;
+              targets['drawercake_' + cell.slug] = m;
+              if (m) { m.userData.zone = 'drawercake'; m.userData.slug = cell.slug; m.userData.label = cell.label; }
+            }}>
+            <boxGeometry args={[1.0, 0.18, 0.62]} />
+            <meshStandardMaterial roughness={0.55} />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  );
+}
+
+// The masking kit on the desk: a jar of masking fluid and a crepe eraser.
+// Tap to take one in hand (any rack brush takes the brush back).
+function MaskKit({ sim, targets, hover }) {
+  const jarMat = useRef();
+  const erMat = useRef();
+  const ringM = useRef();
+  useFrame(() => {
+    const tNow = performance.now();
+    const tl = sim.activeTool();
+    const hv = (id) => hover.visible && hover.zone === 'toolpick' && hover.toolId === id;
+    if (jarMat.current) jarMat.current.emissiveIntensity = hv('mask') ? 0.35 + 0.12 * Math.sin(tNow / 200) : 0;
+    if (erMat.current) erMat.current.emissiveIntensity = hv('erase') ? 0.35 + 0.12 * Math.sin(tNow / 200) : 0;
+    if (ringM.current) {
+      ringM.current.visible = tl !== 'brush';
+      ringM.current.position.set(tl === 'mask' ? -4.6 : -5.9, 0.03, 7.0);
+      ringM.current.material.opacity = 0.4 + 0.15 * Math.sin(tNow / 240);
+    }
+  });
+  const pick = (id) => (m) => {
+    targets['tool_' + id] = m;
+    if (m) { m.userData.zone = 'toolpick'; m.userData.toolId = id; }
+  };
+  return (
+    <group>
+      {/* which tool is in hand */}
+      <mesh ref={ringM} rotation={[-Math.PI / 2, 0, 0]} visible={false} renderOrder={6}>
+        <torusGeometry args={[0.72, 0.05, 8, 28]} />
+        <meshBasicMaterial color="#2f9bff" transparent opacity={0} depthWrite={false} />
+      </mesh>
+      {/* masking fluid: an amber jar with a black cap */}
+      <group position={[-4.6, 0, 7.0]}>
+        <mesh visible={false} ref={pick('mask')} position={[0, 0.55, 0]}>
+          <cylinderGeometry args={[0.65, 0.65, 1.3, 10]} />
+          <meshBasicMaterial />
+        </mesh>
+        <mesh position={[0, 0.4, 0]} castShadow>
+          <cylinderGeometry args={[0.42, 0.46, 0.8, 14]} />
+          <meshPhysicalMaterial color="#c78e3f" transparent opacity={0.85} roughness={0.15}
+            emissive="#7fb7e8" emissiveIntensity={0} ref={jarMat} />
+        </mesh>
+        <mesh position={[0, 0.95, 0]} castShadow>
+          <cylinderGeometry args={[0.3, 0.3, 0.35, 12]} />
+          <meshStandardMaterial color="#17181c" roughness={0.5} />
+        </mesh>
+      </group>
+      {/* the crepe mask eraser */}
+      <group position={[-5.9, 0, 7.05]} rotation={[0, 0.4, 0]}>
+        <mesh visible={false} ref={pick('erase')} position={[0, 0.35, 0]}>
+          <boxGeometry args={[1.3, 0.8, 1.0]} />
+          <meshBasicMaterial />
+        </mesh>
+        <mesh position={[0, 0.22, 0]} castShadow>
+          <boxGeometry args={[0.95, 0.44, 0.6]} />
+          <meshStandardMaterial color="#d9c89f" roughness={0.95}
+            emissive="#7fb7e8" emissiveIntensity={0} ref={erMat} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 // Five brushes on a wooden rest at the front of the desk — tap one to take
 // it in hand (it leaves the rack; the previous one returns). Size drives the
 // engine's brushSize() and the hand brush's visual girth.
@@ -848,7 +1109,10 @@ function BrushRack({ sim, targets, hover }) {
   const mats = useRef([]);
   const specs = useMemo(() => sim.BRUSHES.map((b, i) => {
     const s = Math.sqrt(b.size / 0.035);
-    return { s, len: 2.6 + 1.1 * s, x: RACK.x0 + i * RACK.gap, yaw: (i % 2 ? -1 : 1) * 0.06 };
+    return {
+      s, len: 2.6 + 1.1 * s, x: RACK.x0 + i * RACK.gap,
+      yaw: (i % 2 ? -1 : 1) * 0.06, flat: b.shape === 'flat',
+    };
   }), [sim]);
   useFrame(() => {
     const active = sim.activeBrushIndex();
@@ -881,17 +1145,34 @@ function BrushRack({ sim, targets, hover }) {
             <cylinderGeometry args={[0.45, 0.45, sp.len + 0.8, 8]} />
             <meshBasicMaterial />
           </mesh>
-          {/* tuft (tip toward the table edge), ferrule, lacquered handle */}
-          <mesh position={[0, -0.35, 0]} castShadow>
-            <coneGeometry args={[0.26 * sp.s, 0.8, 10]} />
-            <meshStandardMaterial color="#cbbfae" roughness={0.5}
-              emissive="#7fb7e8" emissiveIntensity={0}
-              ref={(m) => { mats.current[i] = m; }} />
-          </mesh>
-          <mesh position={[0, 0.35, 0]} castShadow>
-            <cylinderGeometry args={[0.2 * sp.s + 0.04, 0.24 * sp.s + 0.04, 0.7, 10]} />
-            <meshStandardMaterial color="#c9ced6" roughness={0.25} metalness={0.85} />
-          </mesh>
+          {/* tuft (tip toward the table edge), ferrule, lacquered handle —
+              the flat wash brush wears a chisel tuft and a wide ferrule */}
+          {sp.flat ? (
+            <mesh position={[0, -0.3, 0]} castShadow>
+              <boxGeometry args={[0.62 * sp.s, 0.7, 0.16]} />
+              <meshStandardMaterial color="#cbbfae" roughness={0.5}
+                emissive="#7fb7e8" emissiveIntensity={0}
+                ref={(m) => { mats.current[i] = m; }} />
+            </mesh>
+          ) : (
+            <mesh position={[0, -0.35, 0]} castShadow>
+              <coneGeometry args={[0.26 * sp.s, 0.8, 10]} />
+              <meshStandardMaterial color="#cbbfae" roughness={0.5}
+                emissive="#7fb7e8" emissiveIntensity={0}
+                ref={(m) => { mats.current[i] = m; }} />
+            </mesh>
+          )}
+          {sp.flat ? (
+            <mesh position={[0, 0.35, 0]} castShadow>
+              <boxGeometry args={[0.66 * sp.s, 0.7, 0.24]} />
+              <meshStandardMaterial color="#c9ced6" roughness={0.25} metalness={0.85} />
+            </mesh>
+          ) : (
+            <mesh position={[0, 0.35, 0]} castShadow>
+              <cylinderGeometry args={[0.2 * sp.s + 0.04, 0.24 * sp.s + 0.04, 0.7, 10]} />
+              <meshStandardMaterial color="#c9ced6" roughness={0.25} metalness={0.85} />
+            </mesh>
+          )}
           <mesh position={[0, 0.7 + sp.len / 2 - 0.35, 0]} castShadow>
             <cylinderGeometry args={[0.16 * sp.s + 0.03, 0.2 * sp.s + 0.03, sp.len - 0.7, 10]} />
             <meshStandardMaterial color="#6b3a24" roughness={0.35} />
@@ -915,6 +1196,10 @@ function BrushRig({ sim, hover, phys, targets }) {
   const drop = useRef();
   const tipCol = useRef();
   const handleCol = useRef();
+  const ferruleRound = useRef();
+  const ferruleFlat = useRef();
+  const maskPen = useRef();
+  const eraserHand = useRef();
   // bristles: rings of thin strands clamped at the ferrule, tips gathered to
   // a point; pressure rotates each strand outward about its base, so the tuft
   // visibly splays into fibers instead of fattening a single cone
@@ -952,6 +1237,18 @@ function BrushRig({ sim, hover, phys, targets }) {
           dx: Math.cos(a), dz: Math.sin(a), ring,
           lenJit: 0.94 + rnd() * 0.08, tilt: (rnd() - 0.3) * 0.025, // evenly cut, stiff
           shadow: ring === 1 && i % 3 === 0, // a few casters stand in for all
+          flat: false,
+        });
+      }
+    }
+    // the flat 1" wash brush: two rows of nine strands fanned along x
+    for (const row of [-0.07, 0.07]) {
+      for (let i = 0; i < 9; i++) {
+        const bx = -0.44 + i * 0.11;
+        out.push({
+          bx, bz: row, dx: bx / 0.44, dz: row * 3, ring: Math.abs(bx) / 0.44,
+          lenJit: 0.96 + rnd() * 0.05, tilt: (rnd() - 0.5) * 0.02,
+          shadow: i % 4 === 0, flat: true,
         });
       }
     }
@@ -1114,9 +1411,14 @@ function BrushRig({ sim, hover, phys, targets }) {
     fold.y += (-bdx * fMag - fold.y) * 0.3;
     const fray = 0.06 * (1 - water); // stiff bristles barely fray when dry
     const sc = len / 1.7;
+    const toolNow = sim.activeTool();
+    const shapeNow = sim.BRUSHES[sim.activeBrushIndex()].shape;
     for (let i = 0; i < fibers.length; i++) {
       const r = fiberRefs.current[i], f = fibers[i];
       if (!r || !r.j0 || !r.j1 || !r.j2) continue;
+      const show = toolNow === 'brush' && f.flat === (shapeNow === 'flat');
+      if (r.j0.visible !== show) r.j0.visible = show;
+      if (!show) continue;
       const ang = f.tilt + (0.02 + 0.18 * pen + fray) * f.ring;
       r.j0.position.set(f.bx, len, f.bz);
       r.j0.scale.setScalar(sc * f.lenJit * (1.7 / STRAND_LEN));
@@ -1142,7 +1444,12 @@ function BrushRig({ sim, hover, phys, targets }) {
       lerp(203, tipC[0], loadT), lerp(191, tipC[1], loadT), lerp(174, tipC[2], loadT),
     ]);
     fiberMat.opacity = lerp(0.65, 1, water);
-    if (drop.current) drop.current.visible = water > 0.7 && pen < 0.25; // squashed tip loses its bead
+    if (drop.current) drop.current.visible = toolNow === 'brush' && water > 0.7 && pen < 0.25;
+    // the hand holds exactly one implement: brush, masking pen, or eraser
+    if (ferruleRound.current) ferruleRound.current.visible = toolNow === 'brush' && shapeNow === 'round';
+    if (ferruleFlat.current) ferruleFlat.current.visible = toolNow === 'brush' && shapeNow === 'flat';
+    if (maskPen.current) maskPen.current.visible = toolNow === 'mask';
+    if (eraserHand.current) eraserHand.current.visible = toolNow === 'erase';
   });
 
   return (
@@ -1173,10 +1480,33 @@ function BrushRig({ sim, hover, phys, targets }) {
           <meshBasicMaterial color="#ffffff" transparent opacity={0.45} />
         </mesh>
         {/* ferrule — the whole visible handle; "just the tip" of the brush */}
-        <mesh position={[0, 2.25, 0]} castShadow>
+        <mesh ref={ferruleRound} position={[0, 2.25, 0]} castShadow>
           <cylinderGeometry args={[0.24, 0.31, 1.2, 14]} />
           <meshStandardMaterial color="#c9ced6" roughness={0.25} metalness={0.85} />
         </mesh>
+        {/* the flat wash brush's wide ferrule */}
+        <mesh ref={ferruleFlat} position={[0, 2.25, 0]} visible={false} castShadow>
+          <boxGeometry args={[1.05, 1.2, 0.36]} />
+          <meshStandardMaterial color="#c9ced6" roughness={0.25} metalness={0.85} />
+        </mesh>
+        {/* masking pen: slim dark handle, amber nib */}
+        <group ref={maskPen} visible={false}>
+          <mesh position={[0, 0.3, 0]} rotation={[Math.PI, 0, 0]} castShadow>
+            <coneGeometry args={[0.14, 0.6, 10]} />
+            <meshStandardMaterial color="#c78e3f" roughness={0.2} />
+          </mesh>
+          <mesh position={[0, 1.9, 0]} castShadow>
+            <cylinderGeometry args={[0.12, 0.15, 2.7, 10]} />
+            <meshStandardMaterial color="#1c1e24" roughness={0.4} />
+          </mesh>
+        </group>
+        {/* the crepe eraser, held flat */}
+        <group ref={eraserHand} visible={false}>
+          <mesh position={[0, 0.24, 0]} castShadow>
+            <boxGeometry args={[0.95, 0.44, 0.6]} />
+            <meshStandardMaterial color="#d9c89f" roughness={0.95} />
+          </mesh>
+        </group>
       </group>
     </RigidBody>
   );
@@ -1210,6 +1540,8 @@ function PointerRig({ sim, targets, hover, phys }) {
       if (zone === 'paper' && h.uv) { out.nx = h.uv.x; out.ny = 1 - h.uv.y; }
       if (zone === 'cake') out.pig = h.object.userData.pig;
       if (zone === 'brushpick') out.brushId = h.object.userData.brushId;
+      if (zone === 'drawercake') { out.slug = h.object.userData.slug; out.label = h.object.userData.label; }
+      if (zone === 'toolpick') out.toolId = h.object.userData.toolId;
       if (zone === 'glass') {
         const g = L.glass;
         h.object.getWorldPosition(gpos); // hit volume sits at the cup's mid-height
@@ -1236,6 +1568,7 @@ function PointerRig({ sim, targets, hover, phys }) {
       hover.depth = c.depth || 0; hover.dx = c.dx || 0;
       hover.upright = c.upright !== false;
       hover.brushId = c.brushId;
+      hover.toolId = c.toolId;
       sim.hoverPig = c.pig || null;
       sim.brush.press = (e.pointerType === 'pen' && e.pressure > 0) ? e.pressure : 0.7;
     }
@@ -1248,6 +1581,24 @@ function PointerRig({ sim, targets, hover, phys }) {
       updateHover(e, c);
       if (c.zone === 'brushpick') {
         sim.pickBrush(c.brushId); // take that brush in hand
+        return;
+      }
+      if (c.zone === 'toolpick') {
+        sim.setTool(c.toolId); // masking fluid or the eraser
+        return;
+      }
+      if (c.zone === 'drawerknob') {
+        phys.cakeDrawer?.toggle();
+        return;
+      }
+      if (c.zone === 'drawercake') {
+        if (c.label) sim.status("// '" + c.label + "' — flying it to tray slot " + ((phys.cakeDrawer?.slot() ?? 0) + 1));
+        phys.cakeDrawer?.swapTo(c.slug);
+        return;
+      }
+      if (c.zone === 'cake' && phys.cakeDrawer?.isOpen()) {
+        // with the drawer out, tapping a tray cake picks the slot to swap
+        phys.cakeDrawer.selectSlot(sim.PIGS.indexOf(c.pig));
         return;
       }
       if (c.zone === 'pitcher') {
@@ -1330,7 +1681,8 @@ function PointerRig({ sim, targets, hover, phys }) {
     const dt = Math.min(0.05, dtRaw);
     const now = performance.now();
     if (hover.down && hover.dipIntent && sim.brush.zone === 'glass' && hover.depth > 0
-      && hover.upright && !sim.glass.spilled && phys.glassUpY > 0.85) {
+      && hover.upright && !sim.glass.spilled && phys.glassUpY > 0.85
+      && sim.activeTool() === 'brush') { // the masking kit does not drink
       sim.dipTick(hover.depth, hover.dx, dt, now);
     } else {
       sim.endDip();
@@ -1417,6 +1769,8 @@ export function BenchScene({ sim, fx = true }) {
             {L.cakes.map((c) => <Cake key={c.slot} sim={sim} targets={targets} phys={phys} slot={c.slot} x={c.x} />)}
             <Props sim={sim} phys={phys} targets={targets} hover={hover} />
             <BrushRack sim={sim} targets={targets} hover={hover} />
+            <CakeDrawer3D sim={sim} targets={targets} phys={phys} hover={hover} />
+            <MaskKit sim={sim} targets={targets} hover={hover} />
             <BrushRig sim={sim} hover={hover} phys={phys} targets={targets} />
           </Physics>
         </Suspense>

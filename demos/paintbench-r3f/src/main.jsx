@@ -26,43 +26,13 @@ $('kitToggle').addEventListener('click', function () {
   $('kitToggle').classList.toggle('on', drawer.classList.contains('open'));
 });
 
-// ---- the cake drawer: three tray slots, twelve library cakes --------------
-const cakeDrawer = $('cakeDrawer');
+// ---- the cake drawer is 3D furniture now: the pill slides it out ----------
 $('cakesToggle').addEventListener('click', function () {
-  cakeDrawer.classList.toggle('open');
-  $('cakesToggle').classList.toggle('on', cakeDrawer.classList.contains('open'));
+  if (sim.phys && sim.phys.cakeDrawer) {
+    sim.phys.cakeDrawer.toggle();
+    $('cakesToggle').classList.toggle('on', sim.phys.cakeDrawer.isOpen());
+  }
 });
-let traySlot = 0; // which of the three slots the next library pick fills
-function cakeSwatch(hex, label) {
-  const b = document.createElement('button');
-  b.className = 'swatch';
-  b.innerHTML = '<i></i><span></span>';
-  b.querySelector('i').style.background = hex;
-  b.querySelector('span').textContent = label;
-  return b;
-}
-function renderCakeDrawer() {
-  const tray = $('traySlots'), lib = $('cakeLibrary');
-  tray.innerHTML = ''; lib.innerHTML = '';
-  sim.PIGS.forEach(function (slug, i) {
-    const b = cakeSwatch(sim.COLORS[slug], 'slot ' + (i + 1) + ' · ' + slug);
-    if (i === traySlot) b.classList.add('on');
-    b.addEventListener('click', function () { traySlot = i; renderCakeDrawer(); });
-    tray.appendChild(b);
-  });
-  let records = [];
-  try { records = wc.pigmentLibrary(); } catch (e) { /* pre-2.5 engine */ }
-  records.forEach(function (rec) {
-    const inTray = sim.PIGS.includes(rec.slug);
-    const b = cakeSwatch(wc.pigmentColor(rec.slug, { thickness: 1.6 }), rec.name);
-    if (inTray) b.classList.add('intray');
-    else b.addEventListener('click', function () {
-      if (sim.swapCake(traySlot, rec.slug)) renderCakeDrawer();
-    });
-    lib.appendChild(b);
-  });
-}
-renderCakeDrawer();
 function wireView(id, name, blurb) {
   const el = $(id);
   el.addEventListener('click', function () {

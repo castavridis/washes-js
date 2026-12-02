@@ -50,23 +50,42 @@ export function createSim(hostEl, statusFn) {
   }
   // ---- the brush kit: five sizes on the desk, one in the hand -------------
   const BRUSHES = [
-    { name: 'No. 2 — detail', size: 0.016 },
-    { name: 'No. 6 — round', size: 0.025 },
-    { name: 'No. 8 — round', size: 0.035 }, // the bench's original brush
-    { name: 'No. 12 — full', size: 0.05 },
-    { name: 'Hake — wash', size: 0.072 },
+    { name: 'No. 2 — detail', size: 0.016, shape: 'round' },
+    { name: 'No. 6 — round', size: 0.025, shape: 'round' },
+    { name: 'No. 8 — round', size: 0.035, shape: 'round' }, // the original brush
+    { name: 'No. 12 — full', size: 0.05, shape: 'round' },
+    { name: 'Hake — wash', size: 0.072, shape: 'round' },
+    { name: 'Flat 1" — broad wash', size: 0.09, shape: 'flat' },
   ];
   let activeBrush = 2;
+  // the hand can also hold the masking kit instead of a brush
+  let tool = 'brush'; // 'brush' | 'mask' | 'erase'
+  function setTool(t) {
+    if (t !== 'brush' && t !== 'mask' && t !== 'erase') return;
+    if (tool === t) return;
+    tool = t;
+    status(t === 'mask'
+      ? '// masking fluid in hand — strokes lay mask(nx, ny, w, h) resist'
+      : t === 'erase'
+        ? '// mask eraser in hand — strokes rub the resist off: unmask(…)'
+        : 'brushSize(' + BRUSHES[activeBrush].size + ') — back to the brush');
+  }
+  function activeTool() { return tool; }
   setupSheet();
   let BRUSH_R = wc.brushSize();
   function pickBrush(i) {
-    if (!(i >= 0 && i < BRUSHES.length) || i === activeBrush) return false;
+    if (!(i >= 0 && i < BRUSHES.length)) return false;
+    if (i === activeBrush && tool === 'brush') return false;
     activeBrush = i;
+    tool = 'brush'; // taking a brush puts the masking kit down
     wc.brushSize(BRUSHES[i].size);
     BRUSH_R = wc.brushSize();
     status('brushSize(' + BRUSHES[i].size + ") — " + BRUSHES[i].name + ' in hand');
     return true;
   }
+  // the stock trio's full records, saved at boot: a stock NAME in a later
+  // palette(list) does not resolve, its record spec always does
+  const STOCK_SPECS = (() => { try { return wc.palette(); } catch (e) { return null; } })();
   // visual girth relative to the original No. 8
   function brushScale() { return Math.sqrt(BRUSHES[activeBrush].size / 0.035); }
   function activeBrushIndex() { return activeBrush; }
@@ -81,6 +100,21 @@ export function createSim(hostEl, statusFn) {
   }
   for (const k of PIGS) refreshColor(k);
 
+  // everything the 3D cake drawer can offer: the stock trio + the 12-pigment
+  // Curtis library, with display labels and pre-warmed swatch colors
+  const DRAWER_CAKES = (() => {
+    const out = [
+      { slug: 'rose', label: 'Rose (stock)' },
+      { slug: 'yellow', label: 'Yellow (stock)' },
+      { slug: 'blue', label: 'Blue (stock)' },
+    ];
+    try {
+      for (const r of wc.pigmentLibrary()) out.push({ slug: r.slug, label: r.name });
+    } catch (e) { /* pre-2.5 engine: the drawer holds just the stock trio */ }
+    return out;
+  })();
+  for (const d of DRAWER_CAKES) refreshColor(d.slug);
+
   // ---- state --------------------------------------------------------------
   const zeroByPig = () => Object.fromEntries(PIGS.map((k) => [k, 0]));
   const brush = {
@@ -91,9 +125,12 @@ export function createSim(hostEl, statusFn) {
     down: false, zone: 'air', visible: false,
   };
   const glass = { murk: zeroByPig(), spilled: false };
-  // each cake: wear (worked-down dullness) and damp (water left by the brush;
-  // it darkens and glosses the slab, then dries away over a few seconds)
-  const cakes = Object.fromEntries(PIGS.map((k) => [k, { wear: 0, damp: 0 }]));
+  // each cake: wear (worked-down dullness), damp (water left by the brush —
+  // darkens the slab exactly the way wetDarken darkens the sheet, drying
+  // away over a few seconds) and stain (FOREIGN pigment a dirty brush rubbed
+  // onto the surface; it tints pickups until washed off)
+  const freshCake = () => ({ wear: 0, damp: 0, stain: {} });
+  const cakes = Object.fromEntries(PIGS.map((k) => [k, freshCake()]));
   const dip = { active: false, maxDepth: 0, gained: 0 };
   const wisps = [];   // {dx, dz, y01, r, a, vy, color} — glass-local; y01: 1 surface → 0 bottom
   const ripples = []; // {dx, dz, r, a} — on the water surface
@@ -104,11 +141,11 @@ export function createSim(hostEl, statusFn) {
   function totalPigs() { let t = 0; for (const k of PIGS) t += brush.pigs[k]; return t; }
   function mixColor(pigs, fallbackPale) {
     let tot = 0;
-    for (const k of PIGS) tot += pigs[k];
+    for (const k of PIGS) tot += pigs[k] || 0;
     if (tot <= 0.001) return fallbackPale || [203, 191, 174];
     const out = [0, 0, 0];
     for (const k of PIGS) {
-      const c = hexRgb(COLORS[k]), w = pigs[k] / tot;
+      const c = hexRgb(COLORS[k]), w = (pigs[k] || 0) / tot;
       out[0] += c[0] * w; out[1] += c[1] * w; out[2] += c[2] * w;
     }
     const dark = 1 - 0.2 * clamp(tot, 0, 1); // heavier loads read a touch deeper
@@ -143,10 +180,34 @@ export function createSim(hostEl, statusFn) {
     }
   }
 
+  // The glass water's colour, KM-true like the brush tip: the suspension is
+  // rendered as a THIN pigment film over a watery blue-grey, thickness
+  // growing with how much pigment the glass holds. Falls back to the old
+  // additive average if the palette records carry no K/S.
+  let murkCache = { key: '', rgb: null };
   function murkColor() {
     let tot = 0;
     for (const k of PIGS) tot += glass.murk[k];
-    const c = mixColor(glass.murk, [150, 180, 200]);
+    if (tot < 0.004) return { c: [150, 180, 200], tot, alpha: 0.14 };
+    let c;
+    try {
+      const recs = wc.palette();
+      const K = [0, 0, 0], S = [0, 0, 0];
+      const t = Math.min(2.2, 0.1 + tot * 1.4);
+      let key = t.toFixed(2);
+      for (let idx = 0; idx < PIGS.length; idx++) {
+        const w = glass.murk[PIGS[idx]] / tot;
+        key += '|' + w.toFixed(2);
+        const rec = recs[idx];
+        for (let ch = 0; ch < 3; ch++) { K[ch] += rec.K[ch] * w; S[ch] += rec.S[ch] * w; }
+      }
+      if (key !== murkCache.key) {
+        murkCache = { key, rgb: hexRgb(wc.pigmentColor({ K, S }, { thickness: t, background: '#b9cdd8' })) };
+      }
+      c = murkCache.rgb;
+    } catch (e) {
+      c = mixColor(glass.murk, [150, 180, 200]);
+    }
     return { c, tot, alpha: clamp(0.14 + tot * 0.75, 0.14, 0.88) };
   }
 
@@ -186,7 +247,22 @@ export function createSim(hostEl, statusFn) {
     return best;
   }
 
+  let toolEchoAt = 0;
   function dabAt(nx, ny, announce) {
+    // the masking kit paints resist, not pigment — no water needed
+    if (tool === 'mask' || tool === 'erase') {
+      const r = tool === 'mask' ? 0.022 : 0.034;
+      const splayR = r * (1 + 0.5 * brush.splay);
+      if (tool === 'mask') wc.mask(nx - splayR, ny - splayR, splayR * 2, splayR * 2, splayR);
+      else wc.unmask(nx - splayR, ny - splayR, splayR * 2, splayR * 2, splayR);
+      const now = performance.now();
+      if (announce || now - toolEchoAt > 600) {
+        toolEchoAt = now;
+        status((tool === 'mask' ? 'mask(' : 'unmask(') + (nx - splayR).toFixed(2) + ', '
+          + (ny - splayR).toFixed(2) + ', ' + (splayR * 2).toFixed(2) + ', ' + (splayR * 2).toFixed(2) + ')');
+      }
+      return;
+    }
     if (brush.water < T.DEAD_THRESHOLD) {
       if (!deadEchoed) { status('// brush is dry — dip the glass'); deadEchoed = true; }
       return;
@@ -218,6 +294,7 @@ export function createSim(hostEl, statusFn) {
   }
 
   function depleteOnPaper(dist) {
+    if (tool !== 'brush') return; // masking fluid spends nothing
     brush.water = Math.max(0, brush.water - dist * T.STROKE_WATER_PER_DIST * brush.press);
     const tot = totalPigs();
     if (tot > 0) {
@@ -229,22 +306,69 @@ export function createSim(hostEl, statusFn) {
   }
 
   // ---- cakes --------------------------------------------------------------
+  let stainEchoAt = 0;
   function swirlCake(pig, dist) {
+    if (tool !== 'brush') return; // the masking pen has no business in the pans
+    const cake = cakes[pig];
     // the brush wets the slab regardless of pickup — damp shows, then dries
-    cakes[pig].damp = Math.min(1, cakes[pig].damp + dist * 0.5 * Math.sqrt(brush.water));
-    let gain = dist * T.SWIRL_PIG_PER_UNIT * Math.sqrt(brush.water); // a dry brush lifts little
-    // only pigment the bristles can still hold costs water or wears the cake
+    cake.damp = Math.min(1, cake.damp + dist * 0.5 * Math.sqrt(brush.water));
+    // a loaded brush DIRTIES the pan: foreign pigment rubs onto the surface
+    // and sits there as a stain, like a real paintbox
+    for (const p of PIGS) {
+      if (p === pig) continue;
+      const carry = brush.pigs[p];
+      if (carry > 0.02) {
+        const move = Math.min(carry, dist * 0.5 * carry);
+        brush.pigs[p] = carry - move;
+        cake.stain[p] = Math.min(0.6, (cake.stain[p] || 0) + move * 0.85);
+        const now = performance.now();
+        if (now - stainEchoAt > 900) {
+          stainEchoAt = now;
+          status("// the dirty brush stained '" + pig + "' — wash it off: swirl a clean wet brush, rinse, repeat");
+        }
+      }
+    }
+    // the stain comes off only under a CLEAN wet brush (a loaded one just
+    // grinds the dirt in): washing = rinse the brush in the goblet, swirl,
+    // rinse again, repeat — like a real paintbox
+    const cleanliness = clamp(1 - totalPigs() * 2.5, 0, 1);
+    let stainTot = 0;
+    for (const p in cake.stain) {
+      const take = Math.min(cake.stain[p], dist * 0.7 * Math.sqrt(brush.water) * cleanliness);
+      if (take > 0) {
+        cake.stain[p] -= take;
+        brush.pigs[p] = Math.min(1, (brush.pigs[p] || 0) + take);
+      }
+      if (cake.stain[p] < 1e-3) delete cake.stain[p];
+      else stainTot += cake.stain[p];
+    }
+    // base pigment gain, throttled while the surface is dirty
+    const clean = 1 / (1 + stainTot * 6);
+    let gain = dist * T.SWIRL_PIG_PER_UNIT * Math.sqrt(brush.water) * clean;
     gain = Math.min(1 - brush.pigs[pig], gain);
     if (gain > 0) {
       brush.pigs[pig] += gain;
       brush.water = Math.max(0, brush.water - gain * T.SWIRL_WATER_COST);
-      cakes[pig].wear = Math.min(1, cakes[pig].wear + gain * 0.02);
+      cake.wear = Math.min(1, cake.wear + gain * 0.02);
       const now = performance.now();
       if (now - swirlEchoAt > 250) {
         swirlEchoAt = now;
         status('paintLoad(' + Math.min(1, totalPigs()).toFixed(2) + ") — loading '" + pig + "'");
       }
     }
+  }
+
+  // what a cake's surface stain looks like, for the scene's slab tint
+  function cakeStainInfo(pig) {
+    const st = (cakes[pig] && cakes[pig].stain) || {};
+    let tot = 0;
+    for (const p in st) tot += st[p];
+    if (tot < 0.01) return { tot: 0, rgb: null };
+    return { tot, rgb: mixColor(st) };
+  }
+  // the sheet's own damp-darkening factor, so cakes darken the same way
+  function dampFactor() {
+    try { return wc.wetDarken() * 0.3; } catch (e) { return 0.165; }
   }
 
   // ---- glass --------------------------------------------------------------
@@ -367,9 +491,11 @@ export function createSim(hostEl, statusFn) {
     next[slot] = slug;
     try {
       // keep untouched slots as their full records (a stock name next to a
-      // library slug does not resolve; the record spec always does)
+      // library slug does not resolve; the record spec always does) — and a
+      // RETURNING stock pigment likewise goes in as its saved boot record
       const specs = wc.palette();
-      specs[slot] = slug;
+      const stockIdx = ['rose', 'yellow', 'blue'].indexOf(slug);
+      specs[slot] = (stockIdx >= 0 && STOCK_SPECS) ? STOCK_SPECS[stockIdx] : slug;
       wc.palette(specs);
     } catch (e) {
       status('// palette([' + next.join(', ') + ']) refused: ' + e.message);
@@ -382,8 +508,8 @@ export function createSim(hostEl, statusFn) {
     glass.murk[slug] = glass.murk[oldSlug] || 0;
     delete brush.pigs[oldSlug];
     delete glass.murk[oldSlug];
-    // …but the cake itself is a fresh, dry slab
-    cakes[slug] = { wear: 0, damp: 0 };
+    // …but the cake itself is a fresh, dry, unstained slab
+    cakes[slug] = freshCake();
     delete cakes[oldSlug];
     updateMurkReadout();
     status("palette(['" + next.join("', '") + "']) — '" + slug + "' takes slot "
@@ -399,5 +525,6 @@ export function createSim(hostEl, statusFn) {
     dabAt, depleteOnPaper, swirlCake, dipTick, endDip, spillGlass, freshWater,
     updateMurkReadout, age, swapCake, refreshColor,
     BRUSHES, pickBrush, brushScale, activeBrushIndex, tipColor,
+    DRAWER_CAKES, cakeStainInfo, dampFactor, setTool, activeTool,
   };
 }
