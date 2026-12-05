@@ -32,6 +32,11 @@ export interface SimCoreBindings {
   fb?: [Float32Array, Float32Array, Float32Array] | null;
   ft?: [Float32Array, Float32Array, Float32Array] | null;
   fArm?: Uint8Array | null;
+  /** v2.6 test valve — run the generic k<CH branches even at CH === 3. */
+  forceGenericCh?: boolean;
+  /** v2.6.1 test valve — pin every channel active (disable the
+   *  channel-activity skip) so its bit-exactness is provable. */
+  forceAllChannels?: boolean;
 }
 
 /** Pigment record as the transfer pass reads it. */
@@ -137,6 +142,19 @@ export interface SimCore {
   setActiveRectEmpty(): void;
   activeRectIsEmpty(): boolean;
   shrinkActiveRect(): void;
+
+  // ---- v2.6.1 channel activity ----
+  /** Flag channel k as possibly carrying mass. The host calls this from
+   *  any direct plane deposit that bypasses applyStamp. */
+  markChannelActive(k: number): void;
+  /** Re-scan the pigment planes and rebuild the active list (state
+   *  loads; also runs on every refreshBindings). At CH === 3 every
+   *  channel stays pinned active. */
+  recomputeChannelActivity(): void;
+  /** The live active-channel list: `idx[0..count)` in ascending order.
+   *  The arrays are the core's own internals — read, don't retain or
+   *  mutate. */
+  channelActivity(): { flags: Uint8Array; idx: Int32Array; count: number };
 
   readonly MAX_PIGMENT: number;
   readonly DT: number;

@@ -1,3 +1,7 @@
 .DS_Store
 demos/paintbench-r3f/node_modules/
 demos/paintbench-r3f/smoke-*.png
+engine/node_modules/
+engine/package-lock.json
+engine/test-results/
+engine/playwright-report/

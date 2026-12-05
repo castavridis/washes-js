@@ -648,6 +648,8 @@ export interface CreateOptions {
   runFront?: number;
   /** v2.5 — initial lift-off bead gather strength (0..1, default 0). See `liftBead()`. */
   liftBead?: number;
+  /** v2.6.1 — start with the adaptive steps-per-frame governor on. See `adaptiveSteps()`. */
+  adaptiveSteps?: boolean;
   /** v2.5 — initial droplet beading strength (0..1, default 0). See `beading()`. */
   beading?: number;
   /** v2.5 — initial beading pigment lead (0..5, default 1.6). See `beadingLead()`. */
@@ -772,6 +774,8 @@ export interface WashesEventMap {
   rescale: { scale: number; gridWidth: number; gridHeight: number };
   /** The auto performance governor shifted resolution. */
   perflevel: { level: PerfLevel; scale: number; gridWidth: number; gridHeight: number };
+  /** v2.6.1 — the adaptive-steps governor shifted (see `adaptiveSteps()`). */
+  simsteps: { steps: 1 | 2 };
   /** `palette()` changed the pigment set. Mirror: `palettechange` (v2.0.0 — was camelCase `paletteChange`). */
   palettechange: { custom: boolean };
   /** Gouache mode toggled or its auto-LERP recomputed. Mirror: `gouachechange`. */
@@ -1069,6 +1073,21 @@ export interface WashesInstance {
 
   /** v1.5 — current governor level. */
   perfLevel(): PerfLevel;
+
+  /**
+   * v2.6.1 — adaptive steps-per-frame. On, the loop drops from the
+   * classic two simSteps per rAF to one while frame intervals run over
+   * budget (~26ms sustained) and climbs back when the frame's busy time
+   * shows headroom (~11ms sustained) — water slows for a moment instead
+   * of the page stuttering. Nothing is reallocated or rescaled (no
+   * rebuild hitch, the painting is untouched), so it composes with
+   * {@link autoPerf}. CPU sim backend only — the GPU sim is never the
+   * frame's long pole. Listen via `on('simsteps')`. Default off.
+   */
+  adaptiveSteps(): boolean;
+  adaptiveSteps(v: boolean): WashesInstance;
+  /** v2.6.1 — the governor's current step count (2 unless shifted). */
+  stepsPerFrame(): 1 | 2;
 
   /**
    * v1.4 — rebuild the grid at the host's current size. v2.0.0 —

@@ -70,6 +70,9 @@
       }
       // Restored content is unknown to the rect tracker — start full and
       // let the next shrink scan tighten to what actually arrived.
+      // v2.6.1 — same for the channel-activity list: the snapshot's mass
+      // arrived outside the stamp choke points, so re-scan the planes.
+      _simCore.recomputeChannelActivity();
       setActiveRectFull();
       markCanvasActive();
     }
@@ -118,6 +121,7 @@
         maskRectMinY = my0;
         maskRectMaxY = my1;
       }
+      _simCore.recomputeChannelActivity(); // v2.6.1 — see the @1 unpack
       setActiveRectFull();
       markCanvasActive();
     }

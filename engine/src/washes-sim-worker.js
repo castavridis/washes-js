@@ -157,6 +157,9 @@ port.on((msg) => {
       // restored content is unknown to the rect tracker — start full and
       // let the next shrink scan tighten (same policy as the CPU adapter)
       core.setActiveRectFull();
+      // v2.6.1 — and unknown to the channel-activity list: re-scan
+      // (same policy as the host's _unpackSimState)
+      core.recomputeChannelActivity();
       if (msg.id != null) port.post({ t: 'uploaded', id: msg.id });
       break;
     }
