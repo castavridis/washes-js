@@ -14515,6 +14515,14 @@ function _ensureTextureNoise(mode) {
     // size. Deliberately does NOT auto-rebuild on ordinary live resizes
     // (rebuilding wipes the painting) — hosts wanting that call remeasure().
     let _builtForW = 0, _builtForH = 0; // set post-init below
+    // v2.6 — hold the host ResizeObserver at instance scope so destroy()
+    // can disconnect it. In a local const inside _startHostWatch it is
+    // unreachable from teardown: the observer keeps observing targetEl
+    // (which outlives the instance) for the page's whole life, and its
+    // callback closure pins the entire createInstance scope — every
+    // N-sized Float32Array grid, the WebGL context, gpuSimHandle — so a
+    // full instance leaks on every create()/destroy() cycle.
+    let _hostResizeObserver = null;
     function _hostDegenerate() { return _builtForW < 8 || _builtForH < 8; }
     function _remeasureNow() {
       // rebuildScale emits 'rescale' itself (v1.24) — no second emit here.
@@ -14533,10 +14541,10 @@ function _ensureTextureNoise(mode) {
       }
       try {
         if (typeof ResizeObserver === "function") {
-          const _ro = new ResizeObserver(() => {
+          _hostResizeObserver = new ResizeObserver(() => {
             if (_hostDegenerate() && instanceWindow.innerWidth >= 8 && instanceWindow.innerHeight >= 8) _remeasureNow();
           });
-          _ro.observe(targetEl);
+          _hostResizeObserver.observe(targetEl);
           return;
         }
       } catch (_) {}
@@ -17758,6 +17766,13 @@ function _ensureTextureNoise(mode) {
           cancelAnimationFrame(rafToken);
           rafToken = null;
         }
+        // v2.6 — disconnect the host ResizeObserver. Without this the
+        // observer keeps observing targetEl and its callback closure retains
+        // the whole instance, so nothing below would actually be collectable.
+        if (_hostResizeObserver) {
+          _hostResizeObserver.disconnect();
+          _hostResizeObserver = null;
+        }
         // Remove pointer listeners
         if (_pointerEnabled) {
           canvas.removeEventListener("pointerdown", _onPointerDown);
@@ -17765,6 +17780,28 @@ function _ensureTextureNoise(mode) {
           canvas.removeEventListener("pointerup", _onPointerUp);
           canvas.removeEventListener("pointercancel", _onPointerUp);
           canvas.removeEventListener("pointerleave", _onPointerUp);
+        }
+        // v2.6 — free GPU resources. The sim handle owns framebuffers +
+        // float textures + programs; the render-path WebGL2 context owns its
+        // own program/VAO/buffer/textures. Neither is freed by GC promptly,
+        // and browsers cap live WebGL contexts (~16), so leaking them on each
+        // destroy eventually throws on context creation.
+        if (gpuSimHandle && typeof gpuSimHandle.destroy === "function") {
+          try { gpuSimHandle.destroy(); } catch (_) {}
+        }
+        gpuSimHandle = null;
+        useGpuSim = false;
+        if (gl) {
+          try {
+            const _lose = gl.getExtension("WEBGL_lose_context");
+            if (_lose) _lose.loseContext();
+          } catch (_) {}
+          gl = null;
+          gpuProgram = null;
+          gpuVAO = null;
+          gpuPaintTex = null;
+          gpuExtraTex = null;
+          gpuAvailable = false;
         }
         if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
       },

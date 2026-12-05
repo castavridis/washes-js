@@ -4,6 +4,25 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**Fixed: destroy() no longer leaks the whole instance.** Every `create()`
+started a ResizeObserver on the host element (the host-size safety watch),
+but it lived in a local const that escaped nowhere — `destroy()` had no
+handle and never disconnected it. Because the observer keeps observing the
+host (which outlives the instance) and its callback closure retains the
+whole createInstance scope — every N-sized Float32Array grid, the WebGL2
+context, the GPU sim handle — nothing the instance owned became collectable
+after `destroy()`. Each create/destroy cycle (SPA nav, hot-reload,
+remounting hero) leaked a full instance. The observer is now held at
+instance scope and disconnected in `destroy()`, which also frees GPU
+resources it previously omitted: `gpuSimHandle.destroy()` and
+`WEBGL_lose_context` on the render-path context (browsers cap live WebGL
+contexts at ~16, so leaking one per cycle eventually throws on creation).
+Re-applies the unmerged 2.3.1 fix to the 2.6 engine. Covered by
+`tests/destroy-leak.test.mjs` (`npm run test:destroy-leak`), which installs
+a tracking ResizeObserver and asserts every `observe()` is matched by a
+`disconnect()` across repeated create/destroy cycles; it fails against the
+pre-fix engine.
+
 **Fixed: mask stamps render immediately.** `mask()`/`unmask()` (all entry
 points through `maskRectDisplay`/`unmaskRectDisplay`) set mask cells but
 never marked them render-dirty or woke the render loop, so the amber tint
