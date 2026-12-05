@@ -14709,6 +14709,50 @@ function _ensureTextureNoise(mode) {
     let _perfBusyEma = 4;
     let _perfIdleMs = 0;
     let _autoPerf = false;
+    // v2.6.1 — adaptive steps-per-frame governor. The loop classically
+    // runs TWO simSteps per rAF; on a machine (or a channel count) that
+    // can't carry that, the whole page janks. adaptiveSteps(true) drops
+    // to one step per frame while frames run over budget and returns to
+    // two when there's headroom — water moves at half speed for a
+    // moment instead of the frame stuttering. Unlike autoPerf this
+    // never reallocates or rescales anything (no rebuild hitch, the
+    // painting is untouched); the two governors compose. CPU backend
+    // only — the GPU sim is never the frame's long pole. Thresholds
+    // follow autoPerf's: interval EMA > ~26ms sustained drops to 1,
+    // busy EMA < ~11ms sustained restores 2, with shift cooldowns.
+    let _adaptSteps = false;
+    let _stepsNow = 2;
+    let _stepsEma = 16, _stepsBusyEma = 4, _stepsPrevT = null;
+    let _stepsBad = 0, _stepsGood = 0, _stepsLastShift = 0;
+    function _stepsTick(now) {
+      if (_stepsPrevT != null) {
+        const dt = now - _stepsPrevT;
+        if (dt > 0 && dt < 250) {
+          _stepsEma += (dt - _stepsEma) * 0.08;
+          const busy = _stepsPrevBusy;
+          if (busy >= 0 && busy < 100) _stepsBusyEma += (busy - _stepsBusyEma) * 0.08;
+          if (_stepsNow === 2 && _stepsEma > 26) {
+            if (++_stepsBad >= 12 && now - _stepsLastShift > 1000) {
+              _stepsNow = 1; _stepsBad = 0; _stepsGood = 0; _stepsLastShift = now;
+              _emit("simsteps", { steps: 1 });
+            }
+          } else _stepsBad = 0;
+          if (_stepsNow === 1 && _stepsBusyEma < 11) {
+            if (++_stepsGood >= 30 && now - _stepsLastShift > 2000) {
+              _stepsNow = 2; _stepsBad = 0; _stepsGood = 0; _stepsLastShift = now;
+              _emit("simsteps", { steps: 2 });
+            }
+          } else _stepsGood = 0;
+        }
+      }
+      _stepsPrevT = now;
+    }
+    // Last frame's busy time (loop start → loop end), recorded at the
+    // bottom of the loop so _stepsTick can read a complete frame.
+    let _stepsPrevBusy = -1;
+    // The create() option lives here, after the governor state (the main
+    // options block runs before these declarations).
+    if (options.adaptiveSteps !== undefined) _adaptSteps = !!options.adaptiveSteps;
     let _perfLevelIdx = 0;
     let _perfBaseScale = null;
     let _perfEma = 16, _perfBad = 0, _perfGood = 0, _perfPrevT = null, _perfLastShift = 0;
@@ -14931,9 +14975,12 @@ function _ensureTextureNoise(mode) {
           // a worker or GPU backend slots in behind the same interface).
           // Params are informational for the CPU adapter — simStep reads
           // closure state — but real for future backends.
+          // v2.6.1 — the adaptive-steps governor may halve the classic
+          // two-steps-per-frame while frames run over budget.
           const _stepParams = _buildGpuSimParams();
+          if (_adaptSteps) _stepsTick(_frameBusyStart);
           _simBackend.step(_stepParams);
-          _simBackend.step(_stepParams);
+          if (!_adaptSteps || _stepsNow === 2) _simBackend.step(_stepParams);
         }
       }
       const tAfterSim = perfEnabled ? performance.now() : 0;
@@ -15038,6 +15085,10 @@ function _ensureTextureNoise(mode) {
           try { _frameCbs[_i](_dt, _elapsed, api); } catch (_e) { /* keep loop alive */ }
         }
       }
+
+      // v2.6.1 — record this frame's busy time for the adaptive-steps
+      // governor (it reads a COMPLETE previous frame at the next tick).
+      if (_adaptSteps) _stepsPrevBusy = performance.now() - _frameBusyStart;
 
       rafToken = requestAnimationFrame(loop);
     }
@@ -17378,6 +17429,33 @@ function _ensureTextureNoise(mode) {
       // v1.5 — current governor level name ('full' | 'half' | 'quarter').
       perfLevel() { return _PERF_LEVELS[_perfLevelIdx].name; },
 
+      // v2.6.1 — adaptive steps-per-frame. adaptiveSteps(true) lets the
+      // loop drop from two simSteps per frame to one while frames run
+      // over budget (and climb back with headroom) — water slows for a
+      // moment instead of the page stuttering. Nothing is reallocated or
+      // rescaled, so there is no rebuild hitch and the painting is
+      // untouched; composes with autoPerf. Listen via wc.on('simsteps',
+      // cb) — cb gets { steps: 1 | 2 }. Also a create() option.
+      adaptiveSteps(v) {
+        if (v !== undefined) {
+          const on = !!v;
+          if (!on && _adaptSteps && _stepsNow !== 2) {
+            _stepsNow = 2;
+            _emit("simsteps", { steps: 2 });
+          }
+          if (on && !_adaptSteps) {
+            _stepsEma = 16; _stepsBusyEma = 4; _stepsPrevT = null;
+            _stepsBad = 0; _stepsGood = 0; _stepsLastShift = performance.now();
+            _stepsPrevBusy = -1;
+          }
+          _adaptSteps = on;
+          return api;
+        }
+        return _adaptSteps;
+      },
+      // v2.6.1 — the governor's current step count (2 unless shifted).
+      stepsPerFrame() { return _adaptSteps ? _stepsNow : 2; },
+
       // v1.4 — unified lifecycle events. Returns an unsubscribe function.
       //   wc.on('idle', cb)    — sim settled (cb gets {totalWetness})
       //   wc.on('active', cb)  — sim woke up
@@ -18383,7 +18461,8 @@ function _ensureTextureNoise(mode) {
         "usePointerPressure", "continuousFlow", "cursorPreview",
         "mobile", "mobileDetected", "transparent", "background",
         "rainbowColor", "scale", "canvasScale", "quality",
-        "autoPerf", "perfLevel", "remeasure", "displayRect",
+        "autoPerf", "perfLevel", "adaptiveSteps", "stepsPerFrame",
+        "remeasure", "displayRect",
         "layering", "reactivation", "runs", "scrub", "wetStain",
         "wetDarken", "liftBead", "beading", "beadingLead"],
       debug: ["diagnose", "perf", "perfMetrics", "webgl", "webglAvailable",

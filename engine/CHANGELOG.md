@@ -4,6 +4,19 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**`adaptiveSteps(x)` — drop to one simStep per frame under load.** The
+loop classically runs two simSteps per rAF; on a machine (or a channel
+count) that can't carry that, the page janks. With the governor on
+(`adaptiveSteps(true)`, or the `create()` option), sustained over-budget
+frame intervals (>~26ms) halve the step count and sustained cheap busy
+time (<~11ms) restores it — water moves at half speed for a moment instead
+of the frame stuttering. Unlike `autoPerf` nothing is reallocated or
+rescaled (no rebuild hitch, the painting is untouched), so the two
+governors compose; CPU sim backend only. `stepsPerFrame()` reads the
+current count; `on('simsteps')` reports shifts. Default off. Covered by
+`tests/adaptive-steps.test.mjs` (`npm run test:adaptive`), which drives
+the render loop by hand on a settable clock.
+
 **Perf: channel-activity skip — unpainted channels cost nothing.** A
 12-channel palette used to pay 12-channel prices in every per-cell pass
 even when the painting only ever touched three pigments: each of the ~45
