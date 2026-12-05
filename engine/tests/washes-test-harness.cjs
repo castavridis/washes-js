@@ -1373,15 +1373,41 @@ const RUNS_INJECT = `${INJECT_SIMSTEP}${INJECT_GRID}
       const mix = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; };
       mix(wet); mix(u); mix(v); mix(g[0]); mix(g[1]); mix(g[2]); mix(d[0]); mix(d[1]); mix(d[2]);
       return h >>> 0;
+    },
+    _debug_runs_column(yTop) {
+      // the shape of a run below yTop: the lowest row holding STANDING
+      // water (> 0.12), the mean standing width per row from yTop to that
+      // head, and the damp tongue (rows with only 0.04..0.12 film) below
+      let head = -1;
+      for (let y = GH - 2; y >= yTop; y--) {
+        let any = false;
+        for (let x = 1; x < GW - 1; x++) if (wet[y * GW + x] > 0.12) { any = true; break; }
+        if (any) { head = y; break; }
+      }
+      if (head < 0) return { head, meanWidth: 0, tongue: 0 };
+      let sum = 0, n = 0;
+      for (let y = yTop; y <= head; y++) {
+        let c = 0;
+        for (let x = 1; x < GW - 1; x++) if (wet[y * GW + x] > 0.12) c++;
+        sum += c; n++;
+      }
+      let tongue = 0;
+      for (let y = head + 1; y < GH - 1; y++) {
+        let any = false;
+        for (let x = 1; x < GW - 1; x++) if (wet[y * GW + x] > 0.04) { any = true; break; }
+        if (!any) break;
+        tongue++;
+      }
+      return { head, meanWidth: n > 0 ? sum / n : 0, tongue };
     },`;
 
 function runRuns(libPath) {
   const Washes = loadLibWithHelpers(libPath, RUNS_INJECT);
   console.log('\n=== Runs ===');
   const YELLOW = 1;
-  function make(runs, gravity, evap = 8) {
+  function make(runs, gravity, evap = 8, runFront = 0) {
     const wc = Washes.compat1(
-      Washes.create(makeEl('div'), { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, runs }),
+      Washes.create(makeEl('div'), { size: { width: 360, height: 360 }, pointer: false, canvasScale: 1, runs, runFront }),
       { warn: false });
     wc.evaporation(evap);
     wc.waterLoad(2);
@@ -1543,6 +1569,64 @@ function runRuns(libPath) {
     const steps = dryNaturally(wc, 3000);
     console.log(`  vertical stroke running into the bottom edge: dry after ${steps} steps`);
     check(wc._debug_runs_wetMax() === 0, 'runs: a run pooled at a closed edge still dries');
+  }
+
+  // --- rounded fronts (runFront, v2.6): the knob gates on runs, the pass
+  // stays conserving with the gate + cap split on, and the run carries a
+  // wider standing column (a fed bead, not the starved one-cell wedge).
+  // runFront 0 ≡ v2.4 is proven byte-exact by the equivalence goldens.
+  {
+    const feed = (wc) => {
+      const { GW, GH } = wc._debug_grid();
+      const sx = Math.round(GW / 2), sy = Math.round(GH * 0.18);
+      for (let f = 0; f < 14; f++) { wc.paintAt(sx, sy, 8, YELLOW, 0.9); wc._debug_simStep(10); }
+      wc._debug_simStep(30);
+      return { sx, sy };
+    };
+    // gates on runs: runFront set but runs off ≡ the plain gravity baseline
+    {
+      const a = make(false, 0.02), b = make(false, 0.02, 8, 1);
+      feed(a); feed(b);
+      check(a._debug_runs_hash() === b._debug_runs_hash(), 'runFront: without runs the knob is inert');
+    }
+    // conservation with the contact-line gate + cap split on (measured
+    // mid-feed, while the run is in motion — once it settles the gated
+    // heads pin and a pass legitimately moves little)
+    {
+      const wc = make(true, 0.02, 8, 1);
+      const { GW, GH } = wc._debug_grid();
+      for (let f = 0; f < 6; f++) { wc.paintAt(Math.round(GW / 2), Math.round(GH * 0.18), 8, YELLOW, 0.9); wc._debug_simStep(10); }
+      const s0 = wc._debug_runs_sums();
+      const moved = wc._debug_runs_pass();
+      const s1 = wc._debug_runs_sums();
+      check(moved > 0.5, 'runFront: water still moves');
+      check(Math.abs(s1.w - s0.w) < 1e-6 * s0.w + 1e-4, 'runFront: a pass conserves water');
+      check(Math.abs(s1.p - s0.p) < 1e-6 * s0.p + 1e-4, 'runFront: a pass conserves pigment');
+    }
+    // shape: the standing column below the blob is wider with runFront on
+    {
+      const sh = {};
+      for (const rf of [0, 1]) {
+        const wc = make(true, 0.02, 8, rf);
+        const { sy } = feed(wc);
+        sh[rf] = wc._debug_runs_column(sy + 14);
+      }
+      console.log(`  run below a fed blob: runFront 0 standing width ${sh[0].meanWidth.toFixed(1)} (head row ${sh[0].head}) · runFront 1 width ${sh[1].meanWidth.toFixed(1)} (head row ${sh[1].head})`);
+      check(sh[0].head > 0 && sh[1].head > 0, 'runFront: both scenarios ran downhill');
+      check(sh[1].meanWidth > sh[0].meanWidth + 1, 'runFront: the run carries a wider standing column (a bead, not a starved thread)');
+    }
+    // masks stay waterproof with the cap split
+    {
+      const wc = make(true, 0.02, 8, 1);
+      const { GH } = wc._debug_grid();
+      const y0 = Math.round(GH * 0.18) + 16;
+      wc._debug_runs_maskRow(y0, y0 + 3);
+      feed(wc);
+      dryNaturally(wc);
+      const past = wc._debug_runs_paint(YELLOW, y0 + 8);
+      console.log(`  runFront under a masked strip: paint ${past.toFixed(4)}`);
+      check(past === 0, 'runFront: a mask still stops the runs');
+    }
   }
 }
 

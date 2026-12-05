@@ -89,7 +89,7 @@
     </div>
 
     <div class="grp">
-      <div class="lab">Water — <code class="api">runs(v)</code> · <code class="api">beading(x)</code> · <code class="api">liftBead(x)</code></div>
+      <div class="lab">Water — <code class="api">runs(v)</code> · <code class="api">runFront(x)</code> · <code class="api">beading(x)</code> · <code class="api">liftBead(x)</code></div>
       <div class="row">
         <button class="pill" id="runsPill">runs: off</button>
         <button class="pill on" data-grav="flat">flat</button>
@@ -99,13 +99,15 @@
       </div>
       <input type="range" id="grav" min="0" max="0.05" step="0.005" value="0.015">
       <div class="mini" id="gravReadout">gravityStrength(0.015) — armed when tilted</div>
+      <input type="range" id="runFront" min="0" max="1" step="0.05" value="0">
+      <div class="mini" id="runFrontReadout">runFront(0) — a run's head: starved wedge at 0, rounded bead at 1</div>
       <input type="range" id="bead" min="0" max="1" step="0.05" value="0">
       <div class="mini" id="beadReadout">beading(0)</div>
       <input type="range" id="beadLead" min="0" max="5" step="0.1" value="1.6">
       <div class="mini" id="beadLeadReadout">beadingLead(1.6)</div>
       <input type="range" id="liftBead" min="0" max="1" step="0.05" value="0">
       <div class="mini" id="liftBeadReadout">liftBead(0)</div>
-      <div class="mini">Tilt the sheet and loaded strokes drip (<code class="api">runs</code>); <code class="api">beading</code> pins a droplet's edge so it dries compact; <code class="api">liftBead</code> gathers pigment toward the point where the brush lifts off.</div>
+      <div class="mini">Tilt the sheet and loaded strokes drip (<code class="api">runs</code>); <code class="api">runFront</code> lets a drip's head mound into a rounded bead instead of a starved wedge; <code class="api">beading</code> pins a droplet's edge so it dries compact; <code class="api">liftBead</code> gathers pigment toward the point where the brush lifts off.</div>
     </div>
 
     <div class="grp">
@@ -325,6 +327,13 @@
     $('runsPill').textContent = 'runs: ' + (next ? 'on' : 'off');
     $('runsPill').classList.toggle('on', next);
     status('runs(' + next + ')' + (next && gravDir === 'flat' ? '  // tilt the sheet to see drips' : ''));
+  });
+
+  $('runFront').addEventListener('input', () => {
+    const x = +$('runFront').value;
+    wc.runFront(x);
+    $('runFrontReadout').textContent = 'runFront(' + x + ')' + (x === 0 ? ' — a run’s head: starved wedge at 0, rounded bead at 1' : '');
+    status('runFront(' + x + ')' + (x > 0 && !wc.runs() ? '  // turn runs on to see it' : ''));
   });
 
   // ---- drying + housekeeping ----

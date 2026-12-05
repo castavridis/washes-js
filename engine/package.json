@@ -92,6 +92,7 @@
     "test:api": "node tests/api-surface.test.mjs",
     "test:gpu-sync": "node tests/gpu-sync.test.cjs",
     "test:headless": "node tests/headless-bare.test.mjs",
+    "test:runfront": "node tests/runfront.test.mjs",
     "test:destroy-leak": "node tests/destroy-leak.test.mjs",
     "sync:gpu": "node scripts/sync-gpu.cjs",
     "assemble": "node scripts/assemble.cjs",

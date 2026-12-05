@@ -30,6 +30,29 @@ only appeared on the next unrelated repaint. Both now mark the touched
 region dirty and wake the canvas; rendered values are unchanged (goldens
 bit-exact).
 
+**`runFront(x)` — rounded run fronts.** With `runs` on, the advancing front
+of a drip read as a growing wedge: a head streams `RUN_BEAD_SPEED` (95%) of
+its free water into ONE cell a pass — nearly twice what the channel behind
+feeds it (`RUN_STREAM`, 50%) — so the tip is permanently starved, the
+driest, narrowest point of the run, a one-cell apex widening behind. A real
+running bead is the opposite: the contact line advances slower than the
+body feeds it, and water mounds into a bulb at the front. `runFront(x)`
+(0..1, default 0 = byte-exact v2.4 runs, pinned by the equivalence
+goldens) shapes the DRY-PAPER contact line three ways, each scaled
+continuously by x: the head's tip speed slows toward `RUN_FRONT_TIP`, the
+head pins until it holds `RUN_FRONT_GATE` of free water (the stream fills
+a bulb behind the waiting contact line before it advances), and its push
+lands as a cap — the picked receiver plus its two flanking octants at
+`RUN_FRONT_SIDE` each — so the front is a rounded 3-cell arc, not a point.
+Wet-into-wet flow (channels, beads inside a channel) is untouched. Mass-
+conserving, mask-respecting, inert without `runs`; the cap split follows
+every receiver rule of the main push (room, masks, no off-sheet flank
+drain). Measured in the harness `runs` pattern: the standing column below
+a fed blob widens from 1.2 to 5.1 cells at `runFront(1)`. Also a
+`create()` option and a preset/state field. Covered by
+`tests/runfront.test.mjs` (`npm run test:runfront`) and the harness
+pattern's four new checks.
+
 **`wetDarken(x)` — wet paper renders darker until it dries.** A render-only
 knob (0..1, default 0 = off, bit-exact with previous output): wet cells
 darken in proportion to their wetness — the way real paper darkens where it

@@ -93,6 +93,7 @@ export function createSimCore(env) {
     VEL_CLAMP = s.VEL_CLAMP; PIGMENTS = s.PIGMENTS;
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
     _runs = !!s.runs;
+    _runFront = +s.runFront || 0;
     _beading = +s.beading || 0;
     _beadLead = s.beadingLead === undefined ? 1.6 : +s.beadingLead || 0;
     if (_glaze) _refreshGlazeParams(s.reactivation, s.scrub, s.wetStain);
@@ -267,6 +268,22 @@ export function createSimCore(env) {
   //                up to RUN_SUBSTEPS_MAX: drips run in seconds while
   //                washes dry in minutes, and an explicit pass moves water
   //                at most one cell.
+  //   Round fronts v2.6 — opt-in runFront(x), 0..1. At 0 (default, the
+  //                exact v2.4 behavior) a head streams RUN_BEAD_SPEED of
+  //                its free water into ONE cell a pass — faster than the
+  //                channel feeds it (RUN_STREAM), so the tip is always
+  //                starved: the driest, narrowest point of the run, a
+  //                growing wedge. A real running bead is the opposite:
+  //                the contact line advances SLOWER than the body feeds
+  //                it, so water mounds into a bulb at the front. With x
+  //                on, a head or released bead advancing onto DRY paper
+  //                (a) slows toward RUN_FRONT_TIP (lerped by x), letting
+  //                the mound build, and (b) blunts: its push splits into
+  //                a cap — the picked receiver plus its two flanking
+  //                octant neighbours, RUN_FRONT_SIDE·x each — so the
+  //                front lands as a rounded 3-cell arc, not a point.
+  //                Wet-into-wet flow (channels, beads inside a channel)
+  //                is untouched: only the dry-paper contact line rounds.
   // Stateless — derived from the wet field every pass, so save/load stays
   // exact. Mass-conserving (water and pigment) except where an OPEN edge in
   // the flow direction lets a run drain off the sheet. Masks are
@@ -292,7 +309,11 @@ export function createSimCore(env) {
   const RUN_CARRY = 0.5;
   const RUN_SUBSTEP_PER = 0.006;
   const RUN_SUBSTEPS_MAX = 5;
+  const RUN_FRONT_TIP = 0.3; // dry-tip speed at runFront(1) (from RUN_BEAD_SPEED at 0)
+  const RUN_FRONT_SIDE = 0.2; // share of a rounded front's push to each flank
+  const RUN_FRONT_GATE = 0.25; // free water a head needs to advance onto dry paper at runFront(1)
   let _runs = false;
+  let _runFront = 0; // runFront(x) — see the 'Round fronts' note above
   let _runMoved = 0; // water moved by the last runWater() call (diagnostic)
   const RUN_FILM = RUN_HOLD - RUN_PAPER_K; // below this a cell is dry paper
 
@@ -2766,7 +2787,7 @@ export function createSimCore(env) {
     // neighbours, a front at 30° could only advance in two-across-one-down
     // stairs, and a ring's rim faceted into an octagon.
     const _D8X = [1, 1, 0, -1, -1, -1, 0, 1], _D8Y = [0, 1, 1, 1, 0, -1, -1, -1];
-    let _r8ax = 1, _r8ay = 0, _r8bx = 1, _r8by = 0, _r8wa = 1, _r8wb = 0;
+    let _r8ax = 1, _r8ay = 0, _r8bx = 1, _r8by = 0, _r8wa = 1, _r8wb = 0, _r8k = 0;
     function _run8(dx, dy) {
       // octant k: the direction lies in [k·45°, (k+1)·45°), y down
       const adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
@@ -2785,7 +2806,7 @@ export function createSimCore(env) {
       let wb = ca === cb ? 0 : ca / (ca - cb);
       if (!(wb > 1e-9)) wb = 0; else if (wb > 1 - 1e-9) wb = 1;
       _r8ax = ax; _r8ay = ay; _r8bx = bx; _r8by = by;
-      _r8wa = 1 - wb; _r8wb = wb;
+      _r8wa = 1 - wb; _r8wb = wb; _r8k = k;
     }
 
     // A drip's head picks between its two downhill cells so the drip stays
@@ -2935,6 +2956,9 @@ export function createSimCore(env) {
       }
       let speed = RUN_SPEED_BASE + _gravityStrength * RUN_SPEED_GAIN;
       if (speed > RUN_SPEED_MAX) speed = RUN_SPEED_MAX;
+      // runFront: the dry-paper tip slows toward RUN_FRONT_TIP — below the
+      // channel's RUN_STREAM feed — so water mounds into a bulb at the head
+      const tipSpeed = RUN_BEAD_SPEED - _runFront * (RUN_BEAD_SPEED - RUN_FRONT_TIP);
       const sc = s_scale > 0 ? s_scale : 1;
       let R = Math.round(RUN_GATHER / sc);
       if (R < 2) R = 2;
@@ -2993,7 +3017,7 @@ export function createSimCore(env) {
           }
           // donor-cell split between the two downhill neighbours of eight
           if (radial) _run8(dx, dy);
-          const ax8 = _r8ax, ay8 = _r8ay, bx8 = _r8bx, by8 = _r8by, wa8 = _r8wa, wb8 = _r8wb;
+          const ax8 = _r8ax, ay8 = _r8ay, bx8 = _r8bx, by8 = _r8by, wa8 = _r8wa, wb8 = _r8wb, k8 = _r8k;
           let free = (w - hold) * speed;
           let one = false; // a head or a released bead: one receiver
 
@@ -3030,14 +3054,18 @@ export function createSimCore(env) {
             }
             if (narrow) {
               // only a few cells wide along the edge: a drip's head (or a
-              // lone bead) — it keeps running while it has a little to spare
-              if (w - hold < RUN_BEAD_TIP) continue;
+              // lone bead) — it keeps running while it has a little to
+              // spare. With runFront on, a head facing DRY paper pins
+              // until it holds RUN_FRONT_GATE·x of free water (the 'Round
+              // fronts' note): the contact line waits while the stream
+              // fills a bulb behind it, then advances as a bead.
+              if (w - hold < RUN_BEAD_TIP + (wd <= RUN_FILM ? _runFront * RUN_FRONT_GATE : 0)) continue;
               // the tip (dry paper below) runs on fast; a bead INSIDE the
               // channel (wet, if drier, below) passes on half its water a
               // pass — moving nearly all of it one cell a pass shifted a
               // bead / gap / bead pattern down the drip intact, and its
               // pigment read as light lines across the run until it spread
-              free = (w - hold) * (wd <= RUN_FILM ? RUN_BEAD_SPEED : RUN_STREAM);
+              free = (w - hold) * (wd <= RUN_FILM ? tipSpeed : RUN_STREAM);
               one = true;
             } else if (w <= RUN_BODY) {
               continue; // a thin edge just holds
@@ -3057,7 +3085,7 @@ export function createSimCore(env) {
               }
               if (best === c) {
                 if (S[c] * sc * sc < RUN_BEAD_VOL || w - hold < RUN_BEAD) continue;
-                free = (w - hold) * RUN_BEAD_SPEED; // released
+                free = (w - hold) * tipSpeed; // released
                 one = true;
               } else {
                 // one step along the edge toward the peak, into standing
@@ -3118,6 +3146,38 @@ export function createSimCore(env) {
             } else if (!wall) {
               const dryA = wt[(y + ay8) * GW + x + ax8] <= RUN_FILM, dryB = wt[(y + by8) * GW + x + bx8] <= RUN_FILM;
               if (dryA && !dryB) { wA = 0; wB = 1; } else if (dryB && !dryA) { wA = 1; wB = 0; }
+            }
+          }
+          // Rounded front (runFront, the 'Round fronts' note): a head or a
+          // released bead advancing onto DRY paper lands as a cap — the two
+          // octants flanking the picked receiver each take RUN_FRONT_SIDE·x
+          // of the push first, the receiver the rest below. Wet-into-wet
+          // flow keeps the single path.
+          if (one && _runFront > 0) {
+            const rk = wA > 0 ? k8 : (k8 + 1) & 7;
+            const nx0 = x + _D8X[rk], ny0 = y + _D8Y[rk];
+            if (nx0 >= 1 && nx0 <= GW - 2 && ny0 >= 1 && ny0 <= GH - 2 &&
+                wt[ny0 * GW + nx0] <= RUN_FILM) {
+              const side = free * RUN_FRONT_SIDE * _runFront;
+              for (let q = -1; q <= 1; q += 2) {
+                const fk = (rk + q + 8) & 7;
+                const cx2 = x + _D8X[fk], cy2 = y + _D8Y[fk];
+                if (cx2 < 1 || cx2 > GW - 2 || cy2 < 1 || cy2 > GH - 2) continue;
+                const fj = cy2 * GW + cx2;
+                if (maskActive && mask[fj] > MASK_THRESHOLD) continue;
+                if (wt[fj] > w) continue; // never into wetter water
+                let amt = side;
+                const room = RUN_WET_MAX - wet[fj];
+                if (amt > room) amt = room;
+                if (!(amt > 0)) continue;
+                _runMove(i, fj, amt, w);
+                moved += amt;
+                free -= amt;
+                if (cx2 < rMinX) rMinX = cx2;
+                if (cx2 > rMaxX) rMaxX = cx2;
+                if (cy2 < rMinY) rMinY = cy2;
+                if (cy2 > rMaxY) rMaxY = cy2;
+              }
             }
           }
           for (let q = 0; q < 2; q++) {
