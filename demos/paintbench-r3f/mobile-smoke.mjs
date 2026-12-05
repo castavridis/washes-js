@@ -84,6 +84,36 @@ async function checkLab(file, stageSel) {
 }
 
 await checkLab('playground-v2.html', '#stage');
+// the phone-first pocket lab: 12-channel palette boots, swatch taps arm channels
+{
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(`${base}/demos/mobile.html`, { waitUntil: 'load' });
+  await page.waitForTimeout(900);
+  console.log('mobile.html:');
+  ok(await page.evaluate(`document.querySelectorAll('#swatches .sw').length`) === 13,
+    '12 library cakes + water in the strip');
+  await page.evaluate(`document.querySelectorAll('#swatches .sw')[3].click()`);
+  const sw = await page.evaluate(`document.getElementById('status').textContent`);
+  ok(/pigment: 3/.test(sw), `swatch tap echoed: "${sw.trim().slice(0, 50)}"`);
+  await page.evaluate(touchStroke('#stage'));
+  await page.waitForTimeout(150);
+  const st = await page.evaluate(`document.getElementById('status').textContent`);
+  ok(/stroke\(/.test(st) && /press/.test(st), `pressure stroke echoed: "${st.trim().slice(0, 55)}"`);
+  const dep = await page.evaluate(`(() => {
+    const s = window.__pocket.sample(0.42, 0.42);
+    return { ch: window.__pocket.channels(), got: s.channels.some((v) => v > 0.001) };
+  })()`);
+  ok(dep.ch === 12 && dep.got, `paint landed in the 12-channel palette (channels() → ${dep.ch})`);
+  const before = st;
+  await page.evaluate(palmTap('#stage'));
+  await page.waitForTimeout(150);
+  ok(await page.evaluate(`document.getElementById('status').textContent`) === before,
+    'palm-width contact did not paint');
+  ok(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs[0] : ''));
+  await page.close();
+}
 await checkLab('pigment-library.html', '#stage');
 await checkLab('glaze.html', '#stageMixed');
 
