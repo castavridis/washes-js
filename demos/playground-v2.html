@@ -36,7 +36,14 @@
     border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
   #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
     min-height:36px; word-break:break-word; white-space:pre-wrap; }
-  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #main{ order:-1; } /* canvas first on a phone; controls scroll below */ }
+  /* coarse pointers: everything tappable grows to a comfortable target */
+  @media (pointer:coarse){
+    button.pill,.pill{ padding:11px 15px; font-size:14px; }
+    .chip{ width:40px; height:40px; border-radius:8px; }
+    input[type=range]{ min-height:32px; }
+  }
 </style>
 </head>
 <body>
@@ -88,6 +95,7 @@
         <button class="pill on" data-grav="flat">flat</button>
         <button class="pill" data-grav="down">down</button>
         <button class="pill" data-grav="radial">radial</button>
+        <button class="pill" id="tiltPill">🧭 gyro: off</button>
       </div>
       <input type="range" id="grav" min="0" max="0.05" step="0.005" value="0.015">
       <div class="mini" id="gravReadout">gravityStrength(0.015) — armed when tilted</div>
@@ -135,6 +143,7 @@
 </div>
 
 <script src="../engine/dist/washes.standalone.js"></script>
+<script src="./mobile-paint.js"></script>
 
 <script>
 (function () {
@@ -143,9 +152,11 @@
   const status = (m) => { $('status').textContent = m; };
   const PAPER = '#fdf3ee';
 
-  // v2.6.1 — adaptiveSteps: at 12 channels the CPU carries the sim; over
+  // qualityHint: 'auto-mobile' — coarse-pointer devices start at SCALE 2.5
+  // (the v0.89 one-shot hint); an explicit ?scale= still wins.
+  // adaptiveSteps (v2.6.1): at 12 channels the CPU carries the sim; over
   // budget the governor halves the step rate instead of janking the page.
-  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, adaptiveSteps: true });
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, qualityHint: 'auto-mobile', adaptiveSteps: true });
   wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03).evaporation(12);
   wc.dry(); // a fresh sheet starts damp; runs/beading want a dry start
 
@@ -269,6 +280,47 @@
       applyGravity();
     }));
   $('grav').addEventListener('input', applyGravity);
+
+  // ---- gyroscope gravity: the phone's physical tilt IS the sheet's tilt.
+  // The strength slider stays the knob — it sets the pull at full vertical,
+  // and the live tilt magnitude (sin of the tilt-from-flat) scales it.
+  let tilt = null, tiltEchoAt = 0;
+  $('tiltPill').addEventListener('click', () => {
+    if (tilt) {
+      tilt.stop(); tilt = null;
+      $('tiltPill').textContent = '🧭 gyro: off';
+      $('tiltPill').classList.remove('on');
+      applyGravity(); // back to the direction pills + slider
+      return;
+    }
+    const t = WashesMobile.tiltGravity((g) => {
+      const s = +$('grav').value * g.mag;
+      if (g.mag < 0.04) {
+        wc.gravityStrength(0);
+      } else {
+        wc.edgeMode('closed-gravity')
+          .gravityDirection({ x: g.x / g.mag, y: g.y / g.mag })
+          .gravityStrength(s);
+      }
+      const now = performance.now();
+      if (now - tiltEchoAt > 400) {
+        tiltEchoAt = now;
+        $('gravReadout').textContent = g.mag < 0.04
+          ? 'gyro: flat — gravityStrength(0)'
+          : 'gyro → gravityDirection({x:' + (g.x / g.mag).toFixed(2) + ', y:' + (g.y / g.mag).toFixed(2) +
+            '}).gravityStrength(' + s.toFixed(3) + ')';
+      }
+    });
+    if (!t.supported()) { status('// no gyroscope here — DeviceOrientationEvent unavailable'); return; }
+    t.start().then((ok) => {
+      if (!ok) { status('// gyroscope permission declined'); return; }
+      tilt = t;
+      $('tiltPill').textContent = '🧭 gyro: on';
+      $('tiltPill').classList.add('on');
+      status('gyro on — tilt the phone: gravityDirection({x, y}) follows the device, strength = slider × tilt');
+    });
+  });
+
   $('runsPill').addEventListener('click', () => {
     const next = !wc.runs();
     wc.runs(next);
@@ -299,28 +351,24 @@
       (saved.format === 'washes-state@3' ? ', channels() → ' + wc.channels() : ''));
   });
 
-  // ---- pointer strokes ----
+  // ---- pointer strokes — mobile-paint.js: first-touch-wins, palm filter,
+  // pressure (pen pressure / iOS force / Android contact width) ----
   const host = $('stage');
-  let drag = false;
-  const locate = (e) => {
-    const r = host.getBoundingClientRect();
-    return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+  const dab = (p) => {
+    const m = WashesMobile.pressMod(p.press);
+    wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6 * m.strength, nradius: wc.brushSize() * m.radius });
   };
-  const dab = (p) => wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
-  host.addEventListener('pointerdown', (e) => {
-    drag = true;
-    if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
-    wc.penUp();
-    const p = locate(e);
-    dab(p);
-    status('stroke(' + p.nx.toFixed(2) + ', ' + p.ny.toFixed(2) + ', { pigment: ' +
-      (typeof pig === 'number' ? pig : "'" + pig + "'") + ' })');
+  WashesMobile.paintPointer(host, {
+    down(p) {
+      wc.penUp();
+      dab(p);
+      status('stroke(' + p.nx.toFixed(2) + ', ' + p.ny.toFixed(2) + ', { pigment: ' +
+        (typeof pig === 'number' ? pig : "'" + pig + "'") + ' })' +
+        (p.press !== WashesMobile.FALLBACK_PRESS ? '  // press ' + p.press.toFixed(2) : ''));
+    },
+    move(p) { dab(p); },
+    up() { wc.penUp(); },
   });
-  host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e)); });
-  const end = () => { if (drag) wc.penUp(); drag = false; };
-  host.addEventListener('pointerup', end);
-  host.addEventListener('pointerleave', end);
-  host.addEventListener('pointercancel', end);
 
   drawBrushes();
   status('ready — ' + lib.length + ' library pigments · channels() → ' + wc.channels() +

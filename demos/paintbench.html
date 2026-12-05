@@ -94,6 +94,23 @@
     #brand .subline{ display:none; }
     #drawer{ width:min(330px, 88vw); }
   }
+  /* phones: the top bar wraps — brand + pills on the first row, the easel
+     slider stretches across a second; the console shrinks to a strip */
+  @media (max-width:700px){
+    #hudTop{ flex-wrap:wrap; gap:8px; padding:10px; }
+    #brand{ padding:6px 10px; } #brand h1{ font-size:12px; }
+    #viewbar{ flex-wrap:wrap; justify-content:flex-end; }
+    #easelChip{ order:3; flex:1 1 100%; padding:6px 10px; }
+    #easelChip input[type=range]{ flex:1 1 auto; width:auto; }
+    #hudBottom{ flex-wrap:wrap; padding:8px 10px 10px; gap:8px; }
+    #status{ flex:1 1 100%; order:3; min-height:30px; max-height:44px;
+      font-size:11px; padding:7px 10px; }
+  }
+  /* coarse pointers: pills stay comfortably tappable */
+  @media (pointer:coarse){
+    button.pill,.pill{ padding:9px 13px; }
+    input[type=range]{ min-height:32px; }
+  }
 </style>
 </head>
 <body>
@@ -114,6 +131,7 @@
       <button class="pill view on" id="viewPainter">Painter</button>
       <button class="pill view" id="viewTop">Overhead</button>
       <button class="pill view" id="viewLow">Low angle</button>
+      <button class="pill" id="tiltToggle">🧭 Tilt</button>
       <button class="pill" id="cakesToggle">🎨 Cakes</button>
       <button class="pill" id="kitToggle">☰ Kit</button>
     </div>
@@ -126,7 +144,7 @@
 
     <div class="grp">
       <div class="lab">Camera</div>
-      <div class="mini">Left button paints. <b>Right-drag orbits</b>, <b>wheel zooms</b>, middle-drag pans; on touch, two fingers orbit and pinch-zoom. The view pills up top fly the camera to presets. The golden-hour grade (bloom + vignette) can be switched off on weak machines with <code class="api">?fx=off</code> in the URL — and <code class="api">?lite=1</code> strips the whole salon (set, shadows, IBL, toys) so the frame budget goes to the watercolor simulation itself.</div>
+      <div class="mini">Left button paints. <b>Right-drag orbits</b>, <b>wheel zooms</b>, middle-drag pans; on touch, two fingers orbit and pinch-zoom. The view pills up top fly the camera to presets. The golden-hour grade (bloom + vignette) can be switched off on weak machines with <code class="api">?fx=off</code> in the URL — and <code class="api">?lite=1</code> strips the whole salon (set, shadows, IBL, toys) so the frame budget goes to the watercolor simulation itself. Phones and tablets start in lite automatically — <code class="api">?lite=0</code> invites the salon back. On touch, press harder to load the stroke: real force where the screen reports it, the flattening fingertip where it doesn't.</div>
     </div>
 
     <div class="grp">

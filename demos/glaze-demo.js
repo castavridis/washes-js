@@ -34,6 +34,7 @@
   // on sheets narrower than its 1080 px reference).
   const make = (host, layering) => window.Washes.create($(host), {
     layering, seed: 7, pointer: false, gpu: false, canvasScale: 1, runs: RUNS,
+    qualityHint: 'auto-mobile', // two sims per page — coarse pointers start at SCALE 2.5
   });
   const mixed = make('stageMixed', 'mixed');
   const glaze = make('stageGlaze', 'glaze');
@@ -57,30 +58,25 @@
 
   let pig = 'yellow', drag = false, busy = false;
 
-  // ---- mirrored pointer strokes: one gesture paints both sheets ----
-  function locate(e, host) {
-    const r = host.getBoundingClientRect();
-    return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
-  }
+  // ---- mirrored pointer strokes: one gesture paints both sheets.
+  // mobile-paint.js: first-touch-wins, palm filter, pressure. ----
   function dab(p) {
-    for (const wc of both) wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
+    const m = WashesMobile.pressMod(p.press);
+    for (const wc of both) wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6 * m.strength, nradius: wc.brushSize() * m.radius });
   }
   for (const id of ['stageMixed', 'stageGlaze']) {
     const host = $(id);
-    host.addEventListener('pointerdown', (e) => {
-      if (busy) return;
-      drag = true;
-      if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
-      for (const wc of both) wc.penUp();
-      const p = locate(e, host);
-      dab(p);
-      status(`stroke(${p.nx.toFixed(2)}, ${p.ny.toFixed(2)}, { pigment: '${pig}' }) → both sheets`);
+    WashesMobile.paintPointer(host, {
+      accept: () => !busy && !drag, // one stage at a time, and not mid-demo
+      down(p) {
+        drag = true;
+        for (const wc of both) wc.penUp();
+        dab(p);
+        status(`stroke(${p.nx.toFixed(2)}, ${p.ny.toFixed(2)}, { pigment: '${pig}' }) → both sheets`);
+      },
+      move(p) { dab(p); },
+      up() { if (drag) for (const wc of both) wc.penUp(); drag = false; },
     });
-    host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e, host)); });
-    const end = () => { if (drag) for (const wc of both) wc.penUp(); drag = false; };
-    host.addEventListener('pointerup', end);
-    host.addEventListener('pointerleave', end);
-    host.addEventListener('pointercancel', end);
   }
 
   // ---- read-outs: where the band's yellow sits after each glaze ----
