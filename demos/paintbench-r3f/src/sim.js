@@ -42,6 +42,7 @@ export function createSim(hostEl, statusFn) {
   // ---- engine -------------------------------------------------------------
   const wc = window.Washes.create(hostEl, {
     gpu: false, pointer: false, layering: 'glaze', canvasScale: 1, seed: 7,
+    qualityHint: 'auto-mobile', // coarse-pointer devices start at SCALE 2.5
   });
   function setupSheet() {
     wc.paperColor('#fdf3ee').brushSize(BRUSHES[activeBrush].size).evaporation(10);

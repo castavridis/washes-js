@@ -45,7 +45,12 @@
     border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
   #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
     min-height:18px; word-break:break-word; }
-  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #main{ order:-1; } /* canvas + library first on a phone; controls scroll below */ }
+  /* coarse pointers: everything tappable grows to a comfortable target */
+  @media (pointer:coarse){
+    button.pill,.pill{ padding:11px 15px; font-size:14px; }
+  }
 </style>
 </head>
 <body>
@@ -112,6 +117,7 @@
 </div>
 
 <script src="../engine/dist/washes.standalone.js"></script>
+<script src="./mobile-paint.js"></script>
 
 <script>
 (function () {
@@ -122,7 +128,8 @@
 
   // canvasScale: 1 — brush radii mean exactly the fraction of the side the
   // controls say, at any sheet size.
-  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1 });
+  // qualityHint: 'auto-mobile' — coarse-pointer devices start at SCALE 2.5.
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, qualityHint: 'auto-mobile' });
   wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03).evaporation(12);
 
   const lib = wc.pigmentLibrary();   // the page hardcodes zero pigment values
@@ -257,28 +264,24 @@
     status("paperColor('" + c + "')");
   });
 
-  // ---- pointer strokes ----
+  // ---- pointer strokes — mobile-paint.js: first-touch-wins, palm filter,
+  // pressure (pen pressure / iOS force / Android contact width) ----
   const host = $('stage');
-  let drag = false;
-  const locate = (e) => {
-    const r = host.getBoundingClientRect();
-    return { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+  const dab = (p) => {
+    const m = WashesMobile.pressMod(p.press);
+    wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6 * m.strength, nradius: wc.brushSize() * m.radius });
   };
-  const dab = (p) => wc.stroke(p.nx, p.ny, { pigment: pig, strength: 0.6, nradius: wc.brushSize() });
-  host.addEventListener('pointerdown', (e) => {
-    drag = true;
-    if (host.setPointerCapture) try { host.setPointerCapture(e.pointerId); } catch (_) {}
-    wc.penUp();
-    const p = locate(e);
-    dab(p);
-    status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: " +
-      (pig === 'water' ? "'water'" : pig) + " })");
+  WashesMobile.paintPointer(host, {
+    down(p) {
+      wc.penUp();
+      dab(p);
+      status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: " +
+        (pig === 'water' ? "'water'" : pig) + " })" +
+        (p.press !== WashesMobile.FALLBACK_PRESS ? '  // press ' + p.press.toFixed(2) : ''));
+    },
+    move(p) { dab(p); },
+    up() { wc.penUp(); },
   });
-  host.addEventListener('pointermove', (e) => { if (drag) dab(locate(e)); });
-  const end = () => { if (drag) wc.penUp(); drag = false; };
-  host.addEventListener('pointerup', end);
-  host.addEventListener('pointerleave', end);
-  host.addEventListener('pointercancel', end);
 
   drawBrushes();
   drawSlots();
