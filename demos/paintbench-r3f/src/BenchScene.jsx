@@ -21,6 +21,13 @@ import {
   RococoStudio, TableLegs, makeWoodTexture, makeParquetTexture,
   useCandlestickGeo, GOLD,
 } from './decor.jsx';
+import WashesMobile from '../../mobile-paint.js';
+
+// Coarse-pointer devices have no hover: the affordance glows that invite the
+// pointer (pitcher, dip rim, drawer knob, masking kit, brush rack) idle at a
+// faint pulse instead of waiting for a hover that will never come.
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const idleGlow = (t, amp = 0.1) => (COARSE ? amp + 0.5 * amp * Math.sin(t) : 0);
 
 // ---- bench layout, world units (roughly cm) -------------------------------
 export const L = {
@@ -316,7 +323,9 @@ function Pitcher({ sim, phys, targets, hover }) {
       phys.indPitcher = sim.glass.spilled && m.visible ? m.material.opacity : 0; // smoke readout
     }
     if (porcMat.current) {
-      porcMat.current.emissiveIntensity = hovered ? 0.22 + 0.08 * Math.sin(performance.now() / 220) : 0;
+      porcMat.current.emissiveIntensity = hovered
+        ? 0.22 + 0.08 * Math.sin(performance.now() / 220)
+        : idleGlow(performance.now() / 320, 0.07);
     }
     // the pour: a scripted kinematic flight — out, tip and stream, and home
     const b = phys.propBodies.pitcher?.body.current;
@@ -597,7 +606,7 @@ function Glass({ sim, targets, phys, hover }) {
     // dip indicators: the rim breathes when the goblet is dippable under the
     // pointer, and rim + waterline glow steadily while a dip is in progress
     const tNow = performance.now() / 1000;
-    const canDip = hover.visible && hover.zone === 'glass' && !spilled && phys.glassUpY > 0.85;
+    const canDip = (COARSE || (hover.visible && hover.zone === 'glass')) && !spilled && phys.glassUpY > 0.85;
     const dipNow = sim.dip.active || (hover.down && hover.dipIntent && hover.zone === 'glass' && !spilled);
     if (rimInd.current) {
       const m = rimInd.current;
@@ -941,7 +950,9 @@ function CakeDrawer3D({ sim, targets, phys, hover }) {
     // knob acknowledges the pointer
     if (knobMat.current) {
       const hovered = hover.visible && hover.zone === 'drawerknob';
-      knobMat.current.emissiveIntensity = hovered ? 0.3 + 0.1 * Math.sin(tNow / 200) : 0;
+      knobMat.current.emissiveIntensity = hovered
+        ? 0.3 + 0.1 * Math.sin(tNow / 200)
+        : idleGlow(tNow / 320, 0.1);
     }
     // minis: live colors; in-tray cakes sit ghosted; the flying one hides
     for (let i = 0; i < cells.length; i++) {
@@ -1070,8 +1081,8 @@ function MaskKit({ sim, targets, hover }) {
     const tNow = performance.now();
     const tl = sim.activeTool();
     const hv = (id) => hover.visible && hover.zone === 'toolpick' && hover.toolId === id;
-    if (jarMat.current) jarMat.current.emissiveIntensity = hv('mask') ? 0.35 + 0.12 * Math.sin(tNow / 200) : 0;
-    if (erMat.current) erMat.current.emissiveIntensity = hv('erase') ? 0.35 + 0.12 * Math.sin(tNow / 200) : 0;
+    if (jarMat.current) jarMat.current.emissiveIntensity = hv('mask') ? 0.35 + 0.12 * Math.sin(tNow / 200) : idleGlow(tNow / 320, 0.08);
+    if (erMat.current) erMat.current.emissiveIntensity = hv('erase') ? 0.35 + 0.12 * Math.sin(tNow / 200) : idleGlow(tNow / 320, 0.08);
     if (ringM.current) {
       ringM.current.visible = tl !== 'brush';
       ringM.current.position.set(tl === 'mask' ? -4.6 : -5.9, 0.03, 7.0);
@@ -1144,7 +1155,9 @@ function BrushRack({ sim, targets, hover }) {
       const m = mats.current[i];
       if (m) {
         const hovered = hover.visible && hover.zone === 'brushpick' && hover.brushId === i;
-        m.emissiveIntensity = hovered ? 0.3 + 0.1 * Math.sin(performance.now() / 200) : 0;
+        m.emissiveIntensity = hovered
+          ? 0.3 + 0.1 * Math.sin(performance.now() / 200)
+          : idleGlow(performance.now() / 320, 0.07);
       }
     }
   });
@@ -1595,11 +1608,21 @@ function PointerRig({ sim, targets, hover, phys }) {
       hover.brushId = c.brushId;
       hover.toolId = c.toolId;
       sim.hoverPig = c.pig || null;
-      sim.brush.press = (e.pointerType === 'pen' && e.pressure > 0) ? e.pressure : 0.7;
+      // pen pressure as reported; real touch force (iOS) or contact width
+      // (Android) where the device gives one; the familiar 0.7 for a mouse
+      sim.brush.press = WashesMobile.pressureFromEvent(e);
     }
 
     function onDown(e) {
       if (e.button !== 0) return; // other buttons belong to the camera rig
+      if (WashesMobile.isPalm(e)) return; // palm-width contacts never paint
+      if (flow.ptrId != null) {
+        // a second finger while painting: end the stroke cleanly and leave
+        // the whole gesture to OrbitControls' two-finger orbit/pinch
+        if (e.pointerType === 'touch') onUp(null);
+        return;
+      }
+      flow.ptrId = e.pointerId;
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       const c = classify(e);
@@ -1656,6 +1679,7 @@ function PointerRig({ sim, targets, hover, phys }) {
     }
 
     function onMove(e) {
+      if (flow.ptrId != null && e.pointerId !== flow.ptrId) return; // palms don't steer
       const c = classify(e);
       updateHover(e, c);
       if (!hover.down) { sim.brush.zone = c.zone; return; }
@@ -1679,6 +1703,8 @@ function PointerRig({ sim, targets, hover, phys }) {
 
     function onUp(e) {
       if (e && e.type === 'pointerup' && e.button !== 0) return;
+      if (e && flow.ptrId != null && e.pointerId !== flow.ptrId) return;
+      flow.ptrId = null;
       if (!hover.down) return;
       hover.down = false; sim.brush.down = false;
       hover.dipIntent = false;
@@ -1765,7 +1791,7 @@ export function BenchScene({ sim, fx = true, lite = false }) {
   return (
     <Canvas
       shadows={!lite}
-      dpr={lite ? 1 : [1, 2]}
+      dpr={lite ? 1 : COARSE ? [1, 1.5] : [1, 2]}
       camera={{ position: [0, 15, 18], fov: 42 }}
       gl={{ antialias: !lite, alpha: false }}
     >

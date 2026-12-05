@@ -693,6 +693,13 @@ function Sheet({ wc, wcB, theme }) {
   });
 
   // --- painting via raycast UV (each face strokes its own sim)
+  // mobile-paint.js (window.WashesMobile): palm-width contacts never paint,
+  // and press comes from pen pressure / iOS force / Android contact width.
+  const WM = (typeof window !== 'undefined' && window.WashesMobile) || null;
+  const pressOf = (e) => {
+    const ne = e.nativeEvent || e;
+    return WM ? WM.pressureFromEvent(ne, 0.5) : (e.pressure || 0.5);
+  };
   const makeHandlers = (sim) => {
     const paintUV = (uvHit, pressure) => {
       if (!uvHit) return;
@@ -712,17 +719,19 @@ function Sheet({ wc, wcB, theme }) {
     return {
       onPointerDown: (e) => {
         e.stopPropagation();
+        if (live.painting) return; // first touch wins
+        if (WM && WM.isPalm(e.nativeEvent || e)) return; // palms never paint
         if (live.controls) live.controls.enabled = false; // brush wins over orbit
         live.lastUser = performance.now();
         live.painting = true;
         try { sim.penUp(); } catch (err) {}
-        paintUV(e.uv, e.pressure);
+        paintUV(e.uv, pressOf(e));
         if (e.target && e.target.setPointerCapture) { try { e.target.setPointerCapture(e.pointerId); } catch (err) {} }
       },
       onPointerMove: (e) => {
         if (!live.painting) return;
         live.lastUser = performance.now();
-        paintUV(e.uv, e.pressure);
+        paintUV(e.uv, pressOf(e));
       },
       onPointerUp: onUp,
       onPointerOver: () => { document.body.style.cursor = 'crosshair'; },

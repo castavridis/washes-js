@@ -5,6 +5,35 @@ Goal: the v2 demos — paintbench, the lab pages, the hero — work well on phon
 and tablets: touch paints correctly, palms don't, the UI fits, and the frame
 budget survives.*
 
+**STATUS — implemented on this branch, same day.** P1 and P2 landed as
+planned (deviation: the status console shrinks on phones but has no
+tap-to-expand — it is deliberately `pointer-events: none` so the cake drawer
+behind it stays reachable). Two additions beyond the plan:
+
+- **Pressure sensitivity on touch** everywhere a stroke lands:
+  `WashesMobile.pressureFromEvent` in the new shared `demos/mobile-paint.js` —
+  pen pressure as reported, real iOS force when the value isn't the spec's
+  0.5 unknown-sentinel, Android's flattening-fingertip contact width as the
+  stand-in, and the familiar 0.7 for a mouse. `pressMod` maps press to
+  {strength, radius} multipliers that are ≈1.0 at 0.7, so desktop behavior
+  is untouched.
+- **Gyroscope gravity**: `WashesMobile.tiltGravity` turns deviceorientation
+  (beta/gamma, screen-rotation compensated) into a page-space gravity vector
+  for `gravityDirection({x, y})`. Wired as a `🧭 gyro` pill in
+  playground-v2 (strength = slider × tilt magnitude, honoring its "armed
+  when tilted" readout) and a `🧭 Tilt` pill on the paintbench (device tilt
+  drives the 3D easel angle AND the wash direction; the easel slider hands
+  over while the gyro holds the board). iOS permission is requested inside
+  the tap, as required.
+
+Verified: 18 unit tests (`demos/tests/mobile-paint.test.mjs` — pressure
+mapping, palm/first-touch-wins, tilt math incl. landscape remap), a phone-
+emulating browser smoke (`demos/paintbench-r3f/mobile-smoke.mjs` — coarse
+pointer, touch strokes echo with pressure, palm contacts don't paint, bench
+boots in auto-lite), and the existing desktop `smoke.mjs` still green.
+Remaining from P3: the on-device manual matrix (iOS Safari force + gyro
+signs, iPad + Pencil palm rest, low-end Android fps).
+
 ---
 
 ## 1. Audit — what mobile support already exists

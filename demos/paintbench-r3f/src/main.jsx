@@ -4,6 +4,7 @@
 import { createRoot } from 'react-dom/client';
 import { createSim } from './sim.js';
 import { BenchScene } from './BenchScene.jsx';
+import WashesMobile from '../../mobile-paint.js';
 
 function $(id) { return document.getElementById(id); }
 
@@ -16,9 +17,12 @@ window.__bench = sim; // smoke-test / console hook
 
 // ?fx=off skips post-processing (bloom/vignette); ?lite=1 strips the whole
 // environment (set, shadows, IBL, fx, toys) so the frame budget goes to the
-// watercolor simulation — the bench's painting loop at full speed
+// watercolor simulation — the bench's painting loop at full speed.
+// Coarse-pointer devices (phones, tablets) default to lite so the frame
+// budget survives; ?lite=0 forces the full salon back on.
 const params = new URLSearchParams(location.search);
-const LITE = params.get('lite') != null && params.get('lite') !== '0';
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const LITE = params.get('lite') != null ? params.get('lite') !== '0' : COARSE;
 const FX = !LITE && params.get('fx') !== 'off';
 createRoot($('stage')).render(<BenchScene sim={sim} fx={FX} lite={LITE} />);
 
@@ -75,6 +79,49 @@ easelEl.addEventListener('input', applyEasel);
   if (sim.phys && sim.phys.setEasel && sim.phys.easelDeg) applyEasel();
   else requestAnimationFrame(bootEasel);
 })();
+
+// ---- gyroscope easel: the phone's physical tilt drives the board ----------
+// Tilt the device and the easel follows — angle from the tilt magnitude
+// (asin(mag), capped at the slider's 75°), direction from the tilt vector.
+// The easel slider hands over while the gyro holds the board.
+let tilt = null, tiltEchoAt = 0;
+$('tiltToggle').addEventListener('click', function () {
+  if (tilt) {
+    tilt.stop(); tilt = null;
+    $('tiltToggle').classList.remove('on');
+    easelEl.disabled = false;
+    applyEasel(); // the slider takes the board back
+    return;
+  }
+  const t = WashesMobile.tiltGravity(function (g) {
+    const deg = Math.min(75, Math.round(Math.asin(Math.min(1, g.mag)) * 180 / Math.PI));
+    if (sim.phys && sim.phys.setEasel) sim.phys.setEasel(deg);
+    easelEl.value = String(deg);
+    easelRead.textContent = deg + '°🧭';
+    if (deg < 3) {
+      wc.gravityStrength(0).edgeMode('closed');
+    } else {
+      const s = 0.03 * g.mag; // same law as the slider: 0.03 × sin(tilt)
+      wc.edgeMode('closed-gravity')
+        .gravityDirection({ x: g.x / g.mag, y: g.y / g.mag })
+        .gravityStrength(s);
+      const now = performance.now();
+      if (now - tiltEchoAt > 500) {
+        tiltEchoAt = now;
+        gravRead.textContent = 'gyro ' + deg + "° → gravityDirection({x:" + (g.x / g.mag).toFixed(2) +
+          ', y:' + (g.y / g.mag).toFixed(2) + '}).gravityStrength(' + s.toFixed(3) + ')';
+      }
+    }
+  });
+  if (!t.supported()) { status('// no gyroscope here — DeviceOrientationEvent unavailable'); return; }
+  t.start().then(function (ok) {
+    if (!ok) { status('// gyroscope permission declined'); return; }
+    tilt = t;
+    $('tiltToggle').classList.add('on');
+    easelEl.disabled = true;
+    status('gyro easel on — tilt the device and the board (and the washes) follow');
+  });
+});
 
 // ---- panel ----------------------------------------------------------------
 $('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });

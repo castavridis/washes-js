@@ -37,8 +37,14 @@
     min-height:36px; word-break:break-word; white-space:pre-wrap; }
   #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
     min-height:18px; word-break:break-word; }
-  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #main{ order:-1; } /* the two sheets first on a phone; controls scroll below */ }
   @media (max-width:560px){ #pair{ grid-template-columns:1fr; } }
+  /* coarse pointers: everything tappable grows to a comfortable target */
+  @media (pointer:coarse){
+    button.pill,.pill{ padding:11px 15px; font-size:14px; }
+    input[type=range]{ min-height:32px; }
+  }
 </style>
 </head>
 <body>
@@ -136,6 +142,7 @@
 </div>
 
 <script src="../engine/dist/washes.standalone.js"></script>
+<script src="./mobile-paint.js"></script>
 
 <script src="glaze-demo.js"></script>
 </body>
