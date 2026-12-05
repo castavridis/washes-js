@@ -904,21 +904,24 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
       // (grow), settle (resolve), recede (dissolve), and regrow — never the
       // same twice. Where the organism demo premixes ONE compound ink by
       // stacking weighted dabs of the three stock pigments, the hero premixes
-      // a palette of three per local hour — and since 2.6 it premixes from
-      // the real thing: all TWELVE measured pigments of Curtis et al.
-      // Figure 5 (pigmentLibrary(), new in 2.5) ride as simultaneous
-      // channels (the palette's length IS the channel count, new in 2.6),
-      // and Kubelka–Munk does the mixing on the paper, exactly like a real
-      // palette well.
+      // a palette of three per local hour from the real thing: measured
+      // pigments of Curtis et al. Figure 5 (pigmentLibrary(), new in 2.5)
+      // riding as simultaneous channels (the palette's length IS the channel
+      // count, new in 2.6), and Kubelka–Munk does the mixing on the paper,
+      // exactly like a real palette well. v2.6.1: only the CURRENT hour's
+      // pigments board at launch (5–7 channels); swapping hours grows the
+      // palette, so a long session converges on the full twelve.
       //
       // Performance posture (the v6-organism lesson — its capped square stage
       // is why it outran the old full-bleed hero): the stage is width-capped
       // at 60rem, 16:9, which caps the sim grid on any monitor; the canvas is
       // opaque ({ opaque: true } — no per-frame alpha blending against the
-      // page); and resolution is a viewer control (the quality presets in the
+      // page); resolution is a viewer control (the quality presets in the
       // corner strip) instead of the autoPerf governor, so there are no
-      // mid-painting downshift/upshift rebuild hitches. It yields while a
-      // human is painting, sleeps when offscreen, and under
+      // mid-painting downshift/upshift rebuild hitches — but the 2.6.1
+      // adaptiveSteps governor IS on: over budget it halves the sim's step
+      // rate (water slows, nothing rebuilds, the painting is untouched).
+      // It yields while a human is painting, sleeps when offscreen, and under
       // prefers-reduced-motion grows one still organism instead of animating.
       // Falls back to the static CSS wash if module loading fails (e.g. file://).
       (async () => {
@@ -928,13 +931,15 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             import("./engine/src/washes-timeline.js"),
           ]);
 
-          // ---- the full measured palette: every channel a real pigment ----
+          // ---- the measured palette: every channel a real pigment ----
           // v2.6: the palette's length IS the simultaneous channel count, and
           // v2.5's library resolves slugs to the measured K/S of Curtis et
-          // al. Figure 5. All twelve ride as live channels in one wash. The
-          // CPU carries the sim at CH≠3 (the GPU paths decline, by design)
-          // and per-cell sim cost is linear in CH, so the quality strip in
-          // the corner is the first dial if a machine struggles.
+          // al. Figure 5. The CPU carries the sim at CH≠3 (the GPU paths
+          // decline, by design) and per-cell cost is linear in the channel
+          // count, so (v2.6.1) only the current hour's pigments ride as
+          // channels at launch — LIB is the full roster, used for the ink
+          // color table and the hour palettes below; the quality strip in
+          // the corner stays the big dial if a machine still struggles.
           const LIB = [
             "quinacridone-rose",
             "indian-red",
@@ -949,7 +954,21 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             "french-ultramarine",
             "interference-lilac",
           ];
-          const IDX = Object.fromEntries(LIB.map((s, i) => [s, i]));
+          // v2.6.1 — the hero carries only the pigments the CURRENT hour's
+          // inks actually touch (5–7 of the 12), not the whole library:
+          // per-cell sim and KM-render cost is linear in the channel count,
+          // so the full-library poetry cost ~2x before anyone drew a
+          // stroke. Swapping palettes GROWS the channel set (growing
+          // preserves existing paint exactly — v2.6 resize semantics), so
+          // across the four hours a long session converges on the full
+          // twelve, paying for pigments only once they are truly in play.
+          const hourPigs = (name) => {
+            const list = [];
+            for (const m of MIXES[name])
+              for (const s in m.w) if (!list.includes(s)) list.push(s);
+            return list;
+          };
+          let IDX = {};
 
           // ---- premixed inks for the hour ----
           // Each ink is a weight stack over NAMED library pigments — real
@@ -1049,10 +1068,16 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             loader: false,
             pointer: false,
             opaque: true,
-            // v2.6 — twelve channels, sized before the state arrays are
-            // allocated; slugs resolve through the 2.5 pigment library
-            pigments: LIB,
+            // v2.6.1 — only this hour's pigments ride as channels (see
+            // hourPigs above); slugs resolve through the 2.5 library
+            pigments: hourPigs(hour),
+            // v2.6.1 — under load, trade water speed for frame pacing
+            // (one simStep per frame instead of two; no rebuild hitch)
+            adaptiveSteps: true,
           });
+          const reindex = () =>
+            (IDX = Object.fromEntries(wc.palette().map((p, i) => [p.slug, i])));
+          reindex();
           wc.paperColor("#faf5ec"); // seamless with the page
           wc.wetDarken(0.35); // v2.6 — the wet sheet reads darker until it dries
           wc.evaporation(7.5); // slower dry — washes linger and bloom longer
@@ -1441,7 +1466,16 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             dot.addEventListener("click", () => {
               // premixes are physical — new strokes (and the next generation)
               // carry the new palette; paint already on the sheet keeps its
-              // color, exactly like a real palette swap mid-painting
+              // color, exactly like a real palette swap mid-painting.
+              // v2.6.1 — GROW the channel set with any pigments this hour
+              // brings that aren't aboard yet (growing preserves existing
+              // paint exactly), then remap slug → channel.
+              const have = wc.palette().map((p) => p.slug);
+              const missing = hourPigs(name).filter((s) => !have.includes(s));
+              if (missing.length) {
+                wc.palette([...wc.palette(), ...missing]);
+                reindex();
+              }
               palName = name;
               bodyMix = MIXES[palName][gen % 3];
               hintFor(name);

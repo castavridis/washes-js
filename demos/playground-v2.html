@@ -143,7 +143,9 @@
   const status = (m) => { $('status').textContent = m; };
   const PAPER = '#fdf3ee';
 
-  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1 });
+  // v2.6.1 — adaptiveSteps: at 12 channels the CPU carries the sim; over
+  // budget the governor halves the step rate instead of janking the page.
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, adaptiveSteps: true });
   wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03).evaporation(12);
   wc.dry(); // a fresh sheet starts damp; runs/beading want a dry start
 
