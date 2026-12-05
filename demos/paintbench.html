@@ -140,7 +140,7 @@
 
   <aside id="drawer">
     <h2>Bench kit</h2>
-    <p class="sub">A real watercolor setup with rigid-body physics (@react-three/rapier). Dip the glass — depth sets how fast water loads. Swirl a cake for pigment, then paint: press harder and the paper squashes the bristles, splaying the stroke wider. Everything on the bench is a solid body — a careless pressed sweep can knock the glass over and spill the murk, shove the pans, send the pencil rolling. Every move is echoed in the console as the engine call it makes.</p>
+    <p class="sub">A real watercolor setup with rigid-body physics (@react-three/rapier). Dip the glass — depth sets how fast water loads. Swirl a cake for pigment — each cake is a full <em>inch</em> of pigment, and working one spot hard carves a real well down to the pan — then paint: press harder and the paper squashes the bristles, splaying the stroke wider. Everything on the bench is a solid body — a careless pressed sweep can knock the glass over and spill the murk, shove the pans, send the pencil rolling. Every move is echoed in the console as the engine call it makes.</p>
 
     <div class="grp">
       <div class="lab">Camera</div>
@@ -191,7 +191,7 @@
 
     <div class="grp">
       <div class="lab">How the bench maps to the API</div>
-      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code> · paper → <code class="api">stroke(nx, ny, { pigment })</code> · bristle squash → wider <code class="api">nradius</code> and stronger strokes · a parched brush fades — <code class="api">waterLoad(x)</code> and stroke strength sink to zero · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code> · masking fluid and its eraser → <code class="api">mask(nx, ny, w, h) · unmask(…)</code> (tap the amber jar or the crepe block by the brush rest) · the 🎨 cake drawer under the table swaps tray slots via <code class="api">palette([a, b, c])</code> — three cakes, always. The sheet in the scene is the engine's live canvas, textured onto the paper.</div>
+      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code>, an inch of pigment each — the status line reads out how much is left under the brush, and a spot worked through to the pan stops giving · paper → <code class="api">stroke(nx, ny, { pigment })</code> · bristle squash → wider <code class="api">nradius</code> and stronger strokes · a parched brush fades — <code class="api">waterLoad(x)</code> and stroke strength sink to zero · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code> · masking fluid and its eraser → <code class="api">mask(nx, ny, w, h) · unmask(…)</code> (tap the amber jar or the crepe block by the brush rest) · the 🎨 cake drawer under the table swaps tray slots via <code class="api">palette([a, b, c])</code> — three cakes, always. The sheet in the scene is the engine's live canvas, textured onto the paper.</div>
     </div>
   </aside>
 
