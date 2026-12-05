@@ -4,6 +4,32 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**Perf: channel-activity skip — unpainted channels cost nothing.** A
+12-channel palette used to pay 12-channel prices in every per-cell pass
+even when the painting only ever touched three pigments: each of the ~45
+generic channel loops (advection, transfer, evaporation, settle, runs,
+beading, stamps, drains) swept every plane, zeros included, and the
+N-channel KM render mixed all CH entries per pixel. The sim core now keeps
+an active-channel list — a channel joins it when a stamp or a state load
+can deposit into it, and `refreshBindings`/`loadState` re-scan the planes —
+and the hot loops iterate only that list. Skipping an all-zero plane is a
+no-op by IEEE float identity (sums gain exactly +0.0, writes re-write 0),
+so the output is BIT-IDENTICAL, not merely close; at CH === 3 every channel
+stays pinned active (the classic surface has legacy direct-plane writers
+and nothing to gain). The N-channel render also hoists the pigments' K/S
+into flat arrays per render (`PIGMENTS[k].K[c]` chased two objects per term
+in the hottest call) and skips channels absent from the cell's film. At the
+landing hero's scale (550×310 grid, 12-channel palette, 3 painted), a
+simStep drops ~43 → ~24 ms and a full render ~33 → ~10 ms — within ~25% of
+the 3-channel engine. Core API: `markChannelActive(k)`,
+`recomputeChannelActivity()`, `channelActivity()`; test valve
+`forceAllChannels` (bindings / `create()` option) pins every channel active
+the way `forceGenericCh` pins the generic branches. Covered by
+`tests/channel-activity.test.mjs` (`npm run test:activity`): a sparse
+12-channel scenario — 200 scripted simSteps with runs, beading, gravity,
+glaze and a mid-run settle, plus a host-level verb scenario — proves every
+field and every rendered pixel bit-identical with the skip on and off.
+
 **Fixed: destroy() no longer leaks the whole instance.** Every `create()`
 started a ResizeObserver on the host element (the host-size safety watch),
 but it lived in a local const that escaped nowhere — `destroy()` had no

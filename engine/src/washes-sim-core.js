@@ -53,6 +53,15 @@ export function createSimCore(env) {
     // Test-only: force the generic k<CH code paths even at CH === 3, so
     // the generic branches' bit-exactness is provable mechanically.
     _forceGeneric = !!b.forceGenericCh;
+    // v2.6.1 — channel-activity list (see the CHANNEL ACTIVITY block).
+    // Every rebind reallocates or re-scans: bind, rescale, palette
+    // resize and state load all come through here.
+    _forceAllCh = !!b.forceAllChannels;
+    if (!_chFlags || _chFlags.length !== CH) {
+      _chFlags = new Uint8Array(CH);
+      _chIdx = new Int32Array(CH);
+    }
+    recomputeChannelActivity();
   }
   // ---- per-call live state (runtime-mutable via the host API) ----
   let evaporationRate, dryingPaused, edgeDarkeningEnabled, _advectionMode,
@@ -76,6 +85,68 @@ export function createSimCore(env) {
   // v2.6 — channel count + test-only generic-path override (see
   // refreshBindings). CH defaults to 3 until the first refresh.
   let CH = 3, _forceGeneric = false;
+  // v2.6.1 — CHANNEL ACTIVITY. A pigment plane that has never carried
+  // mass is all zeros, and every per-channel pass over a zero plane is a
+  // proven no-op (sums gain +0.0, writes re-write 0 — both exact in
+  // IEEE float, so skipping is bit-identical). The hot generic-CH loops
+  // therefore iterate only the channels in _chIdx[0.._chCount), via the
+  // single-header idiom
+  //   for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
+  // which swaps in for `for (let k = 0; k < CH; k++)` without touching
+  // the body. Flags are conservative: set when a stamp can deposit into
+  // a channel (pigment / nonzero rainbow weight), never cleared during a
+  // run, and recomputed from the planes on every refreshBindings (bind,
+  // rescale, palette resize, state load all rebind). The host mirrors
+  // new-mass writes of its own (loadState at CH ≠ 3) through
+  // markChannelActive / recomputeChannelActivity.
+  // forceAllChannels (bindings, test/benchmark valve) pins every channel
+  // active so the skip's bit-exactness is provable mechanically, the
+  // same way forceGenericCh proves the generic branches.
+  let _chFlags = null, _chIdx = null, _chCount = 3, _forceAllCh = false;
+  function _rebuildChIdx() {
+    let n = 0;
+    for (let k = 0; k < CH; k++) if (_chFlags[k]) _chIdx[n++] = k;
+    _chCount = n;
+  }
+  function markChannelActive(k) {
+    if (k >= 0 && k < CH && !_chFlags[k]) {
+      _chFlags[k] = 1;
+      _rebuildChIdx();
+    }
+  }
+  function _planeHasMass(plane) {
+    for (let i = 0; i < plane.length; i++) if (plane[i] !== 0) return true;
+    return false;
+  }
+  function recomputeChannelActivity() {
+    // At CH === 3 every channel stays pinned active: the classic
+    // 3-channel surface predates activity tracking and has legacy
+    // direct-plane writers (the test harness's _debug_* injects, the
+    // GPU state sync) that never pass a choke point — and with the
+    // unrolled fast paths carrying the hot loops there is nothing to
+    // win by skipping at 3 channels anyway. At CH > 3 every deposit
+    // provably enters through applyStamp or a state load.
+    if (_forceAllCh || CH === 3) {
+      _chFlags.fill(1);
+      _rebuildChIdx();
+      return;
+    }
+    for (let k = 0; k < CH; k++) {
+      _chFlags[k] =
+        _planeHasMass(g[k]) || _planeHasMass(d[k]) ||
+        (fb !== null && _planeHasMass(fb[k])) ||
+        (ft !== null && _planeHasMass(ft[k]))
+          ? 1 : 0;
+    }
+    // dVel (the fade spring, live-bound) can outlive its pigment by a
+    // few frames; a nonzero spring keeps evaporate's settled-skip
+    // honest only if its channel stays listed.
+    if (dVel) {
+      for (let k = 0; k < CH; k++)
+        if (!_chFlags[k] && _planeHasMass(dVel[k])) _chFlags[k] = 1;
+    }
+    _rebuildChIdx();
+  }
   function _refreshLive() {
     const s = env.live();
     evaporationRate = s.evaporationRate; dryingPaused = s.dryingPaused;
@@ -548,23 +619,23 @@ export function createSimCore(env) {
     // per-channel terms are formed as n_k = d+g before any outer add, so
     // at CH === 3 every float op matches the old unrolled body bitwise.
     let sNew = 0;
-    for (let k = 0; k < CH; k++) sNew += d[k][i] + g[k][i];
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) sNew += d[k][i] + g[k][i];
     if (sNew > 0) {
       let sTop = 0;
-      for (let k = 0; k < CH; k++) sTop += ft[k][i];
+      for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) sTop += ft[k][i];
       if (sNew >= GLAZE_MIN_LAYER && sNew >= _gShiftRatio * sTop) {
         if (sTop > 0) {
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             const b = fb[k][i] + ft[k][i];
             fb[k][i] = b > FIXED_MAX ? FIXED_MAX : b;
           }
         }
-        for (let k = 0; k < CH; k++) {
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
           const n = d[k][i] + g[k][i];
           ft[k][i] = n > FIXED_MAX ? FIXED_MAX : n;
         }
       } else {
-        for (let k = 0; k < CH; k++) {
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
           const n = d[k][i] + g[k][i];
           const t = ft[k][i] + n;
           ft[k][i] = t > FIXED_MAX ? FIXED_MAX : t;
@@ -582,7 +653,7 @@ export function createSimCore(env) {
         if (y > _setMaxY) _setMaxY = y;
       }
     }
-    for (let k = 0; k < CH; k++) { d[k][i] = 0; g[k][i] = 0; }
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) { d[k][i] = 0; g[k][i] = 0; }
     fArm[i] = 1;
   }
 
@@ -592,7 +663,7 @@ export function createSimCore(env) {
   // brush stamp and the host's rewet/flood/lift/splash verbs.
   function liftFixedCell(i, frac) {
     if (!(frac > 0)) return;
-    for (let k = 0; k < CH; k++) {
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
       let fr = frac * FIXED_LIFT * _gL[k];
       if (!(fr > 0)) continue;
       if (fr > 1) fr = 1;
@@ -626,7 +697,7 @@ export function createSimCore(env) {
     const p = pickup === undefined ? GLAZE_PICKUP : pickup;
     let pk = p * frac;
     if (pk > 1) pk = 1;
-    for (let k = 0; k < CH; k++) {
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
       const gk = g[k];
       gk[i] -= gk[i] * pk;
       let fr = frac * _gS[k];
@@ -658,7 +729,7 @@ export function createSimCore(env) {
   // frac·FIXED_LIFT·L_k of each band's pigment, top band first.
   function removeFixedCell(i, frac) {
     if (!(frac > 0)) return;
-    for (let k = 0; k < CH; k++) {
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
       let fr = frac * FIXED_LIFT * _gL[k];
       if (!(fr > 0)) continue;
       if (fr > 1) fr = 1;
@@ -779,7 +850,7 @@ export function createSimCore(env) {
             interiorRow && x >= 1 && x <= GW - 2 ? pressure[i] : 0;
           let hit = wet[i] > 1e-6 || p > thr;
           if (!hit) {
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               if (gs[k][i] > thr) { hit = true; break; }
             }
           }
@@ -1344,7 +1415,7 @@ export function createSimCore(env) {
             const lenL1 = Math.abs(ux) + Math.abs(vy);
             if (lenL1 * adt > 1) cellAdt = 1 / lenL1;
           }
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             const gk = g[k][i];
             if (gk < 0.0008) continue;
             let outFlux = 0;
@@ -1459,7 +1530,7 @@ export function createSimCore(env) {
               else sy = GH - 1.001;
             }
             if (offCanvas) {
-              for (let k = 0; k < CH; k++) g_tmp[k][i] = 0;
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) g_tmp[k][i] = 0;
               continue;
             }
             const sx0 = sx | 0;
@@ -1471,7 +1542,7 @@ export function createSimCore(env) {
             const w01 = (1 - fx) * fy;
             const w11 = fx * fy;
             const j = sy0_ * GW + sx0;
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const gk = g[k];
               g_tmp[k][i] =
                 (w00 * gk[j] +
@@ -1599,7 +1670,7 @@ export function createSimCore(env) {
         x1 = Math.min(GW - 1, activeMaxX + 1);
       const y0 = Math.max(0, activeMinY - 1),
         y1 = Math.min(GH - 1, activeMaxY + 1);
-      for (let k = 0; k < CH; k++) {
+      for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
         const arr = g[k];
         const src = g_tmp[k];
         for (let y = y0; y <= y1; y++) {
@@ -1648,7 +1719,7 @@ export function createSimCore(env) {
           if (vy <= 0) continue; // not outflow
           let flux = vy * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -1665,7 +1736,7 @@ export function createSimCore(env) {
           if (vy <= 0) continue;
           let flux = vy * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -1682,7 +1753,7 @@ export function createSimCore(env) {
           if (ux <= 0) continue;
           let flux = ux * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -1699,7 +1770,7 @@ export function createSimCore(env) {
           if (ux <= 0) continue;
           let flux = ux * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -1765,7 +1836,7 @@ export function createSimCore(env) {
         const perSubstepCfl = maxL1 * subDt;
         const useClampSafety = perSubstepCfl > 1;
         for (let s = 0; s < numSubsteps; s++) {
-          for (let k = 0; k < CH; k++)
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
             _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
           _advectStep(subDt, useClampSafety);
           _commitAdvectionCopyback();
@@ -1776,14 +1847,14 @@ export function createSimCore(env) {
         // Slightly diffusive (bilinear smoothing) which reads as natural
         // soft watercolor blending — typically a feature.
         _lastAdvectionSubsteps = 1;
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
         _advectStepSemiLagrangian(baseAdt);
         _commitAdvectionCopyback();
       } else {
         // 'standard' or 'clamp' — single pass at baseAdt.
         _lastAdvectionSubsteps = 1;
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
         _advectStep(baseAdt, mode === "clamp");
         _commitAdvectionCopyback();
@@ -1801,7 +1872,7 @@ export function createSimCore(env) {
       // v2.6 — generic CH branch (frozen 3-channel tail below). Identical
       // Laplacian per channel.
       if (CH !== 3 || _forceGeneric) {
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
         for (let y = y0; y <= y1; y++) {
           const yo = y * GW;
@@ -1821,7 +1892,7 @@ export function createSimCore(env) {
               ip1 = i + 1,
               im_g = i - GW,
               ip_g = i + GW;
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const tk = g_tmp[k];
               const c = tk[i];
               g[k][i] =
@@ -1903,7 +1974,7 @@ export function createSimCore(env) {
               continue;
             if (wet[i] < 0.04) continue;
             const h = paperH[i];
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const pk = PIGMENTS[k];
               const den = pk.density, sta = pk.staining, gra = pk.granulation;
               const hg = 1 - h * gra;
@@ -2048,7 +2119,7 @@ export function createSimCore(env) {
 
             if (arm[i] !== 0) {
               arm[i] = 0;
-              for (let k = 0; k < CH; k++) {
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                 const rk = _gR[k];
                 const t = ft[k][i];
                 if (t > 0 && rk > 0) {
@@ -2062,7 +2133,7 @@ export function createSimCore(env) {
             }
 
             const h = paperH[i];
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const pk = PIGMENTS[k];
               const den = pk.density, sta = pk.staining, gra = pk.granulation;
               const hg = 1 - h * gra;
@@ -2290,16 +2361,16 @@ export function createSimCore(env) {
               continue;
             if (wet[i] === 0 && u[i] === 0 && v[i] === 0) {
               let rest = true;
-              for (let k = 0; k < CH; k++) {
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                 if (g[k][i] !== 0) { rest = false; break; }
               }
               if (rest && fadeSpring0) {
-                for (let k = 0; k < CH; k++) {
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                   if (dVel[k][i] !== 0) { rest = false; break; }
                 }
               }
               if (rest && glazeG) {
-                for (let k = 0; k < CH; k++) {
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                   if (d[k][i] !== 0) { rest = false; break; }
                 }
               }
@@ -2309,14 +2380,14 @@ export function createSimCore(env) {
             if (w < 0.025) {
               if (glazeG) settleGlazeCell(i);
               else
-                for (let k = 0; k < CH; k++) {
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                   let nd = d[k][i] + g[k][i];
                   if (nd > MAX_PIGMENT) nd = MAX_PIGMENT;
                   d[k][i] = nd;
                   g[k][i] = 0;
                 }
               if (fadeSpring0) {
-                for (let k = 0; k < CH; k++) dVel[k][i] = 0;
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) dVel[k][i] = 0;
               }
               w = 0;
               u[i] = 0;
@@ -2595,7 +2666,7 @@ export function createSimCore(env) {
               wet[j] += amt;
             }
             const rideFrac = pigFrac * wgt;
-            for (let c = 0; c < CH; c++) {
+            for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) {
               let ride = g[c][i] * rideFrac;
               if (ride <= 0) continue;
               const roomP = MAX_PIGMENT - g[c][j];
@@ -2616,7 +2687,7 @@ export function createSimCore(env) {
       const kd = BEAD_PIG_DIFF * _beading;
       for (let y = y0; y <= y1; y++) {
         const a = y * GW + Math.max(0, x0 - 1), b = y * GW + Math.min(GW - 1, x1 + 1) + 1;
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           g_tmp[k].set(g[k].subarray(a, b), a);
       }
       for (let y = y0; y <= y1; y++) {
@@ -2631,7 +2702,7 @@ export function createSimCore(env) {
           const okC = wt[i - GW] > BEAD_FRINGE && !(maskActive && mask[i - GW] > MASK_THRESHOLD);
           const okD = wt[i + GW] > BEAD_FRINGE && !(maskActive && mask[i + GW] > MASK_THRESHOLD);
           if (!(okA || okB || okC || okD)) continue;
-          for (let c = 0; c < CH; c++) {
+          for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) {
             const gc = g_tmp[c];
             const gi = gc[i];
             let dsum = 0;
@@ -2828,7 +2899,7 @@ export function createSimCore(env) {
     function _runMove(i, j, amt, w) {
       const cf = (amt / w) * RUN_CARRY;
       wet[i] -= amt; wet[j] += amt;
-      for (let k = 0; k < CH; k++) {
+      for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
         const gk = g[k];
         let p = g_tmp[k][i] * cf;
         const r = MAX_PIGMENT - gk[j];
@@ -2952,7 +3023,7 @@ export function createSimCore(env) {
       for (let y = _rgY0; y <= _rgY1; y++) {
         const a = y * GW + _rgX0, b = y * GW + _rgX1 + 1;
         wet_tmp.set(wet.subarray(a, b), a);
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           g_tmp[k].set(g[k].subarray(a, b), a);
       }
       const wt = wet_tmp;
@@ -3137,7 +3208,7 @@ export function createSimCore(env) {
               // open edge in the flow direction: the run drains off
               const cf = (amt / w) * RUN_CARRY;
               wet[i] -= amt;
-              for (let k = 0; k < CH; k++) g[k][i] -= g_tmp[k][i] * cf;
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) g[k][i] -= g_tmp[k][i] * cf;
               moved += amt;
               continue;
             }
@@ -3318,7 +3389,7 @@ export function createSimCore(env) {
           pressure[i] += presGain * f2;
           const liftFrac = liftGain * f2;
           if (liftFrac > 0) {
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const dval = d[k][i];
               if (dval < 0.001) continue;
               const lift = dval * liftFrac;
@@ -3349,7 +3420,7 @@ export function createSimCore(env) {
           const subFrac = 0.22 * f2;
           if (subFrac <= 0) continue;
           const keep = 1 - subFrac;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             g[k][i] *= keep;
             d[k][i] *= keep;
           }
@@ -3414,7 +3485,7 @@ export function createSimCore(env) {
         for (let px = minX; px <= maxX; px++) {
           const i = row + px;
           wet_tmp[i] = 0;
-          for (let c = 0; c < CH; c++) g_tmp[c][i] = 0;
+          for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) g_tmp[c][i] = 0;
         }
       }
       for (let py = minY; py <= maxY; py++) {
@@ -3450,7 +3521,7 @@ export function createSimCore(env) {
             wet_tmp[i] -= amt;
             wet_tmp[j] += amt;
             const rideFrac = (amt / w) * LIFTB_CARRY;
-            for (let c = 0; c < CH; c++) {
+            for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) {
               let ride = g[c][i] * rideFrac;
               if (ride <= 0) continue;
               const roomP = MAX_PIGMENT - (g[c][j] + g_tmp[c][j]);
@@ -3467,7 +3538,7 @@ export function createSimCore(env) {
         for (let px = minX; px <= maxX; px++) {
           const i = row + px;
           wet[i] += wet_tmp[i];
-          for (let c = 0; c < CH; c++) g[c][i] += g_tmp[c][i];
+          for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) g[c][i] += g_tmp[c][i];
         }
       }
 
@@ -3528,13 +3599,13 @@ export function createSimCore(env) {
           const f2 = falloff * falloff;
           const clearAmount = strength * f2;
           const keep = Math.max(0, 1 - clearAmount);
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             d[k][i] *= keep;
             g[k][i] *= keep;
           }
           if (_glaze) {
             // The paper tool is an eraser — it clears dried bands too.
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               ft[k][i] *= keep;
               fb[k][i] *= keep;
             }
@@ -3550,6 +3621,8 @@ export function createSimCore(env) {
     if (stamp.kind === "rainbow") {
       // v2.6 — weights may carry any CH entries (the host sizes them).
       const rw = stamp.weights;
+      // v2.6.1 — a nonzero weight can deposit into its channel.
+      for (let k = 0; k < CH; k++) if (rw[k] !== 0) markChannelActive(k);
       const wetGain = stamp.wetGain;
       const presGain = stamp.presGain;
       const depositMult = stamp.depositMult;
@@ -3569,7 +3642,7 @@ export function createSimCore(env) {
           const falloff = 1 - Math.sqrt(d2) / r;
           const f2 = falloff * falloff;
           const add = strength * f2 * depositMult;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             const gk = g[k];
             let na = gk[i] + add * rw[k];
             if (na > MAX_PIGMENT) na = MAX_PIGMENT;
@@ -3585,6 +3658,7 @@ export function createSimCore(env) {
     }
 
     // kind === 'pigment' — single channel, optional texture modulation
+    markChannelActive(stamp.channel); // v2.6.1 — new mass enters here
     const arr = g[stamp.channel];
     const pigDepositMult = stamp.depositMult;
     const tex = stamp.texture;
@@ -3706,6 +3780,12 @@ export function createSimCore(env) {
       stick: _gW ? Array.from(_gW) : Array.from({ length: CH }, () => 0),
       wetStain: _wetStain,
     }),
+    // v2.6.1 — channel activity (see the CHANNEL ACTIVITY block). The
+    // host marks its own new-mass writes (loadState) and reads the live
+    // list for the render loop; the returned arrays are the live
+    // internals, not copies — treat them as read-only.
+    markChannelActive, recomputeChannelActivity,
+    channelActivity: () => ({ flags: _chFlags, idx: _chIdx, count: _chCount }),
     settleGlazeCell, liftFixedCell, removeFixedCell, takeSettledRect,
     FIXED_MAX, GLAZE_MIN_LAYER, GLAZE_SHIFT_MIN, FIXED_LIFT,
     GLAZE_SCRUB, SCRUB_FLOOR, GLAZE_PICKUP, GLAZE_STAIN, scrubFixedCell,
