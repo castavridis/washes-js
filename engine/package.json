@@ -35,6 +35,15 @@
       "import": "./src/washes-worker-backend.js",
       "default": "./src/washes-worker-backend.js"
     },
+    "./worker-host": {
+      "types": "./src/washes-worker-host.d.ts",
+      "import": "./src/washes-worker-host.js",
+      "default": "./src/washes-worker-host.js"
+    },
+    "./worker-client": {
+      "import": "./src/washes-worker-client.js",
+      "default": "./src/washes-worker-client.js"
+    },
     "./state-codec": {
       "import": "./src/washes-state-codec.js",
       "default": "./src/washes-state-codec.js"
@@ -53,6 +62,9 @@
     "src/washes-sim-core.d.ts",
     "src/washes-sim-worker.js",
     "src/washes-worker-backend.js",
+    "src/washes-worker-host.js",
+    "src/washes-worker-host.d.ts",
+    "src/washes-worker-client.js",
     "src/washes-state-codec.js",
     "src/shaders/brush_stamp.frag",
     "dist/washes.standalone.js",
@@ -97,7 +109,7 @@
     "assemble": "node scripts/assemble.cjs",
     "test:browser": "playwright test",
     "build": "node scripts/build-standalone.cjs",
-    "prepublishOnly": "node scripts/sync-gpu.cjs --check && node scripts/build-standalone.cjs && npm test && npm run test:texture-parity && npm run test:api && npm run test:gpu-sync && npm run test:headless && npm run test:library && npm run test:channels && npm run test:activity && npm run test:adaptive && npm run test:wetdarken",
+    "prepublishOnly": "node scripts/sync-gpu.cjs --check && node scripts/build-standalone.cjs && npm test && npm run test:texture-parity && npm run test:api && npm run test:gpu-sync && npm run test:headless && npm run test:library && npm run test:channels && npm run test:activity && npm run test:adaptive && npm run test:worker-host && npm run test:wetdarken",
     "test:sim-core": "node tests/sim-core-standalone.test.mjs",
     "test:worker": "node tests/worker-backend.test.mjs",
     "test:save-load": "node tests/save-load.test.mjs",
@@ -114,6 +126,7 @@
     "test:channels": "node tests/n-channels.test.mjs",
     "test:activity": "node tests/channel-activity.test.mjs",
     "test:adaptive": "node tests/adaptive-steps.test.mjs",
+    "test:worker-host": "node tests/worker-host.test.mjs",
     "test:liftbead": "node tests/liftbead.test.mjs",
     "test:wetdarken": "node tests/wet-darken.test.mjs",
     "test:beading": "node tests/beading.test.mjs",
@@ -126,5 +139,8 @@
   ],
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.0"
   }
 }

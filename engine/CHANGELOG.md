@@ -4,6 +4,34 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**Worker mode — the whole engine off the main thread.** `washes/worker-host`
+exports `createWorkerWashes(targetEl, options)`: it mounts a canvas exactly
+like `create()`, transfers it to a module worker
+(`transferControlToOffscreen()`), and runs a COMPLETE engine instance there
+— sim, verbs, KM render, paper generation. No pixel data ever crosses the
+thread boundary (the compositor picks frames up from the worker's
+rendering), so a 12-channel painting can take its ~50ms frames without the
+page dropping one: scrolling and typing stay at full rate however hard the
+sheet works. The returned proxy is async, stated honestly: `call('verb',
+…)` resolves the return value (chainable verbs resolve the proxy, so
+`await wc.call('dry')` works; synchronous chaining can't), `grid('paint',
+…)` reaches the cell-space surface, bare `wc.paint(…)` posts
+fire-and-forget in order, `wc.channels$()` awaits, `on(name, cb)` crosses
+engine events back. Pointer input forwards as `stroke()`/`penUp()` (off
+with `pointer: false`); `exportImage` and the DOM overlays (wetness
+heatmap, cursor preview) don't exist worker-side. Engine hook:
+`create({ displayCanvas })` renders into a provided (Offscreen)Canvas
+instead of making one. The worker half is `washes/worker-client`, which
+runs identically under node worker_threads — covered headlessly by
+`tests/worker-host.test.mjs` (`npm run test:worker-host`: boot, RPC
+contract, the worker's own loop advancing the sim, events, pointer
+forwarding, teardown) and in a real browser by
+`tests/browser/worker-mode.spec.mjs` (module worker + OffscreenCanvas:
+painted pixels reach the screen, a real pointer drag strokes through the
+proxy). The sim-only `washes/worker-backend` (SimBackend protocol) remains
+for batch pipelines. Also fixed here: the sim worker's `upload` now
+re-scans channel activity, matching the host's loadState policy.
+
 **`adaptiveSteps(x)` — drop to one simStep per frame under load.** The
 loop classically runs two simSteps per rAF; on a machine (or a channel
 count) that can't carry that, the page janks. With the governor on

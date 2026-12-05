@@ -1396,19 +1396,25 @@ function initGpuSim(gl, GW, GH) {
     // The display canvas mounts inside targetEl. Its size is
     // determined by targetEl's bounding rect at creation time;
     // resizing the target later requires calling instance.resize().
-    const canvas = document.createElement("canvas");
-    // v0.55 — Default cursor:none on the canvas. Hosts that want a custom
-    // brush-preview cursor (claude.ai uses one) toggle the default cursor
-    // off so their JS-positioned ring is the only visible cursor. Hosts
-    // that DON'T need a custom cursor can override via CSS:
-    //     #my-host canvas { cursor: default; }
-    // Without this default, the browser shows crosshair on <canvas>
-    // elements (historic default) which bleeds through transparent
-    // preview rings.
-    canvas.style.cssText =
-      "display:block;position:absolute;inset:0;width:100%;height:100%;" +
-      "touch-action:none;cursor:none;";
-    targetEl.appendChild(canvas);
+    // v2.6.1 — worker mode (washes-worker-client.js) hands in an
+    // OffscreenCanvas the page transferred over: render into IT instead
+    // of creating and mounting a DOM canvas. An OffscreenCanvas has no
+    // style and no parent, so the cosmetic setup is skipped with it.
+    const canvas = options.displayCanvas || document.createElement("canvas");
+    if (!options.displayCanvas) {
+      // v0.55 — Default cursor:none on the canvas. Hosts that want a custom
+      // brush-preview cursor (claude.ai uses one) toggle the default cursor
+      // off so their JS-positioned ring is the only visible cursor. Hosts
+      // that DON'T need a custom cursor can override via CSS:
+      //     #my-host canvas { cursor: default; }
+      // Without this default, the browser shows crosshair on <canvas>
+      // elements (historic default) which bleeds through transparent
+      // preview rings.
+      canvas.style.cssText =
+        "display:block;position:absolute;inset:0;width:100%;height:100%;" +
+        "touch-action:none;cursor:none;";
+      targetEl.appendChild(canvas);
+    }
     // v1.2 (item 8) — the canvas is position:absolute; inset:0, so it only
     // fills targetEl when targetEl is itself a containing block. A statically
     // positioned host lets every instance's canvas escape to the nearest
