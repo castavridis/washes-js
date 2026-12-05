@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Washes v1.0.23 — live engine, after Curtis et al. 1997</title>
+<title>Washes v1.0.24 — live engine, after Curtis et al. 1997</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -2238,7 +2238,7 @@
     <div class="docs-grid">
       <aside class="docs-nav" aria-label="Documentation table of contents">
         <div class="docs-nav-title">Washes</div>
-        <div class="docs-nav-subtitle">v1.0.23</div>
+        <div class="docs-nav-subtitle">v1.0.24</div>
         <nav>
           <!-- v0.21 — accordion sections. Each .docs-nav-group has a
                button-styled header (.docs-nav-section) plus a list of
@@ -2420,6 +2420,7 @@
             </button>
             <div class="docs-nav-items">
               <a href="#changelog" class="docs-nav-item">All versions</a>
+              <a href="#cl-1-0-24" class="docs-nav-item">v1.0.24 — engine 2.6 on tap</a>
               <a href="#cl-1-0-23" class="docs-nav-item">v1.0.23 — stage above the fold</a>
               <a href="#cl-1-0-22" class="docs-nav-item">v1.0.22 — the docs speak v2</a>
               <a href="#cl-1-0-21" class="docs-nav-item">v1.0.21 — native v2</a>
@@ -6063,6 +6064,54 @@ node washes-test-harness.js ./watercolor-lib.js all</pre>
           standalone <code>.html</code> file kept in <code>/mnt/user-data/outputs/</code>
           so you can always go back to a previous version's exact behavior.
         </p>
+
+        <!-- ===== v1.0.24 ===== -->
+        <h2 id="cl-1-0-24">v1.0.24 &mdash; engine 2.6 on tap</h2>
+        <p>
+          Docs-only: no wiring, no behavior changes. This page loads the
+          repository's live engine build (the v1.0.18 arrangement), and
+          that engine is now <strong>2.6.0</strong> &mdash; the last
+          version this changelog recorded was 2.1 (v1.0.22), so this
+          entry writes down what has quietly arrived at the console
+          since. Defaults are bit-exact across the whole arc, which is
+          why the playground paints exactly as before.
+        </p>
+        <h3>Changed</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>The measured pigment library (2.5).</strong>
+            <code>pigmentLibrary()</code> ships all 12 watercolor
+            formulae of Curtis et al. (1997) Figure&nbsp;5 &mdash; real
+            K/S per channel plus density&nbsp;ρ, staining&nbsp;ω,
+            granulation&nbsp;γ. <code>palette(['french-ultramarine',
+            'burnt-umber', 'hansa-yellow'])</code> takes slugs (or
+            display names) directly, and <code>pigmentColor()</code>
+            KM-renders any pigment to a flat hex for host UIs. The
+            library has its own lab:
+            <code>demos/pigment-library.html</code>.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>N simultaneous channels (2.6).</strong> The palette's
+            <em>length</em> is now the channel count &mdash;
+            <code>palette(wc.pigmentLibrary().map(p =&gt; p.slug))</code>
+            paints with all twelve mixing in one wash, and
+            <code>channels()</code> reads the live count. The GPU paths
+            decline at &ne;3 channels and the CPU carries the sim;
+            per-cell cost is linear in the count. The landing page's
+            hero now runs exactly this &mdash; twelve channels, inks
+            premixed from library pigments.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>Also along the way (2.2&ndash;2.6).</strong>
+            <code>createAsync()</code> with time-sliced paper generation
+            (2.2); opaque canvases, <code>{ opaque: true }</code> (2.3);
+            glaze layering &mdash; <code>layering('glaze')</code>, where
+            blue over yellow is not yellow over blue &mdash; plus the
+            lift-off bead gather and droplet beading (2.4);
+            <code>wetDarken()</code> &mdash; wet paper renders darker
+            until it dries (2.6); <code>mask()</code>/<code>unmask()</code>
+            stamps render immediately, and <code>destroy()</code> no
+            longer leaks the instance through the host ResizeObserver
+            (2.6 fixes).</li>
+        </ul>
 
         <!-- ===== v1.0.23 ===== -->
         <h2 id="cl-1-0-23">v1.0.23 &mdash; stage above the fold</h2>
