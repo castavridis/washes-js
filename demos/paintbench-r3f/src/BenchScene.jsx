@@ -452,13 +452,42 @@ function Candlestick({ phys, targets }) {
 // kinematic so the colliders follow the tilt, and the HUD slider drives the
 // angle through phys.setEasel — main.jsx couples the same angle into the
 // engine's gravity, so paint really runs down the tilted sheet.
+//
+// BALL MODE (phys.setBallMode): the board lifts onto a ball joint at its
+// center — grab the frame that appears around the sheet and tip the board
+// any direction in 3D. Orientation lives as a LEAN VECTOR (lx, lz): the
+// board normal leans φ=|lean| radians toward (lx, lz) in the table plane,
+// and the quaternion is the minimal rotation from up to that normal (for a
+// pure +z lean this IS the old front-edge pitch rotation, so the slider
+// pose is reproduced exactly at mix 0). phys.boardTilt() reports the
+// sheet's downhill in SIM coordinates — the bubble level made gravity.
+const BALL_MAX = 33 * Math.PI / 180; // frame corners stay clear of the table
+const BALL_H = 5.5;                  // pedestal height: half-diagonal · sin(33°) + margin
 function Paper({ sim, targets, phys }) {
   const body = useRef();
   const angle = useRef({ cur: 0, goal: 0 });
+  const lean = useRef({ x: 0, z: 0, gx: 0, gz: 0 }); // cur + goal lean, radians
+  const ball = useRef({ on: false, mix: 0 });
+  const tiltOut = useRef({ x: 0, y: 1, mag: 0 }).current;
+  const furn = useRef();     // table-easel furniture (tray + rails)
+  const ped = useRef();      // the ball pedestal, growing from the table
+  const bubble = useRef();   // the spirit level's bubble
+  const level = useRef();    // the whole spirit level
+  const frameMat = useMemo(() => new THREE.MeshStandardMaterial({
+    color: '#6b4a2f', roughness: 0.6, transparent: true, opacity: 0,
+  }), []);
   const eQuat = useMemo(() => new THREE.Quaternion(), []);
-  const eEuler = useMemo(() => new THREE.Euler(), []);
+  const nTmp = useMemo(() => new THREE.Vector3(), []);
+  const exTmp = useMemo(() => new THREE.Vector3(), []);
+  const ezTmp = useMemo(() => new THREE.Vector3(), []);
+  const dTmp = useMemo(() => new THREE.Vector3(), []);
+  const posTmp = useMemo(() => new THREE.Vector3(), []);
+  const posBall = useMemo(() => new THREE.Vector3(), []);
+  const UPV2 = useMemo(() => new THREE.Vector3(0, 1, 0), []);
   const pivotZ = L.paper.z + L.paper.h / 2; // the sheet's front (low) edge
   const zOff = -L.paper.h / 2;
+  const posEasel = useMemo(() => new THREE.Vector3(L.paper.x, 0.05, pivotZ), [pivotZ]);
+  const pivotW = useMemo(() => new THREE.Vector3(L.paper.x, BALL_H, pivotZ + zOff), [pivotZ, zOff]);
   const tex = useMemo(() => {
     const t = new THREE.CanvasTexture(sim.wc.canvas);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -466,21 +495,105 @@ function Paper({ sim, targets, phys }) {
     return t;
   }, [sim]);
   useEffect(() => () => tex.dispose(), [tex]);
+  useEffect(() => () => frameMat.dispose(), [frameMat]);
   useEffect(() => {
     phys.setEasel = (deg) => { angle.current.goal = clamp(deg, 0, 75) * Math.PI / 180; };
     phys.easelDeg = () => angle.current.cur * 180 / Math.PI;
-  }, [phys]);
+    phys.setBallMode = (on) => {
+      const bl = ball.current;
+      bl.on = !!on;
+      if (on) { // enter carrying the slider's pitch, capped to the joint's range
+        lean.current.gx = 0;
+        lean.current.gz = Math.min(angle.current.goal, BALL_MAX);
+      }
+    };
+    phys.ballMode = () => ball.current.on;
+    phys.setEaselLean = (lx, lz) => { // radians; clamped to the joint's cone
+      const m = Math.hypot(lx, lz);
+      const c = m > BALL_MAX ? BALL_MAX / m : 1;
+      lean.current.gx = lx * c;
+      lean.current.gz = lz * c;
+    };
+    phys.easelLean = () => ({ x: lean.current.gx, z: lean.current.gz });
+    phys.boardPivot = pivotW;
+    phys.boardTilt = () => tiltOut;
+    phys.framePoint = (which) => { // world center of a grab slat (smoke aims here)
+      const m = targets['frame' + (which || 'S')];
+      if (!m) return null;
+      const v = new THREE.Vector3();
+      m.getWorldPosition(v);
+      return { x: v.x, y: v.y, z: v.z };
+    };
+  }, [phys, pivotW, tiltOut]);
   useFrame((_, dtRaw) => {
     tex.needsUpdate = true;
+    const k = Math.min(1, dtRaw * 4);
     const a = angle.current;
-    a.cur += (a.goal - a.cur) * Math.min(1, dtRaw * 4); // ease toward the set angle
+    a.cur += (a.goal - a.cur) * k; // ease toward the set angle
+    const bl = ball.current;
+    bl.mix += ((bl.on ? 1 : 0) - bl.mix) * Math.min(1, dtRaw * 3);
+    // off the ball, the lean eases home to the slider's pure pitch
+    const le = lean.current;
+    const tx = bl.on ? le.gx : 0;
+    const tz = bl.on ? le.gz : a.cur;
+    le.x += (tx - le.x) * k;
+    le.z += (tz - le.z) * k;
+    // orientation: board up leans φ toward (le.x, le.z)
+    const phi = Math.hypot(le.x, le.z);
+    if (phi > 1e-6) nTmp.set(Math.sin(phi) * le.x / phi, Math.cos(phi), Math.sin(phi) * le.z / phi);
+    else nTmp.set(0, 1, 0);
+    eQuat.setFromUnitVectors(UPV2, nTmp);
     const b = body.current;
     if (b) {
-      eQuat.setFromEuler(eEuler.set(a.cur, 0, 0)); // +x rotation lifts the back edge
+      // position: blend the front-edge table pose with the center ball pose
+      posBall.set(0, 0, zOff).applyQuaternion(eQuat).multiplyScalar(-1).add(pivotW);
+      const mix = bl.mix * bl.mix * (3 - 2 * bl.mix); // smoothstep
+      posTmp.lerpVectors(posEasel, posBall, mix);
+      b.setNextKinematicTranslation(posTmp);
       b.setNextKinematicRotation(eQuat);
+    }
+    // the sheet's downhill, in sim coordinates (sim +x = board +x,
+    // sim +y = board +z): project world gravity onto the board plane
+    dTmp.set(nTmp.y * nTmp.x, -(nTmp.x * nTmp.x + nTmp.z * nTmp.z), nTmp.y * nTmp.z);
+    const mag = Math.hypot(nTmp.x, nTmp.z); // = sin(tilt from flat)
+    if (mag > 1e-6) {
+      dTmp.normalize();
+      exTmp.set(1, 0, 0).applyQuaternion(eQuat);
+      ezTmp.set(0, 0, 1).applyQuaternion(eQuat);
+      tiltOut.x = dTmp.dot(exTmp);
+      tiltOut.y = dTmp.dot(ezTmp);
+    } else { tiltOut.x = 0; tiltOut.y = 1; }
+    tiltOut.mag = mag;
+    // dressing: furniture swaps for the frame + pedestal as the ball engages
+    if (furn.current) furn.current.visible = bl.mix < 0.6;
+    frameMat.opacity = bl.mix;
+    if (ped.current) {
+      ped.current.visible = bl.mix > 0.02;
+      ped.current.scale.y = Math.max(0.02, bl.mix);
+    }
+    // the spirit level: the bubble drifts to the high side
+    if (level.current) level.current.visible = bl.mix > 0.4;
+    if (bubble.current) {
+      const kb = 0.5 / BALL_MAX;
+      bubble.current.position.x = -le.x * kb;
+      bubble.current.position.z = -le.z * kb;
     }
   });
   return (
+    <>
+    {/* the ball joint's pedestal — a turned post and brass ball, growing from
+        the table while the board lifts; it stays vertical, so it lives
+        outside the tilting body */}
+    <group ref={ped} position={[L.paper.x, 0, pivotZ + zOff]} visible={false}>
+      <mesh position={[0, (BALL_H - 0.5) / 2, 0]} castShadow>
+        <cylinderGeometry args={[0.22, 0.3, BALL_H - 0.5, 12]} />
+        <meshStandardMaterial color="#4e3826" roughness={0.7} />
+      </mesh>
+      <mesh position={[0, BALL_H - 0.28, 0]} castShadow>
+        <sphereGeometry args={[0.42, 16, 12]} />
+        <meshStandardMaterial color="#b08d57" metalness={0.8} roughness={0.35} />
+      </mesh>
+    </group>
     <RigidBody ref={body} type="kinematicPosition" colliders={false}
       position={[L.paper.x, 0.05, pivotZ]} friction={0.95}>
       <CuboidCollider args={[L.paper.w / 2 + 0.07, L.paper.y / 2, L.paper.h / 2 + 0.07]}
@@ -499,20 +612,71 @@ function Paper({ sim, targets, phys }) {
         <planeGeometry args={[L.paper.w, L.paper.h]} />
         <meshBasicMaterial map={tex} toneMapped={false} />
       </mesh>
-      {/* the board's easel furniture — tray at the pivot, rails up the sides */}
-      <mesh position={[0, 0.16, 0.42]} castShadow>
-        <boxGeometry args={[L.paper.w + 1.6, 0.26, 0.6]} />
-        <meshStandardMaterial color="#4e3826" roughness={0.7} />
+      {/* the board's easel furniture — tray at the pivot, rails up the sides;
+          hides while the ball joint holds the board */}
+      <group ref={furn}>
+        <mesh position={[0, 0.16, 0.42]} castShadow>
+          <boxGeometry args={[L.paper.w + 1.6, 0.26, 0.6]} />
+          <meshStandardMaterial color="#4e3826" roughness={0.7} />
+        </mesh>
+        <mesh position={[-(L.paper.w / 2 + 0.45), 0.02, zOff]} castShadow>
+          <boxGeometry args={[0.34, 0.16, L.paper.h + 1]} />
+          <meshStandardMaterial color="#4e3826" roughness={0.7} />
+        </mesh>
+        <mesh position={[L.paper.w / 2 + 0.45, 0.02, zOff]} castShadow>
+          <boxGeometry args={[0.34, 0.16, L.paper.h + 1]} />
+          <meshStandardMaterial color="#4e3826" roughness={0.7} />
+        </mesh>
+      </group>
+      {/* ball-mode frame: four slats around the sheet — grab one and tip the
+          board. The visible slats fade with the mode; the raycast grab
+          volumes are invisible fat boxes (classify skips them off-ball). */}
+      <mesh position={[0, L.paper.y + 0.05, zOff - (L.paper.h / 2 + 0.55)]} material={frameMat} castShadow>
+        <boxGeometry args={[L.paper.w + 2.1, 0.3, 0.6]} />
       </mesh>
-      <mesh position={[-(L.paper.w / 2 + 0.45), 0.02, zOff]} castShadow>
-        <boxGeometry args={[0.34, 0.16, L.paper.h + 1]} />
-        <meshStandardMaterial color="#4e3826" roughness={0.7} />
+      <mesh position={[0, L.paper.y + 0.05, zOff + (L.paper.h / 2 + 0.55)]} material={frameMat} castShadow>
+        <boxGeometry args={[L.paper.w + 2.1, 0.3, 0.6]} />
       </mesh>
-      <mesh position={[L.paper.w / 2 + 0.45, 0.02, zOff]} castShadow>
-        <boxGeometry args={[0.34, 0.16, L.paper.h + 1]} />
-        <meshStandardMaterial color="#4e3826" roughness={0.7} />
+      <mesh position={[-(L.paper.w / 2 + 0.55), L.paper.y + 0.05, zOff]} material={frameMat} castShadow>
+        <boxGeometry args={[0.6, 0.3, L.paper.h + 1]} />
       </mesh>
+      <mesh position={[L.paper.w / 2 + 0.55, L.paper.y + 0.05, zOff]} material={frameMat} castShadow>
+        <boxGeometry args={[0.6, 0.3, L.paper.h + 1]} />
+      </mesh>
+      <mesh visible={false} position={[0, L.paper.y + 0.1, zOff - (L.paper.h / 2 + 0.75)]}
+        ref={(m) => { targets.frameN = m; if (m) m.userData.zone = 'frame'; }}>
+        <boxGeometry args={[L.paper.w + 2.6, 0.9, 1.3]} />
+      </mesh>
+      <mesh visible={false} position={[0, L.paper.y + 0.1, zOff + (L.paper.h / 2 + 0.75)]}
+        ref={(m) => { targets.frameS = m; if (m) m.userData.zone = 'frame'; }}>
+        <boxGeometry args={[L.paper.w + 2.6, 0.9, 1.3]} />
+      </mesh>
+      <mesh visible={false} position={[-(L.paper.w / 2 + 0.75), L.paper.y + 0.1, zOff]}
+        ref={(m) => { targets.frameW = m; if (m) m.userData.zone = 'frame'; }}>
+        <boxGeometry args={[1.3, 0.9, L.paper.h + 1.2]} />
+      </mesh>
+      <mesh visible={false} position={[L.paper.w / 2 + 0.75, L.paper.y + 0.1, zOff]}
+        ref={(m) => { targets.frameE = m; if (m) m.userData.zone = 'frame'; }}>
+        <boxGeometry args={[1.3, 0.9, L.paper.h + 1.2]} />
+      </mesh>
+      {/* the spirit level, set into the front frame slat: brass ring, white
+          face, and a bubble that drifts to the high side of the board */}
+      <group ref={level} visible={false}
+        position={[L.paper.w / 2 - 0.9, L.paper.y + 0.22, zOff + (L.paper.h / 2 + 0.55)]}>
+        <mesh material={frameMat}>
+          <cylinderGeometry args={[0.72, 0.72, 0.12, 24]} />
+        </mesh>
+        <mesh position={[0, 0.065, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.58, 24]} />
+          <meshStandardMaterial color="#f2efe4" roughness={0.4} transparent opacity={0.92} />
+        </mesh>
+        <mesh ref={bubble} position={[0, 0.1, 0]}>
+          <sphereGeometry args={[0.13, 12, 10]} />
+          <meshStandardMaterial color="#7fb7d6" roughness={0.2} />
+        </mesh>
+      </group>
     </RigidBody>
+    </>
   );
 }
 
@@ -1558,10 +1722,14 @@ function PointerRig({ sim, targets, hover, phys }) {
   const ndc = useMemo(() => new THREE.Vector2(), []);
   const gpos = useMemo(() => new THREE.Vector3(), []);
   const gup = useMemo(() => new THREE.Vector3(), []);
-  const flow = useRef({ prevPaper: null, prevCake: null }).current;
+  const flow = useRef({ prevPaper: null, prevCake: null, frameDrag: null }).current;
+  const fdV1 = useMemo(() => new THREE.Vector3(), []);
+  const fdN = useMemo(() => new THREE.Vector3(), []);
+  const fdQ = useMemo(() => new THREE.Quaternion(), []);
 
   useEffect(() => {
     const el = gl.domElement;
+    phys.hoverZone = () => hover.zone; // smoke-test readout
 
     function classify(e) {
       const r = el.getBoundingClientRect();
@@ -1569,8 +1737,15 @@ function PointerRig({ sim, targets, hover, phys }) {
       ray.setFromCamera(ndc, camera);
       const list = Object.values(targets).filter(Boolean);
       const hits = ray.intersectObjects(list, false);
-      if (!hits.length) return { zone: 'air' };
-      const h = hits[0], zone = h.object.userData.zone || 'bench';
+      // the ball-joint frame only exists while the ball holds the board:
+      // off-ball, its grab volumes are transparent to the ray
+      let h = null;
+      for (const hh of hits) {
+        if ((hh.object.userData.zone || '') === 'frame' && !(phys.ballMode && phys.ballMode())) continue;
+        h = hh; break;
+      }
+      if (!h) return { zone: 'air' };
+      const zone = h.object.userData.zone || 'bench';
       const out = { zone, point: h.point };
       if (zone === 'paper' && h.uv) { out.nx = h.uv.x; out.ny = 1 - h.uv.y; }
       if (zone === 'cake') {
@@ -1624,9 +1799,15 @@ function PointerRig({ sim, targets, hover, phys }) {
       }
       flow.ptrId = e.pointerId;
       e.preventDefault();
-      el.setPointerCapture(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (err) {} // synthetic pointers can't be captured
       const c = classify(e);
       updateHover(e, c);
+      if (c.zone === 'frame') {
+        // grab the ball-jointed board by its frame: an arcball about the
+        // joint — the grab point follows the pointer around the pivot
+        flow.frameDrag = { v0: c.point.clone().sub(phys.boardPivot).normalize() };
+        return;
+      }
       if (c.zone === 'brushpick') {
         sim.pickBrush(c.brushId); // take that brush in hand
         return;
@@ -1680,6 +1861,31 @@ function PointerRig({ sim, targets, hover, phys }) {
 
     function onMove(e) {
       if (flow.ptrId != null && e.pointerId !== flow.ptrId) return; // palms don't steer
+      if (flow.frameDrag) {
+        // nearest point on the pointer ray to the pivot → unit grab vector;
+        // rotate the board's normal by the incremental v0→v1 swing
+        const r = el.getBoundingClientRect();
+        ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+        ray.setFromCamera(ndc, camera);
+        fdV1.copy(phys.boardPivot).sub(ray.ray.origin);
+        const t = fdV1.dot(ray.ray.direction);
+        fdV1.copy(ray.ray.direction).multiplyScalar(t).add(ray.ray.origin).sub(phys.boardPivot);
+        if (fdV1.lengthSq() < 1e-8) return;
+        fdV1.normalize();
+        fdQ.setFromUnitVectors(flow.frameDrag.v0, fdV1);
+        const le = phys.easelLean();
+        const phi = Math.hypot(le.x, le.z);
+        if (phi > 1e-6) fdN.set(Math.sin(phi) * le.x / phi, Math.cos(phi), Math.sin(phi) * le.z / phi);
+        else fdN.set(0, 1, 0);
+        fdN.applyQuaternion(fdQ);
+        if (fdN.y < 0.4) { fdN.y = 0.4; } // the joint's cone, pre-normalize
+        fdN.normalize();
+        const m = Math.hypot(fdN.x, fdN.z);
+        const a2 = Math.asin(Math.min(1, m));
+        phys.setEaselLean(m > 1e-6 ? a2 * fdN.x / m : 0, m > 1e-6 ? a2 * fdN.z / m : 0);
+        flow.frameDrag.v0.copy(fdV1);
+        return;
+      }
       const c = classify(e);
       updateHover(e, c);
       if (!hover.down) { sim.brush.zone = c.zone; return; }
@@ -1705,6 +1911,7 @@ function PointerRig({ sim, targets, hover, phys }) {
       if (e && e.type === 'pointerup' && e.button !== 0) return;
       if (e && flow.ptrId != null && e.pointerId !== flow.ptrId) return;
       flow.ptrId = null;
+      flow.frameDrag = null;
       if (!hover.down) return;
       hover.down = false; sim.brush.down = false;
       hover.dipIntent = false;

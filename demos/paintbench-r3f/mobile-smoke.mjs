@@ -129,7 +129,46 @@ await checkLab('glaze.html', '#stageMixed');
   // auto-lite leaves the rococo set out: the lite rig has no fog
   ok(await page.evaluate(`!!document.getElementById('tiltToggle')`), 'gyro tilt pill present');
   ok(await page.evaluate(`!!window.__bench.wc`), 'bench booted');
-  ok(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs[0] : ''));
+  // ball-joint mode: a sideways+forward lean must land in the engine as a
+  // matching gravityDirection vector (sim +x = board right, +y = downhill)
+  await page.evaluate(`document.getElementById('ballToggle').click()`);
+  await page.waitForTimeout(800); // the board lifts onto the pedestal
+  await page.evaluate(`window.__bench.phys.setEaselLean(0.5, 0.15)`); // right + a little forward
+  await page.waitForTimeout(1400); // lean eases in; the 150ms applier writes gravity
+  const bg = await page.evaluate(`(() => {
+    const wc = window.__bench.wc;
+    const d = wc.gravityDirection();
+    return { d, s: wc.gravityStrength(), mode: window.__bench.phys.ballMode() };
+  })()`);
+  ok(bg.mode === true && bg.d && typeof bg.d === 'object' && bg.d.x > 0.7 && bg.d.y > 0
+    && bg.s > 0.005, `ball lean → gravityDirection vector: ${JSON.stringify(bg)}`);
+  // a real frame grab: drag the south frame edge sideways and the lean turns
+  const lean0 = await page.evaluate(`window.__bench.phys.easelLean()`);
+  const dragInfo = await page.evaluate(`(() => {
+    const phys = window.__bench.phys;
+    const fp = phys.framePoint('S'); // the front grab slat's true world center
+    const p0 = phys.project(fp.x, fp.y, fp.z);
+    const el = document.querySelector('#stage canvas');
+    const ev = (type, x, y) => el.dispatchEvent(new PointerEvent(type, {
+      pointerId: 5, pointerType: 'touch', bubbles: true, buttons: 1,
+      clientX: x, clientY: y, width: 10, height: 10, pressure: 0.5,
+    }));
+    ev('pointerdown', p0.x, p0.y);
+    const zone = phys.hoverZone();
+    for (let i = 1; i <= 10; i++) ev('pointermove', p0.x - i * 14, p0.y - i * 3);
+    ev('pointerup', p0.x - 140, p0.y - 30);
+    return { zone };
+  })()`);
+  await page.waitForTimeout(400);
+  const lean1 = await page.evaluate(`window.__bench.phys.easelLean()`);
+  ok(dragInfo.zone === 'frame'
+    && (Math.abs(lean1.x - lean0.x) > 0.02 || Math.abs(lean1.z - lean0.z) > 0.02),
+    `frame drag (zone '${dragInfo.zone}') turned the board: ${JSON.stringify(lean0)} → ${JSON.stringify(lean1)}`);
+  await page.evaluate(`document.getElementById('ballToggle').click()`); // back to the table easel
+  // OrbitControls cannot capture/release a SYNTHETIC pointer — an artifact of
+  // dispatching PointerEvents from the test, not an app bug
+  const real = errs.filter((e) => !/PointerCapture.*No active pointer/.test(e));
+  ok(real.length === 0, 'no page errors' + (real.length ? ': ' + real[0] : ''));
   await page.close();
 }
 

@@ -116,12 +116,55 @@ $('tiltToggle').addEventListener('click', function () {
   if (!t.supported()) { status('// no gyroscope here — DeviceOrientationEvent unavailable'); return; }
   t.start().then(function (ok) {
     if (!ok) { status('// gyroscope permission declined'); return; }
+    if (ballOn) $('ballToggle').click(); // one hand on the board at a time
     tilt = t;
     $('tiltToggle').classList.add('on');
     easelEl.disabled = true;
     status('gyro easel on — tilt the device and the board (and the washes) follow');
   });
 });
+
+// ---- ball joint: the board lifts onto a ball head — grab the frame that
+// appears around the sheet and tip it any direction in 3D. The sheet's own
+// downhill becomes the gravity (the spirit level on the frame shows it).
+let ballOn = false, ballTimer = null, ballEchoAt = 0;
+$('ballToggle').addEventListener('click', function () {
+  ballOn = !ballOn;
+  if (ballOn && tilt) { tilt.stop(); tilt = null; $('tiltToggle').classList.remove('on'); }
+  if (sim.phys && sim.phys.setBallMode) sim.phys.setBallMode(ballOn);
+  $('ballToggle').classList.toggle('on', ballOn);
+  easelEl.disabled = ballOn;
+  if (ballOn) {
+    ballTimer = setInterval(applyBoard, 150);
+    status('ball joint — grab the frame around the sheet and tip the board; its downhill IS the gravity');
+  } else {
+    clearInterval(ballTimer); ballTimer = null;
+    applyEasel(); // the slider takes the board back
+    status('back on the table easel — the slider drives the tilt');
+  }
+});
+function applyBoard() {
+  const t = sim.phys && sim.phys.boardTilt && sim.phys.boardTilt();
+  if (!t) return;
+  const deg = Math.round(Math.asin(Math.min(1, t.mag)) * 180 / Math.PI);
+  easelEl.value = String(deg);
+  easelRead.textContent = deg + '°⚪';
+  if (t.mag < 0.03) {
+    wc.gravityStrength(0).edgeMode('closed');
+    gravRead.textContent = 'ball joint: level — gravityStrength(0)';
+  } else {
+    const s = 0.03 * t.mag; // same law as the slider: 0.03 × sin(tilt)
+    wc.edgeMode('closed-gravity')
+      .gravityDirection({ x: t.x, y: t.y })
+      .gravityStrength(s);
+    const now = performance.now();
+    if (now - ballEchoAt > 500) {
+      ballEchoAt = now;
+      gravRead.textContent = 'ball ' + deg + "° → gravityDirection({x:" + t.x.toFixed(2) +
+        ', y:' + t.y.toFixed(2) + '}).gravityStrength(' + s.toFixed(3) + ')';
+    }
+  }
+}
 
 // ---- panel ----------------------------------------------------------------
 $('dryNow').addEventListener('click', function () { wc.dry(); status('dry()'); });

@@ -132,6 +132,7 @@
       <button class="pill view" id="viewTop">Overhead</button>
       <button class="pill view" id="viewLow">Low angle</button>
       <button class="pill" id="tiltToggle">🧭 Tilt</button>
+      <button class="pill" id="ballToggle">⚪ Ball</button>
       <button class="pill" id="cakesToggle">🎨 Cakes</button>
       <button class="pill" id="kitToggle">☰ Kit</button>
     </div>
@@ -164,7 +165,7 @@
       </div>
       <input type="range" id="grav" min="0" max="0.03" step="0.001" value="0.015">
       <div class="mini" id="gravReadout">gravityStrength(0) — flat on the table</div>
-      <div class="mini">The EASEL slider up top tilts the drawing board and drives this automatically — <code class="api">gravityStrength(0.03·sin θ)</code>, hanging <code class="api">'down'</code> the sheet. These pills remain for manual play (radial, custom strength).</div>
+      <div class="mini">The EASEL slider up top tilts the drawing board and drives this automatically — <code class="api">gravityStrength(0.03·sin θ)</code>, hanging <code class="api">'down'</code> the sheet. These pills remain for manual play (radial, custom strength). <b>⚪ Ball</b> lifts the board onto a ball joint: grab the frame around the sheet and tip it any direction — the sheet's own downhill becomes <code class="api">gravityDirection({x, y})</code>, and the spirit level on the frame shows it.</div>
       <div class="row" style="margin-top:8px;">
         <button class="pill" id="runsToggle">runs(false)</button>
       </div>
