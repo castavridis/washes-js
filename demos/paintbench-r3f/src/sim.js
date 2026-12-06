@@ -19,7 +19,13 @@ export const T = {
   WATERLOAD_MAX: 1.2,       // the brush caps cell wetness at 1.0; >~0.6 adds little
   STRENGTH_BASE: 0.65,
   SHARE_MIN: 0.05,          // pigment share below this is not stroked or shown
+  CAKE_DEPTH: 1.0,          // a fresh slab holds a full INCH of pigment (1.0 = 1")
+  CAKE_ERODE: 0.12,         // inches carved at the swirl's centre per unit of grinding
+  CAKE_SUPPLY_FADE: 0.2,    // pickups only thin over the last fifth-inch above the pan
 };
+
+// the depth field: how much of the inch is left under each spot of a slab
+export const CAKE_GRID = 13; // 13x13 samples — matches the well mesh's 12x12 segments
 
 // The paint tray: exactly three cakes, always — the engine palette stays at
 // three channels (palette([a,b,c]) swaps a slot, never grows). The array is
@@ -116,12 +122,15 @@ export function createSim(hostEl, statusFn) {
   })();
   for (const d of DRAWER_CAKES) refreshColor(d.slug);
 
-  // ---- the cakes are MINI WASHES ------------------------------------------
+  // ---- the cakes are MINI WASHES over an INCH of pigment -------------------
   // Each tray slot runs its own tiny engine instance in 'mixed' layering (no
   // glaze fix), pre-filled with a saturated slab of its pigment. A wet brush
   // genuinely LIFTS pigment off the surface — swirl marks stay visible, damp
   // darkens via the mini's own wetDarken, and stains are real paint strokes
-  // in the foreign pigment's channel.
+  // in the foreign pigment's channel. The mini is only the SURFACE, though:
+  // beneath it sits the cake's depth field (freshCake().depth), a full inch
+  // of pigment that re-feeds the surface as the brush lifts it, until a spot
+  // is worked clean through and the pan shows.
   const cakeHosts = [];
   const cakeWash = [null, null, null];
   function initCakeWash(slot) {
@@ -174,9 +183,60 @@ export function createSim(hostEl, statusFn) {
   const glass = { murk: zeroByPig(), spilled: false };
   // each cake: wear (worked-down dullness), damp (water left by the brush —
   // darkens the slab exactly the way wetDarken darkens the sheet, drying
-  // away over a few seconds) and stain (FOREIGN pigment a dirty brush rubbed
-  // onto the surface; it tints pickups until washed off)
-  const freshCake = () => ({ wear: 0, damp: 0, stain: {} });
+  // away over a few seconds), stain (FOREIGN pigment a dirty brush rubbed
+  // onto the surface; it tints pickups until washed off) and depth — the cake
+  // is an INCH of pigment, not a painted film: a 13x13 field of how much of
+  // that inch remains under each spot. The brush carves it, the scene digs
+  // the slab mesh with it, and pickups only die where the pan shows through.
+  const freshCake = () => ({
+    wear: 0, damp: 0, stain: {},
+    depth: new Float32Array(CAKE_GRID * CAKE_GRID).fill(T.CAKE_DEPTH),
+    rev: 0,      // bumped on every carve so the scene re-digs the well mesh
+    removed: 0,  // total volume carved out, in cell·inches — drives wear
+    hitPan: false,
+  });
+  // inches of pigment left under (u, v) — bilinear over the depth field
+  function depthAt(cake, u, v) {
+    const d = cake && cake.depth;
+    if (!d) return T.CAKE_DEPTH;
+    const g = CAKE_GRID - 1;
+    const x = clamp(u, 0, 1) * g, y = clamp(v, 0, 1) * g;
+    const x0 = Math.min(g - 1, x | 0), y0 = Math.min(g - 1, y | 0);
+    const fx = x - x0, fy = y - y0, r0 = y0 * CAKE_GRID + x0;
+    const a = d[r0] * (1 - fx) + d[r0 + 1] * fx;
+    const b = d[r0 + CAKE_GRID] * (1 - fx) + d[r0 + CAKE_GRID + 1] * fx;
+    return a * (1 - fy) + b * fy;
+  }
+  // carve `vol` inches off the field at (u, v), cone falloff over `rad` (uv units)
+  function erodeCake(cake, u, v, vol, rad) {
+    const d = cake && cake.depth;
+    if (!d || vol <= 0) return false;
+    const g = CAKE_GRID - 1;
+    const r = Math.max(1, Math.ceil(rad * g));
+    const cx = Math.round(clamp(u, 0, 1) * g), cy = Math.round(clamp(v, 0, 1) * g);
+    let carved = 0;
+    for (let gy = Math.max(0, cy - r); gy <= Math.min(g, cy + r); gy++) {
+      for (let gx = Math.max(0, cx - r); gx <= Math.min(g, cx + r); gx++) {
+        const fall = 1 - Math.hypot(gx - cx, gy - cy) / (r + 0.5);
+        if (fall <= 0) continue;
+        const i = gy * CAKE_GRID + gx;
+        const take = Math.min(d[i], vol * fall);
+        d[i] -= take; carved += take;
+      }
+    }
+    if (carved > 0) {
+      cake.removed += carved;
+      // a slab is ~CAKE_GRID² cell·inches of pigment; wear is the fraction gone
+      cake.wear = Math.min(1, cake.removed / (CAKE_GRID * CAKE_GRID * T.CAKE_DEPTH));
+      cake.rev++;
+    }
+    // the moment any worked spot reaches the pan, say so once
+    if (!cake.hitPan && d[cy * CAKE_GRID + cx] <= 0.01) {
+      cake.hitPan = true;
+      return true;
+    }
+    return false;
+  }
   const cakes = Object.fromEntries(PIGS.map((k) => [k, freshCake()]));
   const dip = { active: false, maxDepth: 0, gained: 0 };
   const wisps = [];   // {dx, dz, y01, r, a, vy, color} — glass-local; y01: 1 surface → 0 bottom
@@ -367,6 +427,11 @@ export function createSim(hostEl, statusFn) {
     const mini = cakeWash[slot];
     const cu = u === undefined ? 0.5 : clamp(u, 0.05, 0.95);
     const cv = v === undefined ? 0.5 : clamp(v, 0.05, 0.95);
+    const footprint = 0.15 * (1 + 0.6 * brush.splay);
+    // the inch below the brush: how much pigment is left here, and how freely
+    // it still comes up (full supply until the last fifth-inch above the pan)
+    const depthLeft = depthAt(cake, cu, cv);
+    const supply = clamp(depthLeft / T.CAKE_SUPPLY_FADE, 0, 1);
     // the brush wets the slab regardless of pickup — damp shows, then dries
     cake.damp = Math.min(1, cake.damp + dist * 0.5 * Math.sqrt(brush.water));
     // the wet bristles work the mini wash: a water stroke in 'mixed' layering
@@ -376,8 +441,20 @@ export function createSim(hostEl, statusFn) {
       mini.stroke(cu, cv, {
         pigment: 'water',
         strength: 0.45 * Math.sqrt(brush.water),
-        nradius: 0.15 * (1 + 0.6 * brush.splay),
+        nradius: footprint,
       });
+      // …and the inch beneath answers: lifting the film exposes fresh pigment
+      // from below, so the slab stays saturated however hard it is worked.
+      // Only as the supply thins near the pan does the re-stamp fade and the
+      // binder genuinely start to show through.
+      if (supply > 0.03) {
+        mini.paintLoad(0.5 * supply).waterLoad(0.15);
+        mini.stroke(cu, cv, {
+          pigment: slot,
+          strength: 0.35 * supply,
+          nradius: footprint * 0.9,
+        });
+      }
     }
     // a loaded brush DIRTIES the pan: foreign pigment rubs onto the surface
     // and sits there as a stain, like a real paintbox
@@ -418,20 +495,36 @@ export function createSim(hostEl, statusFn) {
       if (cake.stain[p] < 1e-3) delete cake.stain[p];
       else stainTot += cake.stain[p];
     }
-    // base pigment gain, throttled while the surface is dirty
+    // base pigment gain, throttled while the surface is dirty and starved
+    // where the inch has been worked through to the pan
     const clean = 1 / (1 + stainTot * 6);
-    let gain = dist * T.SWIRL_PIG_PER_UNIT * Math.sqrt(brush.water) * clean;
-    gain = Math.min(1 - brush.pigs[pig], gain);
+    const grind = dist * T.SWIRL_PIG_PER_UNIT * Math.sqrt(brush.water) * clean * supply;
+    // grinding carves the inch down whether or not the bristles can hold more
+    if (grind > 0 && erodeCake(cake, cu, cv, grind * T.CAKE_ERODE, footprint)) {
+      status("// scrrk — the brush hits the pan: the inch of '" + pig + "' is worked through here");
+    }
+    const gain = Math.min(1 - brush.pigs[pig], grind);
     if (gain > 0) {
       brush.pigs[pig] += gain;
       brush.water = Math.max(0, brush.water - gain * T.SWIRL_WATER_COST);
-      cake.wear = Math.min(1, cake.wear + gain * 0.02);
       const now = performance.now();
       if (now - swirlEchoAt > 250) {
         swirlEchoAt = now;
-        status('paintLoad(' + Math.min(1, totalPigs()).toFixed(2) + ") — loading '" + pig + "'");
+        status('paintLoad(' + Math.min(1, totalPigs()).toFixed(2) + ") — loading '" + pig
+          + "' · " + depthLeft.toFixed(2) + '" of pigment under the brush');
       }
     }
+  }
+
+  // the depth field itself, for the scene's well mesh (null on a missing cake)
+  function cakeDepth(pig) {
+    const c = cakes[pig];
+    if (!c || !c.depth) return null;
+    return { grid: c.depth, n: CAKE_GRID, rev: c.rev };
+  }
+  // inches of pigment left under (u, v) of a cake — for readouts and tests
+  function cakeDepthAt(pig, u, v) {
+    return cakes[pig] ? depthAt(cakes[pig], u, v) : T.CAKE_DEPTH;
   }
 
   // what a cake's surface stain looks like, for the scene's slab tint
@@ -610,5 +703,6 @@ export function createSim(hostEl, statusFn) {
     updateMurkReadout, age, swapCake, refreshColor,
     BRUSHES, pickBrush, brushScale, activeBrushIndex, tipColor,
     DRAWER_CAKES, cakeStainInfo, dampFactor, setTool, activeTool, cakeWashCanvas,
+    cakeDepth, cakeDepthAt,
   };
 }
