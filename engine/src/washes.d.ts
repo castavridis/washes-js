@@ -582,6 +582,8 @@ export interface Preset {
   wetDarken?: number;
   /** v2.4 — runs (free water flows downhill under gravity). */
   runs?: boolean;
+  /** v2.6 — rounded run fronts (0..1). See `runFront()`. */
+  runFront?: number;
   /** v2.5 — lift-off bead gather strength (0..1). See `liftBead()`. */
   liftBead?: number;
   /** v2.5 — droplet beading strength (0..1). See `beading()`. */
@@ -642,8 +644,12 @@ export interface CreateOptions {
   wetDarken?: number;
   /** v2.4 — start with runs on (free water flows downhill under gravity). See `runs()`. */
   runs?: boolean;
+  /** v2.6 — initial rounded-run-front strength (0..1, default 0). See `runFront()`. */
+  runFront?: number;
   /** v2.5 — initial lift-off bead gather strength (0..1, default 0). See `liftBead()`. */
   liftBead?: number;
+  /** v2.6.1 — start with the adaptive steps-per-frame governor on. See `adaptiveSteps()`. */
+  adaptiveSteps?: boolean;
   /** v2.5 — initial droplet beading strength (0..1, default 0). See `beading()`. */
   beading?: number;
   /** v2.5 — initial beading pigment lead (0..5, default 1.6). See `beadingLead()`. */
@@ -768,6 +774,8 @@ export interface WashesEventMap {
   rescale: { scale: number; gridWidth: number; gridHeight: number };
   /** The auto performance governor shifted resolution. */
   perflevel: { level: PerfLevel; scale: number; gridWidth: number; gridHeight: number };
+  /** v2.6.1 — the adaptive-steps governor shifted (see `adaptiveSteps()`). */
+  simsteps: { steps: 1 | 2 };
   /** `palette()` changed the pigment set. Mirror: `palettechange` (v2.0.0 — was camelCase `paletteChange`). */
   palettechange: { custom: boolean };
   /** Gouache mode toggled or its auto-LERP recomputed. Mirror: `gouachechange`. */
@@ -1067,6 +1075,21 @@ export interface WashesInstance {
   perfLevel(): PerfLevel;
 
   /**
+   * v2.6.1 — adaptive steps-per-frame. On, the loop drops from the
+   * classic two simSteps per rAF to one while frame intervals run over
+   * budget (~26ms sustained) and climbs back when the frame's busy time
+   * shows headroom (~11ms sustained) — water slows for a moment instead
+   * of the page stuttering. Nothing is reallocated or rescaled (no
+   * rebuild hitch, the painting is untouched), so it composes with
+   * {@link autoPerf}. CPU sim backend only — the GPU sim is never the
+   * frame's long pole. Listen via `on('simsteps')`. Default off.
+   */
+  adaptiveSteps(): boolean;
+  adaptiveSteps(v: boolean): WashesInstance;
+  /** v2.6.1 — the governor's current step count (2 unless shifted). */
+  stepsPerFrame(): 1 | 2;
+
+  /**
    * v1.4 — rebuild the grid at the host's current size. v2.0.0 —
    * PRESERVES the painting (resampled into the new grid) unless
    * `{ wipe: true }`; chains. (v1 always wiped — that behavior lives on
@@ -1321,6 +1344,21 @@ export interface WashesInstance {
    */
   runs(): boolean;
   runs(v: boolean): WashesInstance;
+
+  /**
+   * v2.6 — rounded run fronts: 0 (off, default) to 1. At 0 a run's head
+   * streams nearly all its free water into one cell a pass — faster than
+   * the channel behind feeds it — so the advancing front is a starved
+   * one-cell point and the run reads as a growing wedge. With x on, the
+   * head slows against dry paper so water mounds into a bulb behind the
+   * contact line, and its push lands as a three-cell cap, so the run
+   * advances as a rounded bead in motion. Only the dry-paper contact
+   * line is shaped: wet-into-wet flow, channels, and everything with
+   * runs off are untouched. No effect unless `runs()` is on (with
+   * gravity, runs' own rule).
+   */
+  runFront(): number;
+  runFront(x: number): WashesInstance;
 
   /**
    * v2.5 — lift-off gather: when the brush leaves the paper (pointer
@@ -1735,6 +1773,8 @@ export interface WashesInstance {
     reactivation: number;
     /** v2.4 — whether runs are on. */
     runs: boolean;
+    /** v2.6 — rounded run-front strength. */
+    runFront: number;
     /** v2.5 — glaze scrub-to-lift strength. */
     scrub: number;
     /** v2.5 — glaze wet-stain rate. */

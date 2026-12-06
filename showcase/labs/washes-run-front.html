@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — rounded run fronts</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#5e9ac9; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1240px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #sheets{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .stage{ width:100%; aspect-ratio:1/1; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; cursor:crosshair; }
+  .cap{ margin-top:6px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); text-align:center; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  @media (max-width:860px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #sheets{ grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Rounded run fronts</h1>
+    <p class="sub">With <code class="api">runs</code> on, a drip's head used to starve: it streams water forward faster than the channel feeds it, so the front advances as a one-cell point — a growing wedge. <code class="api">runFront(x)</code> makes the contact line wait and mound into a bulb, and lands its push as a 3-cell cap: the run advances as a rounded bead in motion. Click to drop paint on BOTH tilted sheets; hold to keep feeding. Only the left sheet rounds.</p>
+
+    <div class="grp">
+      <div class="lab">Front — <code class="api">runFront(x)</code>, left sheet</div>
+      <input type="range" id="rf" min="0" max="1" step="0.05" value="1">
+      <div class="mini" id="rfReadout">runFront(1.00) — the head pins, mounds, and rolls down fat</div>
+      <div class="mini">The right sheet stays at <code class="api">runFront(0)</code> — the exact v2.4 wedge, for comparison.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Gravity — <code class="api">gravityDirection(d).gravityStrength(s)</code></div>
+      <div class="row">
+        <button class="pill on" data-grav="down">down</button>
+        <button class="pill" data-grav="left">left</button>
+        <button class="pill" data-grav="radial">radial</button>
+      </div>
+      <div class="mini" style="margin:8px 0 4px;">Strength</div>
+      <input type="range" id="gs" min="0.005" max="0.03" step="0.001" value="0.02">
+      <div class="mini" id="gravReadout"></div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Paint — <code class="api">paint(.., name)</code></div>
+      <div class="row">
+        <button class="pill" data-pig="rose">rose</button>
+        <button class="pill" data-pig="yellow">yellow</button>
+        <button class="pill on" data-pig="blue">blue</button>
+      </div>
+      <div class="mini" style="margin:8px 0 4px;">Pigment in the water</div>
+      <input type="range" id="ink" min="0.1" max="1" step="0.05" value="0.6">
+      <div class="mini" id="inkReadout">ink 0.60 — a loaded wet dab; hold the pointer down and the dab keeps feeding, like a brush parked on the sheet</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Drying — <code class="api">evaporation(x)</code></div>
+      <input type="range" id="evap" min="2" max="12" step="0.5" value="6">
+      <div class="mini" id="evapReadout">evaporation(6)</div>
+    </div>
+
+    <div class="grp">
+      <div class="row">
+        <button class="pill" id="race">drip race</button>
+        <button class="pill" id="reset">Reset</button>
+      </div>
+      <div class="mini">Drip race feeds three sources along the top of both sheets — wedges right, beads left.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="sheets">
+      <div>
+        <div class="stage" id="stageA"></div>
+        <div class="cap" id="capA">runFront(1) — the head mounds and rolls</div>
+      </div>
+      <div>
+        <div class="stage" id="stageB"></div>
+        <div class="cap">runFront(0) — the v2.4 starved wedge</div>
+      </div>
+    </div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../../engine/dist/washes.standalone.js"></script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const status = m => { statusEl.textContent = m; };
+
+const mk = (host, runFront) => window.Washes.create(host, { gpu:false, pointer:false, canvasScale:1, runs:true, runFront });
+const A = mk($('stageA'), 1);   // the rounded sheet
+const B = mk($('stageB'), 0);   // the control
+const BOTH = [A, B];
+for (const wc of BOTH){ wc.paperColor('#fdf3ee'); wc.paintLoad(0.6); wc.waterLoad(2); wc.evaporation(6); wc.wetDarken(0.9); wc.dry(); }
+
+let pig = 'blue', grav = 'down';
+
+function applySettings(){
+  const rf = Number($('rf').value), evap = Number($('evap').value), ink = Number($('ink').value);
+  A.runFront(rf);
+  for (const wc of BOTH) wc.evaporation(evap);
+  $('rfReadout').textContent = 'runFront('+rf.toFixed(2)+')' + (rf === 0 ? ' — off: both sheets match' : rf < 0.5 ? ' — a gentle blunting' : ' — the head pins, mounds, and rolls down fat');
+  $('capA').textContent = 'runFront('+rf.toFixed(2)+') — the head mounds and rolls';
+  $('evapReadout').textContent = 'evaporation('+evap+')';
+  $('inkReadout').textContent = 'ink '+ink.toFixed(2)+' — a loaded wet dab; hold the pointer down and the dab keeps feeding, like a brush parked on the sheet';
+  return { rf, evap, ink };
+}
+
+function applyGravity(){
+  const gs = Number($('gs').value);
+  for (const wc of BOTH) wc.edgeMode('closed-gravity').gravityDirection(grav).gravityStrength(gs);
+  $('gravReadout').textContent = "edgeMode('closed-gravity').gravityDirection('"+grav+"').gravityStrength("+gs+") + runs(true)";
+  status('gravity: '+grav+' @ '+gs);
+}
+
+// A loaded wet dab on both sheets: enough free water to run at once.
+function dab(nx, ny, R){
+  const ink = Number($('ink').value);
+  for (const wc of BOTH){
+    wc.paint(nx, ny, R, pig, 0.65*ink);
+    wc.paint(nx, ny, R*0.8, 'water', 0.6);
+  }
+}
+
+// Hold-to-feed: while the pointer is down, the press point keeps dripping —
+// a brush parked on the sheet — so a long run forms and the two fronts can
+// be watched side by side while they move.
+let feeding = null, feedTimer = null;
+function startFeed(nx, ny){
+  feeding = { nx, ny };
+  dab(nx, ny, 0.045);
+  if (feedTimer) clearInterval(feedTimer);
+  feedTimer = setInterval(() => { if (feeding) dab(feeding.nx, feeding.ny, 0.035); }, 140);
+  status('paint('+nx.toFixed(2)+', '+ny.toFixed(2)+", .., '"+pig+"') — feeding while held; both sheets get the same water");
+}
+function moveFeed(nx, ny){ if (feeding){ feeding.nx = nx; feeding.ny = ny; dab(nx, ny, 0.035); } }
+function stopFeed(){
+  if (!feeding) return;
+  feeding = null;
+  if (feedTimer){ clearInterval(feedTimer); feedTimer = null; }
+  for (const wc of BOTH) wc.penUp();
+  status('lifted — watch the two fronts: a bead on the left, a wedge on the right');
+}
+
+function locate(wc, e){
+  const r = wc.displayRect();
+  return { nx:(e.clientX - r.x) / r.width, ny:(e.clientY - r.y) / r.height };
+}
+for (const [el, wc] of [[$('stageA'), A], [$('stageB'), B]]){
+  el.addEventListener('pointerdown', e => {
+    if (el.setPointerCapture) try{ el.setPointerCapture(e.pointerId); }catch(_){}
+    const p = locate(wc, e); startFeed(p.nx, p.ny);
+  });
+  el.addEventListener('pointermove', e => { const p = locate(wc, e); moveFeed(p.nx, p.ny); });
+  el.addEventListener('pointerup', stopFeed);
+  el.addEventListener('pointerleave', stopFeed);
+  el.addEventListener('pointercancel', stopFeed);
+}
+
+document.querySelectorAll('[data-pig]').forEach(b => b.addEventListener('click', ()=>{
+  pig = b.dataset.pig;
+  document.querySelectorAll('[data-pig]').forEach(x=>x.classList.toggle('on', x===b));
+  status('pigment: '+pig);
+}));
+document.querySelectorAll('[data-grav]').forEach(b => b.addEventListener('click', ()=>{
+  grav = b.dataset.grav;
+  document.querySelectorAll('[data-grav]').forEach(x=>x.classList.toggle('on', x===b));
+  applyGravity();
+}));
+$('gs').addEventListener('input', applyGravity);
+$('rf').addEventListener('input', applySettings);
+$('ink').addEventListener('input', applySettings);
+$('evap').addEventListener('input', applySettings);
+
+// Three timed sources along the top: a race the eye can compare.
+$('race').addEventListener('click', ()=>{
+  const xs = [0.25, 0.5, 0.75];
+  let n = 0;
+  const t = setInterval(() => {
+    for (const x of xs) dab(x, 0.16, 0.035);
+    if (++n >= 14){ clearInterval(t); for (const wc of BOTH) wc.penUp(); }
+  }, 140);
+  status('drip race — three fed sources on both sheets; beads left, wedges right');
+});
+$('reset').addEventListener('click', ()=>{
+  for (const wc of BOTH){ wc.reset(); wc.paperColor('#fdf3ee'); wc.dry(); }
+  applySettings();
+  applyGravity();
+  status('reset — both sheets wiped');
+});
+
+applySettings();
+applyGravity();
+status("ready — press and hold anywhere to feed a drip on both sheets; tilt is already on ('down' @ 0.02)");
+</script>
+</body>
+</html>

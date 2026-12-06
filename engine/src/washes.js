@@ -1396,19 +1396,25 @@ function initGpuSim(gl, GW, GH) {
     // The display canvas mounts inside targetEl. Its size is
     // determined by targetEl's bounding rect at creation time;
     // resizing the target later requires calling instance.resize().
-    const canvas = document.createElement("canvas");
-    // v0.55 — Default cursor:none on the canvas. Hosts that want a custom
-    // brush-preview cursor (claude.ai uses one) toggle the default cursor
-    // off so their JS-positioned ring is the only visible cursor. Hosts
-    // that DON'T need a custom cursor can override via CSS:
-    //     #my-host canvas { cursor: default; }
-    // Without this default, the browser shows crosshair on <canvas>
-    // elements (historic default) which bleeds through transparent
-    // preview rings.
-    canvas.style.cssText =
-      "display:block;position:absolute;inset:0;width:100%;height:100%;" +
-      "touch-action:none;cursor:none;";
-    targetEl.appendChild(canvas);
+    // v2.6.1 — worker mode (washes-worker-client.js) hands in an
+    // OffscreenCanvas the page transferred over: render into IT instead
+    // of creating and mounting a DOM canvas. An OffscreenCanvas has no
+    // style and no parent, so the cosmetic setup is skipped with it.
+    const canvas = options.displayCanvas || document.createElement("canvas");
+    if (!options.displayCanvas) {
+      // v0.55 — Default cursor:none on the canvas. Hosts that want a custom
+      // brush-preview cursor (claude.ai uses one) toggle the default cursor
+      // off so their JS-positioned ring is the only visible cursor. Hosts
+      // that DON'T need a custom cursor can override via CSS:
+      //     #my-host canvas { cursor: default; }
+      // Without this default, the browser shows crosshair on <canvas>
+      // elements (historic default) which bleeds through transparent
+      // preview rings.
+      canvas.style.cssText =
+        "display:block;position:absolute;inset:0;width:100%;height:100%;" +
+        "touch-action:none;cursor:none;";
+      targetEl.appendChild(canvas);
+    }
     // v1.2 (item 8) — the canvas is position:absolute; inset:0, so it only
     // fills targetEl when targetEl is itself a containing block. A statically
     // positioned host lets every instance's canvas escape to the nearest
@@ -2457,6 +2463,10 @@ function initGpuSim(gl, GW, GH) {
     const WET_DARKEN_MAX = 0.3; // fraction of the colour removed at full knob + full wet
     // v2.4 — runs: free water flows downhill under gravity (sim-core RUNS)
     let _runs = false;
+    // v2.6 — rounded run fronts: a drip's head slows against dry paper and
+    // mounds into a bulb, and its push lands as a 3-cell cap (sim-core
+    // 'Round fronts' note). 0 = off (default, bit-exact); 0..1 = rounding.
+    let _runFront = 0;
     // v2.5 — lift-off bead gather: at stroke end (pointer lift / penUp),
     // a well-loaded deposit contracts toward the lift point (sim-core
     // LIFTB block — the meniscus-snap inverse of edge darkening).
@@ -2650,6 +2660,15 @@ function createSimCore(env) {
     // Test-only: force the generic k<CH code paths even at CH === 3, so
     // the generic branches' bit-exactness is provable mechanically.
     _forceGeneric = !!b.forceGenericCh;
+    // v2.6.1 — channel-activity list (see the CHANNEL ACTIVITY block).
+    // Every rebind reallocates or re-scans: bind, rescale, palette
+    // resize and state load all come through here.
+    _forceAllCh = !!b.forceAllChannels;
+    if (!_chFlags || _chFlags.length !== CH) {
+      _chFlags = new Uint8Array(CH);
+      _chIdx = new Int32Array(CH);
+    }
+    recomputeChannelActivity();
   }
   // ---- per-call live state (runtime-mutable via the host API) ----
   let evaporationRate, dryingPaused, edgeDarkeningEnabled, _advectionMode,
@@ -2673,6 +2692,68 @@ function createSimCore(env) {
   // v2.6 — channel count + test-only generic-path override (see
   // refreshBindings). CH defaults to 3 until the first refresh.
   let CH = 3, _forceGeneric = false;
+  // v2.6.1 — CHANNEL ACTIVITY. A pigment plane that has never carried
+  // mass is all zeros, and every per-channel pass over a zero plane is a
+  // proven no-op (sums gain +0.0, writes re-write 0 — both exact in
+  // IEEE float, so skipping is bit-identical). The hot generic-CH loops
+  // therefore iterate only the channels in _chIdx[0.._chCount), via the
+  // single-header idiom
+  //   for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
+  // which swaps in for `for (let k = 0; k < CH; k++)` without touching
+  // the body. Flags are conservative: set when a stamp can deposit into
+  // a channel (pigment / nonzero rainbow weight), never cleared during a
+  // run, and recomputed from the planes on every refreshBindings (bind,
+  // rescale, palette resize, state load all rebind). The host mirrors
+  // new-mass writes of its own (loadState at CH ≠ 3) through
+  // markChannelActive / recomputeChannelActivity.
+  // forceAllChannels (bindings, test/benchmark valve) pins every channel
+  // active so the skip's bit-exactness is provable mechanically, the
+  // same way forceGenericCh proves the generic branches.
+  let _chFlags = null, _chIdx = null, _chCount = 3, _forceAllCh = false;
+  function _rebuildChIdx() {
+    let n = 0;
+    for (let k = 0; k < CH; k++) if (_chFlags[k]) _chIdx[n++] = k;
+    _chCount = n;
+  }
+  function markChannelActive(k) {
+    if (k >= 0 && k < CH && !_chFlags[k]) {
+      _chFlags[k] = 1;
+      _rebuildChIdx();
+    }
+  }
+  function _planeHasMass(plane) {
+    for (let i = 0; i < plane.length; i++) if (plane[i] !== 0) return true;
+    return false;
+  }
+  function recomputeChannelActivity() {
+    // At CH === 3 every channel stays pinned active: the classic
+    // 3-channel surface predates activity tracking and has legacy
+    // direct-plane writers (the test harness's _debug_* injects, the
+    // GPU state sync) that never pass a choke point — and with the
+    // unrolled fast paths carrying the hot loops there is nothing to
+    // win by skipping at 3 channels anyway. At CH > 3 every deposit
+    // provably enters through applyStamp or a state load.
+    if (_forceAllCh || CH === 3) {
+      _chFlags.fill(1);
+      _rebuildChIdx();
+      return;
+    }
+    for (let k = 0; k < CH; k++) {
+      _chFlags[k] =
+        _planeHasMass(g[k]) || _planeHasMass(d[k]) ||
+        (fb !== null && _planeHasMass(fb[k])) ||
+        (ft !== null && _planeHasMass(ft[k]))
+          ? 1 : 0;
+    }
+    // dVel (the fade spring, live-bound) can outlive its pigment by a
+    // few frames; a nonzero spring keeps evaporate's settled-skip
+    // honest only if its channel stays listed.
+    if (dVel) {
+      for (let k = 0; k < CH; k++)
+        if (!_chFlags[k] && _planeHasMass(dVel[k])) _chFlags[k] = 1;
+    }
+    _rebuildChIdx();
+  }
   function _refreshLive() {
     const s = env.live();
     evaporationRate = s.evaporationRate; dryingPaused = s.dryingPaused;
@@ -2690,6 +2771,7 @@ function createSimCore(env) {
     VEL_CLAMP = s.VEL_CLAMP; PIGMENTS = s.PIGMENTS;
     _glaze = s.layering === "glaze" && !!fb && !!ft && !!fArm;
     _runs = !!s.runs;
+    _runFront = +s.runFront || 0;
     _beading = +s.beading || 0;
     _beadLead = s.beadingLead === undefined ? 1.6 : +s.beadingLead || 0;
     if (_glaze) _refreshGlazeParams(s.reactivation, s.scrub, s.wetStain);
@@ -2864,6 +2946,22 @@ function createSimCore(env) {
   //                up to RUN_SUBSTEPS_MAX: drips run in seconds while
   //                washes dry in minutes, and an explicit pass moves water
   //                at most one cell.
+  //   Round fronts v2.6 — opt-in runFront(x), 0..1. At 0 (default, the
+  //                exact v2.4 behavior) a head streams RUN_BEAD_SPEED of
+  //                its free water into ONE cell a pass — faster than the
+  //                channel feeds it (RUN_STREAM), so the tip is always
+  //                starved: the driest, narrowest point of the run, a
+  //                growing wedge. A real running bead is the opposite:
+  //                the contact line advances SLOWER than the body feeds
+  //                it, so water mounds into a bulb at the front. With x
+  //                on, a head or released bead advancing onto DRY paper
+  //                (a) slows toward RUN_FRONT_TIP (lerped by x), letting
+  //                the mound build, and (b) blunts: its push splits into
+  //                a cap — the picked receiver plus its two flanking
+  //                octant neighbours, RUN_FRONT_SIDE·x each — so the
+  //                front lands as a rounded 3-cell arc, not a point.
+  //                Wet-into-wet flow (channels, beads inside a channel)
+  //                is untouched: only the dry-paper contact line rounds.
   // Stateless — derived from the wet field every pass, so save/load stays
   // exact. Mass-conserving (water and pigment) except where an OPEN edge in
   // the flow direction lets a run drain off the sheet. Masks are
@@ -2889,7 +2987,11 @@ function createSimCore(env) {
   const RUN_CARRY = 0.5;
   const RUN_SUBSTEP_PER = 0.006;
   const RUN_SUBSTEPS_MAX = 5;
+  const RUN_FRONT_TIP = 0.3; // dry-tip speed at runFront(1) (from RUN_BEAD_SPEED at 0)
+  const RUN_FRONT_SIDE = 0.2; // share of a rounded front's push to each flank
+  const RUN_FRONT_GATE = 0.25; // free water a head needs to advance onto dry paper at runFront(1)
   let _runs = false;
+  let _runFront = 0; // runFront(x) — see the 'Round fronts' note above
   let _runMoved = 0; // water moved by the last runWater() call (diagnostic)
   const RUN_FILM = RUN_HOLD - RUN_PAPER_K; // below this a cell is dry paper
 
@@ -3145,23 +3247,23 @@ function createSimCore(env) {
     // per-channel terms are formed as n_k = d+g before any outer add, so
     // at CH === 3 every float op matches the old unrolled body bitwise.
     let sNew = 0;
-    for (let k = 0; k < CH; k++) sNew += d[k][i] + g[k][i];
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) sNew += d[k][i] + g[k][i];
     if (sNew > 0) {
       let sTop = 0;
-      for (let k = 0; k < CH; k++) sTop += ft[k][i];
+      for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) sTop += ft[k][i];
       if (sNew >= GLAZE_MIN_LAYER && sNew >= _gShiftRatio * sTop) {
         if (sTop > 0) {
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             const b = fb[k][i] + ft[k][i];
             fb[k][i] = b > FIXED_MAX ? FIXED_MAX : b;
           }
         }
-        for (let k = 0; k < CH; k++) {
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
           const n = d[k][i] + g[k][i];
           ft[k][i] = n > FIXED_MAX ? FIXED_MAX : n;
         }
       } else {
-        for (let k = 0; k < CH; k++) {
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
           const n = d[k][i] + g[k][i];
           const t = ft[k][i] + n;
           ft[k][i] = t > FIXED_MAX ? FIXED_MAX : t;
@@ -3179,7 +3281,7 @@ function createSimCore(env) {
         if (y > _setMaxY) _setMaxY = y;
       }
     }
-    for (let k = 0; k < CH; k++) { d[k][i] = 0; g[k][i] = 0; }
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) { d[k][i] = 0; g[k][i] = 0; }
     fArm[i] = 1;
   }
 
@@ -3189,7 +3291,7 @@ function createSimCore(env) {
   // brush stamp and the host's rewet/flood/lift/splash verbs.
   function liftFixedCell(i, frac) {
     if (!(frac > 0)) return;
-    for (let k = 0; k < CH; k++) {
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
       let fr = frac * FIXED_LIFT * _gL[k];
       if (!(fr > 0)) continue;
       if (fr > 1) fr = 1;
@@ -3223,7 +3325,7 @@ function createSimCore(env) {
     const p = pickup === undefined ? GLAZE_PICKUP : pickup;
     let pk = p * frac;
     if (pk > 1) pk = 1;
-    for (let k = 0; k < CH; k++) {
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
       const gk = g[k];
       gk[i] -= gk[i] * pk;
       let fr = frac * _gS[k];
@@ -3255,7 +3357,7 @@ function createSimCore(env) {
   // frac·FIXED_LIFT·L_k of each band's pigment, top band first.
   function removeFixedCell(i, frac) {
     if (!(frac > 0)) return;
-    for (let k = 0; k < CH; k++) {
+    for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
       let fr = frac * FIXED_LIFT * _gL[k];
       if (!(fr > 0)) continue;
       if (fr > 1) fr = 1;
@@ -3376,7 +3478,7 @@ function createSimCore(env) {
             interiorRow && x >= 1 && x <= GW - 2 ? pressure[i] : 0;
           let hit = wet[i] > 1e-6 || p > thr;
           if (!hit) {
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               if (gs[k][i] > thr) { hit = true; break; }
             }
           }
@@ -3941,7 +4043,7 @@ function createSimCore(env) {
             const lenL1 = Math.abs(ux) + Math.abs(vy);
             if (lenL1 * adt > 1) cellAdt = 1 / lenL1;
           }
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             const gk = g[k][i];
             if (gk < 0.0008) continue;
             let outFlux = 0;
@@ -4056,7 +4158,7 @@ function createSimCore(env) {
               else sy = GH - 1.001;
             }
             if (offCanvas) {
-              for (let k = 0; k < CH; k++) g_tmp[k][i] = 0;
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) g_tmp[k][i] = 0;
               continue;
             }
             const sx0 = sx | 0;
@@ -4068,7 +4170,7 @@ function createSimCore(env) {
             const w01 = (1 - fx) * fy;
             const w11 = fx * fy;
             const j = sy0_ * GW + sx0;
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const gk = g[k];
               g_tmp[k][i] =
                 (w00 * gk[j] +
@@ -4196,7 +4298,7 @@ function createSimCore(env) {
         x1 = Math.min(GW - 1, activeMaxX + 1);
       const y0 = Math.max(0, activeMinY - 1),
         y1 = Math.min(GH - 1, activeMaxY + 1);
-      for (let k = 0; k < CH; k++) {
+      for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
         const arr = g[k];
         const src = g_tmp[k];
         for (let y = y0; y <= y1; y++) {
@@ -4245,7 +4347,7 @@ function createSimCore(env) {
           if (vy <= 0) continue; // not outflow
           let flux = vy * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -4262,7 +4364,7 @@ function createSimCore(env) {
           if (vy <= 0) continue;
           let flux = vy * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -4279,7 +4381,7 @@ function createSimCore(env) {
           if (ux <= 0) continue;
           let flux = ux * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -4296,7 +4398,7 @@ function createSimCore(env) {
           if (ux <= 0) continue;
           let flux = ux * adt;
           if (flux > 1) flux = 1;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             gs[k][i] *= 1 - flux;
             ds[k][i] *= 1 - flux;
           }
@@ -4362,7 +4464,7 @@ function createSimCore(env) {
         const perSubstepCfl = maxL1 * subDt;
         const useClampSafety = perSubstepCfl > 1;
         for (let s = 0; s < numSubsteps; s++) {
-          for (let k = 0; k < CH; k++)
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
             _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
           _advectStep(subDt, useClampSafety);
           _commitAdvectionCopyback();
@@ -4373,14 +4475,14 @@ function createSimCore(env) {
         // Slightly diffusive (bilinear smoothing) which reads as natural
         // soft watercolor blending — typically a feature.
         _lastAdvectionSubsteps = 1;
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
         _advectStepSemiLagrangian(baseAdt);
         _commitAdvectionCopyback();
       } else {
         // 'standard' or 'clamp' — single pass at baseAdt.
         _lastAdvectionSubsteps = 1;
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
         _advectStep(baseAdt, mode === "clamp");
         _commitAdvectionCopyback();
@@ -4398,7 +4500,7 @@ function createSimCore(env) {
       // v2.6 — generic CH branch (frozen 3-channel tail below). Identical
       // Laplacian per channel.
       if (CH !== 3 || _forceGeneric) {
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           _copyRectRows(g_tmp[k], g[k], cpx0, cpx1, cpy0, cpy1);
         for (let y = y0; y <= y1; y++) {
           const yo = y * GW;
@@ -4418,7 +4520,7 @@ function createSimCore(env) {
               ip1 = i + 1,
               im_g = i - GW,
               ip_g = i + GW;
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const tk = g_tmp[k];
               const c = tk[i];
               g[k][i] =
@@ -4500,7 +4602,7 @@ function createSimCore(env) {
               continue;
             if (wet[i] < 0.04) continue;
             const h = paperH[i];
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const pk = PIGMENTS[k];
               const den = pk.density, sta = pk.staining, gra = pk.granulation;
               const hg = 1 - h * gra;
@@ -4645,7 +4747,7 @@ function createSimCore(env) {
 
             if (arm[i] !== 0) {
               arm[i] = 0;
-              for (let k = 0; k < CH; k++) {
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                 const rk = _gR[k];
                 const t = ft[k][i];
                 if (t > 0 && rk > 0) {
@@ -4659,7 +4761,7 @@ function createSimCore(env) {
             }
 
             const h = paperH[i];
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const pk = PIGMENTS[k];
               const den = pk.density, sta = pk.staining, gra = pk.granulation;
               const hg = 1 - h * gra;
@@ -4887,16 +4989,16 @@ function createSimCore(env) {
               continue;
             if (wet[i] === 0 && u[i] === 0 && v[i] === 0) {
               let rest = true;
-              for (let k = 0; k < CH; k++) {
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                 if (g[k][i] !== 0) { rest = false; break; }
               }
               if (rest && fadeSpring0) {
-                for (let k = 0; k < CH; k++) {
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                   if (dVel[k][i] !== 0) { rest = false; break; }
                 }
               }
               if (rest && glazeG) {
-                for (let k = 0; k < CH; k++) {
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                   if (d[k][i] !== 0) { rest = false; break; }
                 }
               }
@@ -4906,14 +5008,14 @@ function createSimCore(env) {
             if (w < 0.025) {
               if (glazeG) settleGlazeCell(i);
               else
-                for (let k = 0; k < CH; k++) {
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
                   let nd = d[k][i] + g[k][i];
                   if (nd > MAX_PIGMENT) nd = MAX_PIGMENT;
                   d[k][i] = nd;
                   g[k][i] = 0;
                 }
               if (fadeSpring0) {
-                for (let k = 0; k < CH; k++) dVel[k][i] = 0;
+                for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) dVel[k][i] = 0;
               }
               w = 0;
               u[i] = 0;
@@ -5192,7 +5294,7 @@ function createSimCore(env) {
               wet[j] += amt;
             }
             const rideFrac = pigFrac * wgt;
-            for (let c = 0; c < CH; c++) {
+            for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) {
               let ride = g[c][i] * rideFrac;
               if (ride <= 0) continue;
               const roomP = MAX_PIGMENT - g[c][j];
@@ -5213,7 +5315,7 @@ function createSimCore(env) {
       const kd = BEAD_PIG_DIFF * _beading;
       for (let y = y0; y <= y1; y++) {
         const a = y * GW + Math.max(0, x0 - 1), b = y * GW + Math.min(GW - 1, x1 + 1) + 1;
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           g_tmp[k].set(g[k].subarray(a, b), a);
       }
       for (let y = y0; y <= y1; y++) {
@@ -5228,7 +5330,7 @@ function createSimCore(env) {
           const okC = wt[i - GW] > BEAD_FRINGE && !(maskActive && mask[i - GW] > MASK_THRESHOLD);
           const okD = wt[i + GW] > BEAD_FRINGE && !(maskActive && mask[i + GW] > MASK_THRESHOLD);
           if (!(okA || okB || okC || okD)) continue;
-          for (let c = 0; c < CH; c++) {
+          for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) {
             const gc = g_tmp[c];
             const gi = gc[i];
             let dsum = 0;
@@ -5363,7 +5465,7 @@ function createSimCore(env) {
     // neighbours, a front at 30° could only advance in two-across-one-down
     // stairs, and a ring's rim faceted into an octagon.
     const _D8X = [1, 1, 0, -1, -1, -1, 0, 1], _D8Y = [0, 1, 1, 1, 0, -1, -1, -1];
-    let _r8ax = 1, _r8ay = 0, _r8bx = 1, _r8by = 0, _r8wa = 1, _r8wb = 0;
+    let _r8ax = 1, _r8ay = 0, _r8bx = 1, _r8by = 0, _r8wa = 1, _r8wb = 0, _r8k = 0;
     function _run8(dx, dy) {
       // octant k: the direction lies in [k·45°, (k+1)·45°), y down
       const adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
@@ -5382,7 +5484,7 @@ function createSimCore(env) {
       let wb = ca === cb ? 0 : ca / (ca - cb);
       if (!(wb > 1e-9)) wb = 0; else if (wb > 1 - 1e-9) wb = 1;
       _r8ax = ax; _r8ay = ay; _r8bx = bx; _r8by = by;
-      _r8wa = 1 - wb; _r8wb = wb;
+      _r8wa = 1 - wb; _r8wb = wb; _r8k = k;
     }
 
     // A drip's head picks between its two downhill cells so the drip stays
@@ -5425,7 +5527,7 @@ function createSimCore(env) {
     function _runMove(i, j, amt, w) {
       const cf = (amt / w) * RUN_CARRY;
       wet[i] -= amt; wet[j] += amt;
-      for (let k = 0; k < CH; k++) {
+      for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
         const gk = g[k];
         let p = g_tmp[k][i] * cf;
         const r = MAX_PIGMENT - gk[j];
@@ -5532,6 +5634,9 @@ function createSimCore(env) {
       }
       let speed = RUN_SPEED_BASE + _gravityStrength * RUN_SPEED_GAIN;
       if (speed > RUN_SPEED_MAX) speed = RUN_SPEED_MAX;
+      // runFront: the dry-paper tip slows toward RUN_FRONT_TIP — below the
+      // channel's RUN_STREAM feed — so water mounds into a bulb at the head
+      const tipSpeed = RUN_BEAD_SPEED - _runFront * (RUN_BEAD_SPEED - RUN_FRONT_TIP);
       const sc = s_scale > 0 ? s_scale : 1;
       let R = Math.round(RUN_GATHER / sc);
       if (R < 2) R = 2;
@@ -5549,7 +5654,7 @@ function createSimCore(env) {
       for (let y = _rgY0; y <= _rgY1; y++) {
         const a = y * GW + _rgX0, b = y * GW + _rgX1 + 1;
         wet_tmp.set(wet.subarray(a, b), a);
-        for (let k = 0; k < CH; k++)
+        for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci])
           g_tmp[k].set(g[k].subarray(a, b), a);
       }
       const wt = wet_tmp;
@@ -5590,7 +5695,7 @@ function createSimCore(env) {
           }
           // donor-cell split between the two downhill neighbours of eight
           if (radial) _run8(dx, dy);
-          const ax8 = _r8ax, ay8 = _r8ay, bx8 = _r8bx, by8 = _r8by, wa8 = _r8wa, wb8 = _r8wb;
+          const ax8 = _r8ax, ay8 = _r8ay, bx8 = _r8bx, by8 = _r8by, wa8 = _r8wa, wb8 = _r8wb, k8 = _r8k;
           let free = (w - hold) * speed;
           let one = false; // a head or a released bead: one receiver
 
@@ -5627,14 +5732,18 @@ function createSimCore(env) {
             }
             if (narrow) {
               // only a few cells wide along the edge: a drip's head (or a
-              // lone bead) — it keeps running while it has a little to spare
-              if (w - hold < RUN_BEAD_TIP) continue;
+              // lone bead) — it keeps running while it has a little to
+              // spare. With runFront on, a head facing DRY paper pins
+              // until it holds RUN_FRONT_GATE·x of free water (the 'Round
+              // fronts' note): the contact line waits while the stream
+              // fills a bulb behind it, then advances as a bead.
+              if (w - hold < RUN_BEAD_TIP + (wd <= RUN_FILM ? _runFront * RUN_FRONT_GATE : 0)) continue;
               // the tip (dry paper below) runs on fast; a bead INSIDE the
               // channel (wet, if drier, below) passes on half its water a
               // pass — moving nearly all of it one cell a pass shifted a
               // bead / gap / bead pattern down the drip intact, and its
               // pigment read as light lines across the run until it spread
-              free = (w - hold) * (wd <= RUN_FILM ? RUN_BEAD_SPEED : RUN_STREAM);
+              free = (w - hold) * (wd <= RUN_FILM ? tipSpeed : RUN_STREAM);
               one = true;
             } else if (w <= RUN_BODY) {
               continue; // a thin edge just holds
@@ -5654,7 +5763,7 @@ function createSimCore(env) {
               }
               if (best === c) {
                 if (S[c] * sc * sc < RUN_BEAD_VOL || w - hold < RUN_BEAD) continue;
-                free = (w - hold) * RUN_BEAD_SPEED; // released
+                free = (w - hold) * tipSpeed; // released
                 one = true;
               } else {
                 // one step along the edge toward the peak, into standing
@@ -5717,6 +5826,38 @@ function createSimCore(env) {
               if (dryA && !dryB) { wA = 0; wB = 1; } else if (dryB && !dryA) { wA = 1; wB = 0; }
             }
           }
+          // Rounded front (runFront, the 'Round fronts' note): a head or a
+          // released bead advancing onto DRY paper lands as a cap — the two
+          // octants flanking the picked receiver each take RUN_FRONT_SIDE·x
+          // of the push first, the receiver the rest below. Wet-into-wet
+          // flow keeps the single path.
+          if (one && _runFront > 0) {
+            const rk = wA > 0 ? k8 : (k8 + 1) & 7;
+            const nx0 = x + _D8X[rk], ny0 = y + _D8Y[rk];
+            if (nx0 >= 1 && nx0 <= GW - 2 && ny0 >= 1 && ny0 <= GH - 2 &&
+                wt[ny0 * GW + nx0] <= RUN_FILM) {
+              const side = free * RUN_FRONT_SIDE * _runFront;
+              for (let q = -1; q <= 1; q += 2) {
+                const fk = (rk + q + 8) & 7;
+                const cx2 = x + _D8X[fk], cy2 = y + _D8Y[fk];
+                if (cx2 < 1 || cx2 > GW - 2 || cy2 < 1 || cy2 > GH - 2) continue;
+                const fj = cy2 * GW + cx2;
+                if (maskActive && mask[fj] > MASK_THRESHOLD) continue;
+                if (wt[fj] > w) continue; // never into wetter water
+                let amt = side;
+                const room = RUN_WET_MAX - wet[fj];
+                if (amt > room) amt = room;
+                if (!(amt > 0)) continue;
+                _runMove(i, fj, amt, w);
+                moved += amt;
+                free -= amt;
+                if (cx2 < rMinX) rMinX = cx2;
+                if (cx2 > rMaxX) rMaxX = cx2;
+                if (cy2 < rMinY) rMinY = cy2;
+                if (cy2 > rMaxY) rMaxY = cy2;
+              }
+            }
+          }
           for (let q = 0; q < 2; q++) {
             const share = q === 0 ? wA : wB;
             if (share === 0) continue;
@@ -5734,7 +5875,7 @@ function createSimCore(env) {
               // open edge in the flow direction: the run drains off
               const cf = (amt / w) * RUN_CARRY;
               wet[i] -= amt;
-              for (let k = 0; k < CH; k++) g[k][i] -= g_tmp[k][i] * cf;
+              for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) g[k][i] -= g_tmp[k][i] * cf;
               moved += amt;
               continue;
             }
@@ -5915,7 +6056,7 @@ function createSimCore(env) {
           pressure[i] += presGain * f2;
           const liftFrac = liftGain * f2;
           if (liftFrac > 0) {
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               const dval = d[k][i];
               if (dval < 0.001) continue;
               const lift = dval * liftFrac;
@@ -5946,7 +6087,7 @@ function createSimCore(env) {
           const subFrac = 0.22 * f2;
           if (subFrac <= 0) continue;
           const keep = 1 - subFrac;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             g[k][i] *= keep;
             d[k][i] *= keep;
           }
@@ -6011,7 +6152,7 @@ function createSimCore(env) {
         for (let px = minX; px <= maxX; px++) {
           const i = row + px;
           wet_tmp[i] = 0;
-          for (let c = 0; c < CH; c++) g_tmp[c][i] = 0;
+          for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) g_tmp[c][i] = 0;
         }
       }
       for (let py = minY; py <= maxY; py++) {
@@ -6047,7 +6188,7 @@ function createSimCore(env) {
             wet_tmp[i] -= amt;
             wet_tmp[j] += amt;
             const rideFrac = (amt / w) * LIFTB_CARRY;
-            for (let c = 0; c < CH; c++) {
+            for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) {
               let ride = g[c][i] * rideFrac;
               if (ride <= 0) continue;
               const roomP = MAX_PIGMENT - (g[c][j] + g_tmp[c][j]);
@@ -6064,7 +6205,7 @@ function createSimCore(env) {
         for (let px = minX; px <= maxX; px++) {
           const i = row + px;
           wet[i] += wet_tmp[i];
-          for (let c = 0; c < CH; c++) g[c][i] += g_tmp[c][i];
+          for (let ci = 0, c = _chIdx[0]; ci < _chCount; c = _chIdx[++ci]) g[c][i] += g_tmp[c][i];
         }
       }
 
@@ -6125,13 +6266,13 @@ function createSimCore(env) {
           const f2 = falloff * falloff;
           const clearAmount = strength * f2;
           const keep = Math.max(0, 1 - clearAmount);
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             d[k][i] *= keep;
             g[k][i] *= keep;
           }
           if (_glaze) {
             // The paper tool is an eraser — it clears dried bands too.
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
               ft[k][i] *= keep;
               fb[k][i] *= keep;
             }
@@ -6147,6 +6288,8 @@ function createSimCore(env) {
     if (stamp.kind === "rainbow") {
       // v2.6 — weights may carry any CH entries (the host sizes them).
       const rw = stamp.weights;
+      // v2.6.1 — a nonzero weight can deposit into its channel.
+      for (let k = 0; k < CH; k++) if (rw[k] !== 0) markChannelActive(k);
       const wetGain = stamp.wetGain;
       const presGain = stamp.presGain;
       const depositMult = stamp.depositMult;
@@ -6166,7 +6309,7 @@ function createSimCore(env) {
           const falloff = 1 - Math.sqrt(d2) / r;
           const f2 = falloff * falloff;
           const add = strength * f2 * depositMult;
-          for (let k = 0; k < CH; k++) {
+          for (let ci = 0, k = _chIdx[0]; ci < _chCount; k = _chIdx[++ci]) {
             const gk = g[k];
             let na = gk[i] + add * rw[k];
             if (na > MAX_PIGMENT) na = MAX_PIGMENT;
@@ -6182,6 +6325,7 @@ function createSimCore(env) {
     }
 
     // kind === 'pigment' — single channel, optional texture modulation
+    markChannelActive(stamp.channel); // v2.6.1 — new mass enters here
     const arr = g[stamp.channel];
     const pigDepositMult = stamp.depositMult;
     const tex = stamp.texture;
@@ -6303,6 +6447,12 @@ function createSimCore(env) {
       stick: _gW ? Array.from(_gW) : Array.from({ length: CH }, () => 0),
       wetStain: _wetStain,
     }),
+    // v2.6.1 — channel activity (see the CHANNEL ACTIVITY block). The
+    // host marks its own new-mass writes (loadState) and reads the live
+    // list for the render loop; the returned arrays are the live
+    // internals, not copies — treat them as read-only.
+    markChannelActive, recomputeChannelActivity,
+    channelActivity: () => ({ flags: _chFlags, idx: _chIdx, count: _chCount }),
     settleGlazeCell, liftFixedCell, removeFixedCell, takeSettledRect,
     FIXED_MAX, GLAZE_MIN_LAYER, GLAZE_SHIFT_MIN, FIXED_LIFT,
     GLAZE_SCRUB, SCRUB_FLOOR, GLAZE_PICKUP, GLAZE_STAIN, scrubFixedCell,
@@ -6388,6 +6538,9 @@ function createSimCore(env) {
       }
       // Restored content is unknown to the rect tracker — start full and
       // let the next shrink scan tighten to what actually arrived.
+      // v2.6.1 — same for the channel-activity list: the snapshot's mass
+      // arrived outside the stamp choke points, so re-scan the planes.
+      _simCore.recomputeChannelActivity();
       setActiveRectFull();
       markCanvasActive();
     }
@@ -6436,6 +6589,7 @@ function createSimCore(env) {
         maskRectMinY = my0;
         maskRectMaxY = my1;
       }
+      _simCore.recomputeChannelActivity(); // v2.6.1 — see the @1 unpack
       setActiveRectFull();
       markCanvasActive();
     }
@@ -6562,14 +6716,47 @@ function createSimCore(env) {
     // v2.6 — the N-channel twin: vals[k] is channel k's amount in this
     // film. Same math (concentration-weighted K/S per RGB wavelength,
     // one KM film); accumulators start at 0, which is exact.
+    //
+    // v2.6.1 — three refinements, each bit-exact against the plain
+    // 0..CH-1 loop because a zero amount contributes exactly +0.0 to
+    // every accumulator and the active list stays in ascending k order
+    // (so the nonzero adds happen in the same sequence):
+    //   - iterate the sim core's active-channel list (_rAIdx/_rAN,
+    //     hoisted by render() before any call lands here) instead of
+    //     all CH channels;
+    //   - skip channels with no amount in THIS film (different inks sit
+    //     in different places on the sheet);
+    //   - read K/S from the flat copies (_pigKFlat/_pigSFlat at k*3+c,
+    //     refreshed per render by _refreshKSFlat) instead of chasing
+    //     PIGMENTS[k].K[c] through two objects per term.
+    let _rAIdx = null, _rAN = 0;
+    let _pigKFlat = null, _pigSFlat = null;
+    function _refreshKSFlat() {
+      if (!_pigKFlat || _pigKFlat.length !== CH * 3) {
+        _pigKFlat = new Float64Array(CH * 3);
+        _pigSFlat = new Float64Array(CH * 3);
+      }
+      // Copied per render, not cached: PIGMENTS can swap wholesale
+      // (palette, gouache mode) and PIGMENTS_LERPED mutates in place on
+      // paperColor() changes. CH×6 doubles is nothing next to one row
+      // of cells.
+      for (let k = 0; k < CH; k++) {
+        const P = PIGMENTS[k], o = k * 3;
+        _pigKFlat[o] = P.K[0]; _pigKFlat[o + 1] = P.K[1]; _pigKFlat[o + 2] = P.K[2];
+        _pigSFlat[o] = P.S[0]; _pigSFlat[o + 1] = P.S[1]; _pigSFlat[o + 2] = P.S[2];
+      }
+    }
     function _kmLayerN(vals, xs, bgR, bgG, bgB) {
       const inv = 1 / xs;
       let Kr = 0, Kg = 0, Kb = 0, Sr = 0, Sg = 0, Sb = 0;
-      for (let k = 0; k < CH; k++) {
-        const w = vals[k] * inv;
-        const P = PIGMENTS[k];
-        Kr += P.K[0] * w; Kg += P.K[1] * w; Kb += P.K[2] * w;
-        Sr += P.S[0] * w; Sg += P.S[1] * w; Sb += P.S[2] * w;
+      for (let ci = 0; ci < _rAN; ci++) {
+        const k = _rAIdx[ci];
+        const xv = vals[k];
+        if (xv === 0) continue;
+        const w = xv * inv;
+        const o = k * 3;
+        Kr += _pigKFlat[o] * w; Kg += _pigKFlat[o + 1] * w; Kb += _pigKFlat[o + 2] * w;
+        Sr += _pigSFlat[o] * w; Sg += _pigSFlat[o + 1] * w; Sb += _pigSFlat[o + 2] * w;
       }
       const thickness = xs < 4 ? xs : 4;
       _kmR = kmReflect(Kr, Sr, thickness, bgR);
@@ -6853,6 +7040,15 @@ function createSimCore(env) {
       // goldens pin the 3-channel path, the n-channels tests cover this one.
       if (CH !== 3) {
         _ensureRenderScratch();
+        // v2.6.1 — per-render hoists for the KM path: the sim core's
+        // active-channel list (inactive planes are all-zero, so reading
+        // them adds exactly +0.0 — skipping is bit-identical) and the
+        // flat K/S copies _kmLayerN reads. Scratch slots of inactive
+        // channels are never read (_kmLayerN iterates the same list), so
+        // they need no clearing.
+        _refreshKSFlat();
+        const _act = _simCore.channelActivity();
+        _rAIdx = _act.idx; _rAN = _act.count;
         const glazeOnN = _layering === "glaze" && fBase !== null;
         const _fadePxN = _edgeFadePixels;
         const _fadeActiveN = _fadePxN > 0;
@@ -6867,19 +7063,19 @@ function createSimCore(env) {
           for (let x = xStart; x <= xEnd; x++) {
             const i = yo + x;
             let xt = 0;
-            for (let k = 0; k < CH; k++) {
+            for (let ci = 0, k = _rAIdx[0]; ci < _rAN; k = _rAIdx[++ci]) {
               const xv = g[k][i] + d[k][i];
               _rwx[k] = xv;
               xt += xv;
             }
             let bxt = 0, txt = 0, fxt = 0;
             if (glazeOnN) {
-              for (let k = 0; k < CH; k++) {
+              for (let ci = 0, k = _rAIdx[0]; ci < _rAN; k = _rAIdx[++ci]) {
                 const bv = fBase[k][i];
                 _rbx[k] = bv;
                 bxt += bv;
               }
-              for (let k = 0; k < CH; k++) {
+              for (let ci = 0, k = _rAIdx[0]; ci < _rAN; k = _rAIdx[++ci]) {
                 const tv = fTop[k][i];
                 _rtx[k] = tv;
                 txt += tv;
@@ -7589,6 +7785,7 @@ function createSimCore(env) {
     // INITIAL STATE — wet canvas + two splotches close but separate
     // ============================================================
     function placeInitialSplotch(cx, cy, radius, pigmentIdx) {
+      _simCore.markChannelActive(pigmentIdx); // v2.6.1 — direct deposit
       const r2 = radius * radius;
       for (
         let py = Math.max(0, cy - radius);
@@ -13864,6 +14061,10 @@ function _ensureTextureNoise(mode) {
         WET_DIFFUSION, PIGMENT_DIFFUSION, EDGE_KERNEL, EDGE_KERNEL_LARGE,
         MASK_THRESHOLD,
         fb: fBase, ft: fTop, fArm,
+        // v2.6.1 — test valve: pin every channel active so the
+        // channel-activity skip's bit-exactness is provable end to end
+        // (see the CHANNEL ACTIVITY block in washes-sim-core.js).
+        forceAllChannels: !!options.forceAllChannels,
       }),
       live: () => ({
         evaporationRate, dryingPaused, edgeDarkeningEnabled,
@@ -13875,6 +14076,7 @@ function _ensureTextureNoise(mode) {
         gravityBiasX: _gravityBiasX, gravityBiasY: _gravityBiasY,
         edgeMode: _edgeMode, fadeEnabled, dVel, VEL_CLAMP, PIGMENTS,
         layering: _layering, reactivation: _reactivation, runs: _runs,
+        runFront: _runFront,
         beading: _beading, beadingLead: _beadingLead,
         scrub: _pigmentScrub, wetStain: _wetStain,
       }),
@@ -14052,6 +14254,12 @@ function _ensureTextureNoise(mode) {
     }
     // v2.4 — runs (water flows downhill while gravity is on)
     if (options.runs !== undefined) _runs = !!options.runs;
+    // v2.6 — rounded run fronts
+    if (options.runFront !== undefined) {
+      const _rf = +options.runFront;
+      if (isFinite(_rf)) _runFront = _rf < 0 ? 0 : _rf > 1 ? 1 : _rf;
+      else console.warn("[washes] create: runFront must be a number 0..1; got", options.runFront);
+    }
     // v2.5 — lift-off bead gather
     if (options.liftBead !== undefined) {
       const _lb = +options.liftBead;
@@ -14515,6 +14723,14 @@ function _ensureTextureNoise(mode) {
     // size. Deliberately does NOT auto-rebuild on ordinary live resizes
     // (rebuilding wipes the painting) — hosts wanting that call remeasure().
     let _builtForW = 0, _builtForH = 0; // set post-init below
+    // v2.6 — hold the host ResizeObserver at instance scope so destroy()
+    // can disconnect it. In a local const inside _startHostWatch it is
+    // unreachable from teardown: the observer keeps observing targetEl
+    // (which outlives the instance) for the page's whole life, and its
+    // callback closure pins the entire createInstance scope — every
+    // N-sized Float32Array grid, the WebGL context, gpuSimHandle — so a
+    // full instance leaks on every create()/destroy() cycle.
+    let _hostResizeObserver = null;
     function _hostDegenerate() { return _builtForW < 8 || _builtForH < 8; }
     function _remeasureNow() {
       // rebuildScale emits 'rescale' itself (v1.24) — no second emit here.
@@ -14533,10 +14749,10 @@ function _ensureTextureNoise(mode) {
       }
       try {
         if (typeof ResizeObserver === "function") {
-          const _ro = new ResizeObserver(() => {
+          _hostResizeObserver = new ResizeObserver(() => {
             if (_hostDegenerate() && instanceWindow.innerWidth >= 8 && instanceWindow.innerHeight >= 8) _remeasureNow();
           });
-          _ro.observe(targetEl);
+          _hostResizeObserver.observe(targetEl);
           return;
         }
       } catch (_) {}
@@ -14570,6 +14786,50 @@ function _ensureTextureNoise(mode) {
     let _perfBusyEma = 4;
     let _perfIdleMs = 0;
     let _autoPerf = false;
+    // v2.6.1 — adaptive steps-per-frame governor. The loop classically
+    // runs TWO simSteps per rAF; on a machine (or a channel count) that
+    // can't carry that, the whole page janks. adaptiveSteps(true) drops
+    // to one step per frame while frames run over budget and returns to
+    // two when there's headroom — water moves at half speed for a
+    // moment instead of the frame stuttering. Unlike autoPerf this
+    // never reallocates or rescales anything (no rebuild hitch, the
+    // painting is untouched); the two governors compose. CPU backend
+    // only — the GPU sim is never the frame's long pole. Thresholds
+    // follow autoPerf's: interval EMA > ~26ms sustained drops to 1,
+    // busy EMA < ~11ms sustained restores 2, with shift cooldowns.
+    let _adaptSteps = false;
+    let _stepsNow = 2;
+    let _stepsEma = 16, _stepsBusyEma = 4, _stepsPrevT = null;
+    let _stepsBad = 0, _stepsGood = 0, _stepsLastShift = 0;
+    function _stepsTick(now) {
+      if (_stepsPrevT != null) {
+        const dt = now - _stepsPrevT;
+        if (dt > 0 && dt < 250) {
+          _stepsEma += (dt - _stepsEma) * 0.08;
+          const busy = _stepsPrevBusy;
+          if (busy >= 0 && busy < 100) _stepsBusyEma += (busy - _stepsBusyEma) * 0.08;
+          if (_stepsNow === 2 && _stepsEma > 26) {
+            if (++_stepsBad >= 12 && now - _stepsLastShift > 1000) {
+              _stepsNow = 1; _stepsBad = 0; _stepsGood = 0; _stepsLastShift = now;
+              _emit("simsteps", { steps: 1 });
+            }
+          } else _stepsBad = 0;
+          if (_stepsNow === 1 && _stepsBusyEma < 11) {
+            if (++_stepsGood >= 30 && now - _stepsLastShift > 2000) {
+              _stepsNow = 2; _stepsBad = 0; _stepsGood = 0; _stepsLastShift = now;
+              _emit("simsteps", { steps: 2 });
+            }
+          } else _stepsGood = 0;
+        }
+      }
+      _stepsPrevT = now;
+    }
+    // Last frame's busy time (loop start → loop end), recorded at the
+    // bottom of the loop so _stepsTick can read a complete frame.
+    let _stepsPrevBusy = -1;
+    // The create() option lives here, after the governor state (the main
+    // options block runs before these declarations).
+    if (options.adaptiveSteps !== undefined) _adaptSteps = !!options.adaptiveSteps;
     let _perfLevelIdx = 0;
     let _perfBaseScale = null;
     let _perfEma = 16, _perfBad = 0, _perfGood = 0, _perfPrevT = null, _perfLastShift = 0;
@@ -14792,9 +15052,12 @@ function _ensureTextureNoise(mode) {
           // a worker or GPU backend slots in behind the same interface).
           // Params are informational for the CPU adapter — simStep reads
           // closure state — but real for future backends.
+          // v2.6.1 — the adaptive-steps governor may halve the classic
+          // two-steps-per-frame while frames run over budget.
           const _stepParams = _buildGpuSimParams();
+          if (_adaptSteps) _stepsTick(_frameBusyStart);
           _simBackend.step(_stepParams);
-          _simBackend.step(_stepParams);
+          if (!_adaptSteps || _stepsNow === 2) _simBackend.step(_stepParams);
         }
       }
       const tAfterSim = perfEnabled ? performance.now() : 0;
@@ -14899,6 +15162,10 @@ function _ensureTextureNoise(mode) {
           try { _frameCbs[_i](_dt, _elapsed, api); } catch (_e) { /* keep loop alive */ }
         }
       }
+
+      // v2.6.1 — record this frame's busy time for the adaptive-steps
+      // governor (it reads a COMPLETE previous frame at the next tick).
+      if (_adaptSteps) _stepsPrevBusy = performance.now() - _frameBusyStart;
 
       rafToken = requestAnimationFrame(loop);
     }
@@ -16652,6 +16919,24 @@ function _ensureTextureNoise(mode) {
         if (_runs) markCanvasActive();
         return api;
       },
+      // v2.6 — runFront(x?) — rounded run fronts: 0 (off, default) .. 1.
+      // At 0 a run's head streams nearly all its free water into one cell
+      // a pass — faster than the channel behind feeds it — so the front is
+      // a starved one-cell point: a growing wedge. With x on, the head
+      // slows against dry paper (water mounds into a bulb behind the
+      // contact line) and its push lands as a 3-cell cap, so the run
+      // advances as a rounded bead in motion. Only shapes the dry-paper
+      // contact line; wet-into-wet flow and everything with runs off are
+      // untouched. No effect unless runs are on (and gravity, their rule).
+      runFront(v) {
+        if (v === undefined) return _runFront;
+        const n = +v;
+        if (!isFinite(n)) {
+          throw new Error("runFront: expected a number 0..1, got " + JSON.stringify(v));
+        }
+        _runFront = n < 0 ? 0 : n > 1 ? 1 : n;
+        return api;
+      },
       // v2.5 — lift-off bead gather: 0 (off, default) .. 1. At stroke end
       // (pointer lift or penUp()) a well-loaded deposit contracts toward
       // the lift point — the meniscus-snap inverse of edge darkening; the
@@ -17239,6 +17524,33 @@ function _ensureTextureNoise(mode) {
       // v1.5 — current governor level name ('full' | 'half' | 'quarter').
       perfLevel() { return _PERF_LEVELS[_perfLevelIdx].name; },
 
+      // v2.6.1 — adaptive steps-per-frame. adaptiveSteps(true) lets the
+      // loop drop from two simSteps per frame to one while frames run
+      // over budget (and climb back with headroom) — water slows for a
+      // moment instead of the page stuttering. Nothing is reallocated or
+      // rescaled, so there is no rebuild hitch and the painting is
+      // untouched; composes with autoPerf. Listen via wc.on('simsteps',
+      // cb) — cb gets { steps: 1 | 2 }. Also a create() option.
+      adaptiveSteps(v) {
+        if (v !== undefined) {
+          const on = !!v;
+          if (!on && _adaptSteps && _stepsNow !== 2) {
+            _stepsNow = 2;
+            _emit("simsteps", { steps: 2 });
+          }
+          if (on && !_adaptSteps) {
+            _stepsEma = 16; _stepsBusyEma = 4; _stepsPrevT = null;
+            _stepsBad = 0; _stepsGood = 0; _stepsLastShift = performance.now();
+            _stepsPrevBusy = -1;
+          }
+          _adaptSteps = on;
+          return api;
+        }
+        return _adaptSteps;
+      },
+      // v2.6.1 — the governor's current step count (2 unless shifted).
+      stepsPerFrame() { return _adaptSteps ? _stepsNow : 2; },
+
       // v1.4 — unified lifecycle events. Returns an unsubscribe function.
       //   wc.on('idle', cb)    — sim settled (cb gets {totalWetness})
       //   wc.on('active', cb)  — sim woke up
@@ -17450,6 +17762,7 @@ function _ensureTextureNoise(mode) {
           layering: _layering,
           reactivation: _reactivation,
           runs: _runs,
+          runFront: _runFront,
           // v2.5 — pigment permanence
           scrub: _pigmentScrub,
           wetStain: _wetStain,
@@ -17675,6 +17988,8 @@ function _ensureTextureNoise(mode) {
           wetDarken: _wetDarken,
           // v2.4 — runs (a setting, like the gravity it depends on)
           runs: _runs,
+          // v2.6 — rounded run fronts (a setting, same rule as runs)
+          runFront: _runFront,
           // v2.5 — lift-off bead gather (a setting, same rule as runs)
           liftBead: _liftBead,
           // v2.5 — droplet beading (a setting, same rule as runs)
@@ -17742,6 +18057,7 @@ function _ensureTextureNoise(mode) {
         if (p.wetStain !== undefined) api.wetStain(p.wetStain);
         if (p.wetDarken !== undefined) api.wetDarken(p.wetDarken);
         if (p.runs !== undefined) api.runs(p.runs);
+        if (p.runFront !== undefined) api.runFront(p.runFront);
         if (p.liftBead !== undefined) api.liftBead(p.liftBead);
         if (p.beading !== undefined) api.beading(p.beading);
         if (p.beadingLead !== undefined) api.beadingLead(p.beadingLead);
@@ -17758,6 +18074,13 @@ function _ensureTextureNoise(mode) {
           cancelAnimationFrame(rafToken);
           rafToken = null;
         }
+        // v2.6 — disconnect the host ResizeObserver. Without this the
+        // observer keeps observing targetEl and its callback closure retains
+        // the whole instance, so nothing below would actually be collectable.
+        if (_hostResizeObserver) {
+          _hostResizeObserver.disconnect();
+          _hostResizeObserver = null;
+        }
         // Remove pointer listeners
         if (_pointerEnabled) {
           canvas.removeEventListener("pointerdown", _onPointerDown);
@@ -17765,6 +18088,28 @@ function _ensureTextureNoise(mode) {
           canvas.removeEventListener("pointerup", _onPointerUp);
           canvas.removeEventListener("pointercancel", _onPointerUp);
           canvas.removeEventListener("pointerleave", _onPointerUp);
+        }
+        // v2.6 — free GPU resources. The sim handle owns framebuffers +
+        // float textures + programs; the render-path WebGL2 context owns its
+        // own program/VAO/buffer/textures. Neither is freed by GC promptly,
+        // and browsers cap live WebGL contexts (~16), so leaking them on each
+        // destroy eventually throws on context creation.
+        if (gpuSimHandle && typeof gpuSimHandle.destroy === "function") {
+          try { gpuSimHandle.destroy(); } catch (_) {}
+        }
+        gpuSimHandle = null;
+        useGpuSim = false;
+        if (gl) {
+          try {
+            const _lose = gl.getExtension("WEBGL_lose_context");
+            if (_lose) _lose.loseContext();
+          } catch (_) {}
+          gl = null;
+          gpuProgram = null;
+          gpuVAO = null;
+          gpuPaintTex = null;
+          gpuExtraTex = null;
+          gpuAvailable = false;
         }
         if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
       },
@@ -17895,6 +18240,7 @@ function _ensureTextureNoise(mode) {
       "quality", "dryness",
       "dryPaperReject", "dryAnisotropy", "dryBrushSkip", "mobile",
       "cursorPreview", "perf", "layering", "reactivation", "runs",
+      "runFront",
       "scrub", "wetStain", "wetDarken", "liftBead", "beading", "beadingLead",
     ]);
 
@@ -18186,7 +18532,8 @@ function _ensureTextureNoise(mode) {
     // v2.0.0 — COMPLETE (§4): all instance members (118 at 2.0; 120 since
     // 2.4's layering + reactivation + runs; 125 since 2.5's scrub +
     // wetStain + liftBead + beading + beadingLead; 128 since 2.5's
-    // pigment library; 129 since 2.6's N channels (channels()) — the
+    // pigment library; 129 since 2.6's N channels (channels());
+    // 130 since 2.6's runFront — the
     // count the api-surface test enforces),
     // exactly once each,
     // enforced by the api-surface test. destroy and exportImage moved out
@@ -18215,8 +18562,9 @@ function _ensureTextureNoise(mode) {
         "usePointerPressure", "continuousFlow", "cursorPreview",
         "mobile", "mobileDetected", "transparent", "background",
         "rainbowColor", "scale", "canvasScale", "quality",
-        "autoPerf", "perfLevel", "remeasure", "displayRect",
-        "layering", "reactivation", "runs", "scrub", "wetStain",
+        "autoPerf", "perfLevel", "adaptiveSteps", "stepsPerFrame",
+        "remeasure", "displayRect",
+        "layering", "reactivation", "runs", "runFront", "scrub", "wetStain",
         "wetDarken", "liftBead", "beading", "beadingLead"],
       debug: ["diagnose", "perf", "perfMetrics", "webgl", "webglAvailable",
         "webglDebugTint", "webglSmokeTest", "webglGpuTextureTest",

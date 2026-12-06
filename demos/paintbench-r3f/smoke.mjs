@@ -94,6 +94,16 @@ console.log('after swirl:', await page.locator('#status').textContent());
   const damp = await page.evaluate(() => +window.__bench.cakes[window.__bench.PIGS[1]].damp.toFixed(2));
   console.log('cake damp after swirl:', damp);
   if (!(damp > 0.1)) fails.push(`swirling should dampen the cake, got ${damp}`);
+  // the cake is an INCH of pigment: working it must carve the depth field
+  const dpt = await page.evaluate(() => {
+    const info = window.__bench.cakeDepth(window.__bench.PIGS[1]);
+    let min = Infinity;
+    for (const v of info.grid) min = Math.min(min, v);
+    return { min: +min.toFixed(3), rev: info.rev, full: window.__bench.T.CAKE_DEPTH };
+  });
+  console.log('cake depth after swirl (min of the inch, carve rev):', dpt);
+  if (!(dpt.min < dpt.full)) fails.push(`swirling should carve the inch of pigment, min depth still ${dpt.min}`);
+  if (!(dpt.rev > 0)) fails.push('the depth field revision should bump when carved');
 }
 
 // 3) paint a stroke across the paper

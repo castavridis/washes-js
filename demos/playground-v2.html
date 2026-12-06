@@ -89,7 +89,7 @@
     </div>
 
     <div class="grp">
-      <div class="lab">Water — <code class="api">runs(v)</code> · <code class="api">beading(x)</code> · <code class="api">liftBead(x)</code></div>
+      <div class="lab">Water — <code class="api">runs(v)</code> · <code class="api">runFront(x)</code> · <code class="api">beading(x)</code> · <code class="api">liftBead(x)</code></div>
       <div class="row">
         <button class="pill" id="runsPill">runs: off</button>
         <button class="pill on" data-grav="flat">flat</button>
@@ -99,13 +99,15 @@
       </div>
       <input type="range" id="grav" min="0" max="0.05" step="0.005" value="0.015">
       <div class="mini" id="gravReadout">gravityStrength(0.015) — armed when tilted</div>
+      <input type="range" id="runFront" min="0" max="1" step="0.05" value="0">
+      <div class="mini" id="runFrontReadout">runFront(0) — a run's head: starved wedge at 0, rounded bead at 1</div>
       <input type="range" id="bead" min="0" max="1" step="0.05" value="0">
       <div class="mini" id="beadReadout">beading(0)</div>
       <input type="range" id="beadLead" min="0" max="5" step="0.1" value="1.6">
       <div class="mini" id="beadLeadReadout">beadingLead(1.6)</div>
       <input type="range" id="liftBead" min="0" max="1" step="0.05" value="0">
       <div class="mini" id="liftBeadReadout">liftBead(0)</div>
-      <div class="mini">Tilt the sheet and loaded strokes drip (<code class="api">runs</code>); <code class="api">beading</code> pins a droplet's edge so it dries compact; <code class="api">liftBead</code> gathers pigment toward the point where the brush lifts off.</div>
+      <div class="mini">Tilt the sheet and loaded strokes drip (<code class="api">runs</code>); <code class="api">runFront</code> lets a drip's head mound into a rounded bead instead of a starved wedge; <code class="api">beading</code> pins a droplet's edge so it dries compact; <code class="api">liftBead</code> gathers pigment toward the point where the brush lifts off.</div>
     </div>
 
     <div class="grp">
@@ -154,7 +156,9 @@
 
   // qualityHint: 'auto-mobile' — coarse-pointer devices start at SCALE 2.5
   // (the v0.89 one-shot hint); an explicit ?scale= still wins.
-  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, qualityHint: 'auto-mobile' });
+  // adaptiveSteps (v2.6.1): at 12 channels the CPU carries the sim; over
+  // budget the governor halves the step rate instead of janking the page.
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, qualityHint: 'auto-mobile', adaptiveSteps: true });
   wc.paperColor(PAPER).paintLoad(1.0).waterLoad(1.2).brushSize(0.03).evaporation(12);
   wc.dry(); // a fresh sheet starts damp; runs/beading want a dry start
 
@@ -325,6 +329,13 @@
     $('runsPill').textContent = 'runs: ' + (next ? 'on' : 'off');
     $('runsPill').classList.toggle('on', next);
     status('runs(' + next + ')' + (next && gravDir === 'flat' ? '  // tilt the sheet to see drips' : ''));
+  });
+
+  $('runFront').addEventListener('input', () => {
+    const x = +$('runFront').value;
+    wc.runFront(x);
+    $('runFrontReadout').textContent = 'runFront(' + x + ')' + (x === 0 ? ' — a run’s head: starved wedge at 0, rounded bead at 1' : '');
+    status('runFront(' + x + ')' + (x > 0 && !wc.runs() ? '  // turn runs on to see it' : ''));
   });
 
   // ---- drying + housekeeping ----

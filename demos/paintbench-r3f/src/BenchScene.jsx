@@ -955,6 +955,36 @@ function Puddle({ sim, phys }) {
   );
 }
 
+// The slab is an INCH of pigment, not a painted film: sim keeps a depth field
+// per cake (sim.cakeDepth), and the slab mesh's top vertices sink with it, so
+// a worked cake shows a genuine dug-out well down to the pan.
+const SLAB_H = 0.3;
+const WELL_SEG = 12; // top-face segments; sim.CAKE_GRID (13) samples fit exactly
+function sampleCakeDepth(info, u, v) {
+  const g = info.n - 1, d = info.grid;
+  const x = Math.min(Math.max(u, 0), 1) * g, y = Math.min(Math.max(v, 0), 1) * g;
+  const x0 = Math.min(g - 1, x | 0), y0 = Math.min(g - 1, y | 0);
+  const fx = x - x0, fy = y - y0, r0 = y0 * info.n + x0;
+  const a = d[r0] * (1 - fx) + d[r0 + 1] * fx;
+  const b = d[r0 + info.n] * (1 - fx) + d[r0 + info.n + 1] * fx;
+  return a * (1 - fy) + b * fy;
+}
+function digWell(geo, info, W, D, fullDepth) {
+  const pos = geo.attributes.position;
+  const top = geo.userData.topIdx;
+  for (let k = 0; k < top.length; k++) {
+    const i = top[k];
+    const u = pos.getX(i) / W + 0.5, v = pos.getZ(i) / D + 0.5;
+    // the rim stays adhered to the pan wall; the interior sinks with the field
+    const rim = Math.max(0, Math.min(1, Math.min(u, 1 - u, v, 1 - v) / 0.07));
+    const gone = 1 - sampleCakeDepth(info, u, v) / fullDepth;
+    pos.setY(i, SLAB_H / 2 - gone * SLAB_H * 0.88 * rim);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+}
+
 function Cake({ sim, targets, phys, slot, x }) {
   const c = L.cakeRow;
   const body = useRef();
@@ -962,6 +992,15 @@ function Cake({ sim, targets, phys, slot, x }) {
   const taggedMeshes = useRef([]);
   const colorCache = useRef({ slug: null, rgb: [200, 200, 200] });
   const texCache = useRef({ canvas: null, tex: null });
+  const wellKey = useRef('');
+  const slabGeo = useMemo(() => {
+    const g = new THREE.BoxGeometry(c.w - 2 * c.inset, SLAB_H, c.d - 2 * c.inset, WELL_SEG, 1, WELL_SEG);
+    const pos = g.attributes.position, top = [];
+    for (let i = 0; i < pos.count; i++) if (pos.getY(i) > SLAB_H / 2 - 1e-4) top.push(i);
+    g.userData.topIdx = top;
+    return g;
+  }, [c]);
+  useEffect(() => () => slabGeo.dispose(), [slabGeo]);
   useEffect(() => { phys.cakeBodies[slot] = body; }, [phys, slot]);
   useEffect(() => () => { if (texCache.current.tex) texCache.current.tex.dispose(); }, []);
 
@@ -990,6 +1029,15 @@ function Cake({ sim, targets, phys, slot, x }) {
     }
     if (tc.tex) tc.tex.needsUpdate = true;
     const cake = sim.cakes[pig] || { wear: 0, damp: 0, stain: {} };
+    // dig the well: re-displace the slab top whenever the depth field changed
+    const dinfo = sim.cakeDepth && sim.cakeDepth(pig);
+    if (dinfo) {
+      const key = pig + ':' + dinfo.rev;
+      if (key !== wellKey.current) {
+        wellKey.current = key;
+        digWell(slabGeo, dinfo, c.w - 2 * c.inset, c.d - 2 * c.inset, sim.T.CAKE_DEPTH);
+      }
+    }
     const working = sim.brush.down && sim.brush.zone === 'cake' && sim.hoverPig === pig;
     // damp gloss; the darkening and the stains live in the mini wash itself
     const damp = Math.max(cake.damp, working ? 0.9 : 0);
@@ -1029,9 +1077,13 @@ function Cake({ sim, targets, phys, slot, x }) {
         <boxGeometry args={[c.w, c.hPan, c.d]} />
         <meshStandardMaterial color="#2a2e35" roughness={0.6} metalness={0.3} />
       </mesh>
-      {/* pigment slab, sunk a little into the pan */}
-      <mesh position={[0, c.hPan - 0.08, 0]} castShadow ref={tag}>
-        <boxGeometry args={[c.w - 2 * c.inset, 0.3, c.d - 2 * c.inset]} />
+      {/* pigment slab — a chunky INCH of pigment seated ON the pan (were it
+          sunk inside, the pan's solid top face would occlude the dug well).
+          Its top sinks where the brush has worked it (digWell displaces the
+          vertices), and it is a raycast target of its own so the pointer and
+          brush tip follow the well's floor, not the pan's face. */}
+      <mesh position={[0, c.hPan + SLAB_H / 2 - 0.02, 0]} castShadow geometry={slabGeo}
+        ref={(m) => { targets['cakeslab_' + slot] = m; tag(m); }}>
         <meshStandardMaterial ref={slabMat} roughness={0.55} />
       </mesh>
     </RigidBody>

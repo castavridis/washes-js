@@ -4,12 +4,121 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [2.6.0] — Unreleased
 
+**Worker mode — the whole engine off the main thread.** `washes/worker-host`
+exports `createWorkerWashes(targetEl, options)`: it mounts a canvas exactly
+like `create()`, transfers it to a module worker
+(`transferControlToOffscreen()`), and runs a COMPLETE engine instance there
+— sim, verbs, KM render, paper generation. No pixel data ever crosses the
+thread boundary (the compositor picks frames up from the worker's
+rendering), so a 12-channel painting can take its ~50ms frames without the
+page dropping one: scrolling and typing stay at full rate however hard the
+sheet works. The returned proxy is async, stated honestly: `call('verb',
+…)` resolves the return value (chainable verbs resolve the proxy, so
+`await wc.call('dry')` works; synchronous chaining can't), `grid('paint',
+…)` reaches the cell-space surface, bare `wc.paint(…)` posts
+fire-and-forget in order, `wc.channels$()` awaits, `on(name, cb)` crosses
+engine events back. Pointer input forwards as `stroke()`/`penUp()` (off
+with `pointer: false`); `exportImage` and the DOM overlays (wetness
+heatmap, cursor preview) don't exist worker-side. Engine hook:
+`create({ displayCanvas })` renders into a provided (Offscreen)Canvas
+instead of making one. The worker half is `washes/worker-client`, which
+runs identically under node worker_threads — covered headlessly by
+`tests/worker-host.test.mjs` (`npm run test:worker-host`: boot, RPC
+contract, the worker's own loop advancing the sim, events, pointer
+forwarding, teardown) and in a real browser by
+`tests/browser/worker-mode.spec.mjs` (module worker + OffscreenCanvas:
+painted pixels reach the screen, a real pointer drag strokes through the
+proxy). The sim-only `washes/worker-backend` (SimBackend protocol) remains
+for batch pipelines. Also fixed here: the sim worker's `upload` now
+re-scans channel activity, matching the host's loadState policy.
+
+**`adaptiveSteps(x)` — drop to one simStep per frame under load.** The
+loop classically runs two simSteps per rAF; on a machine (or a channel
+count) that can't carry that, the page janks. With the governor on
+(`adaptiveSteps(true)`, or the `create()` option), sustained over-budget
+frame intervals (>~26ms) halve the step count and sustained cheap busy
+time (<~11ms) restores it — water moves at half speed for a moment instead
+of the frame stuttering. Unlike `autoPerf` nothing is reallocated or
+rescaled (no rebuild hitch, the painting is untouched), so the two
+governors compose; CPU sim backend only. `stepsPerFrame()` reads the
+current count; `on('simsteps')` reports shifts. Default off. Covered by
+`tests/adaptive-steps.test.mjs` (`npm run test:adaptive`), which drives
+the render loop by hand on a settable clock.
+
+**Perf: channel-activity skip — unpainted channels cost nothing.** A
+12-channel palette used to pay 12-channel prices in every per-cell pass
+even when the painting only ever touched three pigments: each of the ~45
+generic channel loops (advection, transfer, evaporation, settle, runs,
+beading, stamps, drains) swept every plane, zeros included, and the
+N-channel KM render mixed all CH entries per pixel. The sim core now keeps
+an active-channel list — a channel joins it when a stamp or a state load
+can deposit into it, and `refreshBindings`/`loadState` re-scan the planes —
+and the hot loops iterate only that list. Skipping an all-zero plane is a
+no-op by IEEE float identity (sums gain exactly +0.0, writes re-write 0),
+so the output is BIT-IDENTICAL, not merely close; at CH === 3 every channel
+stays pinned active (the classic surface has legacy direct-plane writers
+and nothing to gain). The N-channel render also hoists the pigments' K/S
+into flat arrays per render (`PIGMENTS[k].K[c]` chased two objects per term
+in the hottest call) and skips channels absent from the cell's film. At the
+landing hero's scale (550×310 grid, 12-channel palette, 3 painted), a
+simStep drops ~43 → ~24 ms and a full render ~33 → ~10 ms — within ~25% of
+the 3-channel engine. Core API: `markChannelActive(k)`,
+`recomputeChannelActivity()`, `channelActivity()`; test valve
+`forceAllChannels` (bindings / `create()` option) pins every channel active
+the way `forceGenericCh` pins the generic branches. Covered by
+`tests/channel-activity.test.mjs` (`npm run test:activity`): a sparse
+12-channel scenario — 200 scripted simSteps with runs, beading, gravity,
+glaze and a mid-run settle, plus a host-level verb scenario — proves every
+field and every rendered pixel bit-identical with the skip on and off.
+
+**Fixed: destroy() no longer leaks the whole instance.** Every `create()`
+started a ResizeObserver on the host element (the host-size safety watch),
+but it lived in a local const that escaped nowhere — `destroy()` had no
+handle and never disconnected it. Because the observer keeps observing the
+host (which outlives the instance) and its callback closure retains the
+whole createInstance scope — every N-sized Float32Array grid, the WebGL2
+context, the GPU sim handle — nothing the instance owned became collectable
+after `destroy()`. Each create/destroy cycle (SPA nav, hot-reload,
+remounting hero) leaked a full instance. The observer is now held at
+instance scope and disconnected in `destroy()`, which also frees GPU
+resources it previously omitted: `gpuSimHandle.destroy()` and
+`WEBGL_lose_context` on the render-path context (browsers cap live WebGL
+contexts at ~16, so leaking one per cycle eventually throws on creation).
+Re-applies the unmerged 2.3.1 fix to the 2.6 engine. Covered by
+`tests/destroy-leak.test.mjs` (`npm run test:destroy-leak`), which installs
+a tracking ResizeObserver and asserts every `observe()` is matched by a
+`disconnect()` across repeated create/destroy cycles; it fails against the
+pre-fix engine.
+
 **Fixed: mask stamps render immediately.** `mask()`/`unmask()` (all entry
 points through `maskRectDisplay`/`unmaskRectDisplay`) set mask cells but
 never marked them render-dirty or woke the render loop, so the amber tint
 only appeared on the next unrelated repaint. Both now mark the touched
 region dirty and wake the canvas; rendered values are unchanged (goldens
 bit-exact).
+
+**`runFront(x)` — rounded run fronts.** With `runs` on, the advancing front
+of a drip read as a growing wedge: a head streams `RUN_BEAD_SPEED` (95%) of
+its free water into ONE cell a pass — nearly twice what the channel behind
+feeds it (`RUN_STREAM`, 50%) — so the tip is permanently starved, the
+driest, narrowest point of the run, a one-cell apex widening behind. A real
+running bead is the opposite: the contact line advances slower than the
+body feeds it, and water mounds into a bulb at the front. `runFront(x)`
+(0..1, default 0 = byte-exact v2.4 runs, pinned by the equivalence
+goldens) shapes the DRY-PAPER contact line three ways, each scaled
+continuously by x: the head's tip speed slows toward `RUN_FRONT_TIP`, the
+head pins until it holds `RUN_FRONT_GATE` of free water (the stream fills
+a bulb behind the waiting contact line before it advances), and its push
+lands as a cap — the picked receiver plus its two flanking octants at
+`RUN_FRONT_SIDE` each — so the front is a rounded 3-cell arc, not a point.
+Wet-into-wet flow (channels, beads inside a channel) is untouched. Mass-
+conserving, mask-respecting, inert without `runs`; the cap split follows
+every receiver rule of the main push (room, masks, no off-sheet flank
+drain). Measured in the harness `runs` pattern: the standing column below
+a fed blob widens from 1.2 to 5.1 cells at `runFront(1)`. Also a
+`create()` option and a preset/state field. Covered by
+`tests/runfront.test.mjs` (`npm run test:runfront`) and the harness
+pattern's four new checks.
 
 **`wetDarken(x)` — wet paper renders darker until it dries.** A render-only
 knob (0..1, default 0 = off, bit-exact with previous output): wet cells
