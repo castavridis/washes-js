@@ -385,4 +385,41 @@ function runScenario(extraOpts) {
   wc.destroy();
 }
 
+// ── v2.6.2: a rescale keeps the restored painting active ─────────────
+// The rescale rebuild re-censuses activity via refreshBindings while the
+// freshly reallocated planes are still empty, then resamples the saved
+// painting back in by direct writes. Without the post-restore re-census,
+// every channel stayed inactive at CH > 3 — the first render after a
+// quality switch drew blank paper, and the painting only reappeared as
+// new stamps re-marked channels.
+{
+  seedMathRandom(41);
+  const wc = Washes.createHeadless({
+    width: 320, height: 240, seed: 11, pigments: slugs.slice(0, 7),
+  });
+  wc.dry();
+  for (let i = 0; i < 6; i++) wc.grid.paint(60 + i * 35, 120, 12, i % 3, 0.9);
+  wc.dry();
+  const painted = () => {
+    lastPut = null;
+    wc.wetDarken(0.0001); wc.wetDarken(0); // force a full render
+    if (!lastPut) return -1;
+    const px = lastPut.data, paper = [px[0], px[1], px[2]];
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (Math.abs(px[i] - paper[0]) + Math.abs(px[i + 1] - paper[1]) +
+          Math.abs(px[i + 2] - paper[2]) > 18) n++;
+    }
+    return n;
+  };
+  const before = painted();
+  assert.ok(before > 0, `painting visible before the rescale (${before} px)`);
+  wc.quality('low');
+  const after = painted();
+  assert.ok(after > before * 0.25,
+    `painting visible immediately after quality('low'), no re-marking stamp needed (${before} -> ${after} px)`);
+  wc.destroy();
+  ok('rescale re-census: the painting survives a quality switch at CH > 3');
+}
+
 console.log(`\nchannel-activity: all ${passed} checks passed`);

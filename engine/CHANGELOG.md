@@ -96,6 +96,30 @@ and off, and an injected-probe scenario proves the shed (paint two
 channels → fade to zero → `fadePainting(0)` lists none; a fresh stamp
 re-marks; `clearPaint()` sheds everything).
 
+**Fixed: a quality/scale rescale blanked an N-channel painting until the
+next stamp.** The rescale rebuild re-censuses channel activity inside
+`refreshBindings` while the freshly reallocated planes are still all
+zeros, then resamples the saved painting back in by direct plane writes
+that no choke point sees. At CH > 3 that left every channel inactive, so
+the render right after a `quality()`/`scale()` switch drew blank paper
+and the painting only reappeared channel by channel as new stamps
+re-marked them (on the landing hero: switch quality → canvas clears →
+draw anywhere → the old painting pops back at the new resolution). The
+rebuild now re-censuses after the restore. Present since the 2.6.1
+activity skip; reproduced on the unfixed engine and covered by a new
+rescale-survival check in `tests/channel-activity.test.mjs`.
+
+**Fixed: `line()` left the shared pen down at its endpoint.** The verb
+pen-upped only at its start, so after a `line()` the stroke chain sat at
+(x1, y1) — and the next `strokeTo` from ANY driver interpolated a
+spurious connecting stroke from there to its own position. On the
+landing hero: drawing while the opening flourish's timeline was mid-
+stroke stitched lines between the visitor's brush and the signature.
+`line()` (grid and v2 surfaces) now lifts the pen when it returns — an
+atomic down-stroke-up, as documented. As old as the verb itself; covered
+by a pen-atomicity check in `tests/api-v2-additive.test.mjs`. No golden
+or in-repo caller chained a stroke off a `line()`.
+
 **Fixed: destroy() no longer leaks the whole instance.** Every `create()`
 started a ResizeObserver on the host element (the host-size safety watch),
 but it lived in a local const that escaped nowhere — `destroy()` had no

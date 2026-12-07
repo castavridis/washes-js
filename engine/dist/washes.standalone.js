@@ -8056,6 +8056,16 @@ function createSimCore(env) {
         markCanvasActive();
         _gpuResync();
       }
+      // v2.6.2 — refreshBindings above re-censused channel activity while
+      // the freshly reallocated planes were still all-zero; the painting
+      // was resampled back in AFTER that, by direct plane writes no choke
+      // point sees. At CH > 3 that left every channel inactive — the
+      // render below drew blank paper and the painting only reappeared
+      // channel-by-channel as new stamps re-marked them (the "quality
+      // switch clears the canvas until you brush" bug). Re-census now
+      // that the planes hold the restored painting; at CH === 3 this
+      // re-pins all three, same as before.
+      _simCore.recomputeChannelActivity();
       // Force a render so the new canvas is visible immediately, even if
       // the sim is currently idle.
       render();
@@ -15470,6 +15480,12 @@ function _ensureTextureNoise(mode) {
         api.penUp();
         api.strokeTo(x0, y0, opts);
         api.strokeTo(x1, y1, opts);
+        // v2.6.2 — a line is an atomic down-stroke-up: lift the pen so the
+        // shared stroke chain is NOT left sitting at (x1,y1). Leaving it
+        // down meant the next strokeTo from ANY driver (a timeline mid-
+        // flight, the landing hero's flourish) interpolated a spurious
+        // connecting stroke from this line's end to its own position.
+        api.penUp();
         return api;
       },
 
@@ -18328,6 +18344,7 @@ function _ensureTextureNoise(mode) {
       api.penUp();
       api.strokeToNorm(nx0, ny0, opts);
       api.strokeToNorm(nx1, ny1, opts);
+      api.penUp(); // v2.6.2 — atomic segment; see api.line
       return v2;
     };
 
