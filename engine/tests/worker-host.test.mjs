@@ -131,6 +131,26 @@ global.document.createElement = (tag) => {
   assert.ok(penUps >= 1, 'pointer up forwarded as penUp()');
   ok('pointer input forwards as stroke()/penUp()');
 
+  // 6b. v2.6.2 — resize RPC: the host forwards its element's new size;
+  // the worker remeasures art-preservingly and reports the new grid.
+  const gridBefore = await wc.call('state');
+  const dims = await wc.resize(900, 500);
+  assert.ok(dims.gridWidth > 0 && dims.gridHeight > 0, 'resize reports the new grid');
+  assert.ok(
+    dims.gridWidth !== gridBefore.gridWidth || dims.gridHeight !== gridBefore.gridHeight,
+    `resize changed the grid (${gridBefore.gridWidth}×${gridBefore.gridHeight} → ${dims.gridWidth}×${dims.gridHeight})`,
+  );
+  const midAfter = await wc.grid('sample',
+    (dims.gridWidth / 2) | 0, (dims.gridHeight / 2) | 0);
+  assert.ok(midAfter.channels[2] > 0, 'the painting survived the resize (preserving remeasure)');
+  ok('resize RPC: grid follows the host size, painting preserved');
+
+  // 6c. v2.6.2 — export RPC: node's mock canvases have no convertToBlob,
+  // so the honest degraded path is a clean rejection naming the need.
+  await assert.rejects(wc.exportImage(), /convertToBlob/,
+    'export without OffscreenCanvas rejects cleanly');
+  ok('export RPC: degrades to a clean rejection outside browser workers');
+
   // 7. teardown
   wc.destroy();
   await assert.rejects(wc.call('channels'), /destroyed/, 'calls after destroy reject');

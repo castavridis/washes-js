@@ -807,14 +807,18 @@
           Figure&nbsp;5 loaded as simultaneous channels
           (<code>pigmentLibrary()</code>, new in 2.5; the palette's length
           <em>is</em> the channel count, new in 2.6), inks mixed for the
-          local hour from real-pigment recipes, strokes choreographed by the
-          timeline sidecar, wet paper reading darker until it dries
+          local hour from real-pigment recipes, the whole engine living in a
+          Web Worker painting through a transferred
+          <code>OffscreenCanvas</code> (<code>createWorkerWashes()</code>, new
+          in 2.6.1 — the page thread only posts verbs), wet paper reading
+          darker until it dries
           (<code>wetDarken()</code>, new in 2.6), an opaque canvas (<code
             >{ opaque: true }</code
           >, new in 2.3.0) in a width-capped frame that fixes the grid cost on
           any monitor, resolution handed to you as the
           <code>quality()</code> presets in the corner strip, and it reads its
-          own <code>coverage()</code> before deciding what to paint next. The
+          own <code>fadeStats()</code> (a free byproduct of the fade pass, new
+          in 2.6.2) before deciding what to paint next. The
           corner controls re-ink, pause (it still accepts pigment while frozen —
           deposits bloom on resume), reset, or save the sheet as a PNG. View
           source — the whole painter is a couple hundred lines.
@@ -926,15 +930,17 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
       // mid-painting downshift/upshift rebuild hitches — but the 2.6.1
       // adaptiveSteps governor IS on: over budget it halves the sim's step
       // rate (water slows, nothing rebuilds, the painting is untouched).
+      // v2.6.2: the engine itself runs in a Web Worker (createWorkerWashes —
+      // sim, KM render, and paper generation all leave the main thread,
+      // painting through a transferred OffscreenCanvas), with the classic
+      // main-thread engine as a feature-detected fallback; the dissolve
+      // phase polls fadeStats(), a free byproduct of the fade pass, instead
+      // of coverage()'s full-grid scan.
       // It yields while a human is painting, sleeps when offscreen, and under
       // prefers-reduced-motion grows one still organism instead of animating.
       // Falls back to the static CSS wash if module loading fails (e.g. file://).
       (async () => {
         try {
-          const [{ Washes }, { WashesTimeline }] = await Promise.all([
-            import("./engine/src/index.js"),
-            import("./engine/src/washes-timeline.js"),
-          ]);
 
           // ---- the measured palette: every channel a real pigment ----
           // v2.6: the palette's length IS the simultaneous channel count, and
@@ -1064,27 +1070,58 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
                     : "night";
 
           const host = document.getElementById("wash-hero");
-          // v2.2 createAsync: paper generation is time-sliced, so the page no
-          // longer freezes ~1s during boot. loader:false — the CSS
-          // .hero-fallback behind the canvas is already this hero's veil.
-          // pointer:false — the premix brush paints through mixLine below
-          // (engine-native pointer strokes carry a single pigment).
-          // opaque:true (v2.3) — { alpha:false } display context; the engine
-          // paints its own paper backdrop, and the compositor stops alpha-
-          // blending the layer against the page every frame.
-          const wc = await Washes.createAsync(host, {
-            loader: false,
+          // v2.6.2 — worker mode first: the WHOLE engine (sim, KM render,
+          // paper generation) runs in a module worker and paints through a
+          // transferred OffscreenCanvas, so every millisecond of watercolor
+          // work leaves the main thread — scrolling and typing stay at full
+          // rate however hard the 5–12-channel sheet works. The proxy posts
+          // verbs fire-and-forget in order (same call shapes as the direct
+          // instance); reads go through ask() below. Where module workers
+          // or transferControlToOffscreen are missing, fall back to the
+          // classic main-thread createAsync (v2.2: time-sliced paper, so
+          // boot never freezes). Options either way: pointer:false — the
+          // premix brush paints through mixLine below; opaque:true (v2.3) —
+          // { alpha:false } display context, engine paints its own paper
+          // backdrop; pigments (v2.6.1) — only this hour's 5–7 channels
+          // board at launch; adaptiveSteps (v2.6.1) — under load, one
+          // simStep per frame instead of two.
+          const bootOpts = {
             pointer: false,
             opaque: true,
-            // v2.6.1 — only this hour's pigments ride as channels (see
-            // hourPigs above); slugs resolve through the 2.5 library
             pigments: hourPigs(hour),
-            // v2.6.1 — under load, trade water speed for frame pacing
-            // (one simStep per frame instead of two; no rebuild hitch)
             adaptiveSteps: true,
-          });
+          };
+          let wc = null,
+            isWorker = false;
+          try {
+            const { createWorkerWashes } = await import(
+              "./engine/src/washes-worker-host.js"
+            );
+            wc = createWorkerWashes(host, bootOpts);
+            await wc.ready;
+            isWorker = true;
+          } catch (err) {
+            try {
+              if (wc) wc.destroy();
+            } catch (_) {}
+            console.info("washes hero: worker mode unavailable —", err);
+            const { Washes } = await import("./engine/src/index.js");
+            wc = await Washes.createAsync(host, {
+              loader: false, // the CSS .hero-fallback is already the veil
+              ...bootOpts,
+            });
+          }
+          host.dataset.engineMode = isWorker ? "worker" : "main";
+          // ask(verb, …args) — an awaited read on either engine home.
+          const ask = isWorker
+            ? (m, ...a) => wc.call(m, ...a)
+            : (m, ...a) => Promise.resolve(wc[m](...a));
+          // The palette is page-authored (library slugs only), so the
+          // slug → channel map needs no engine read: growth appends, and
+          // v2.6 growing preserves channel order.
+          let curSlugs = hourPigs(hour).slice();
           const reindex = () =>
-            (IDX = Object.fromEntries(wc.palette().map((p, i) => [p.slug, i])));
+            (IDX = Object.fromEntries(curSlugs.map((s, i) => [s, i])));
           reindex();
           wc.paperColor("#faf5ec"); // seamless with the page
           wc.wetDarken(0.35); // v2.6 — the wet sheet reads darker until it dries
@@ -1102,13 +1139,18 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           wc.gravityDirection("down");
           wc.gravityStrength(2); // double pull — washes race down the page
           wc.edgeDarkening(true); // dark rims as blooms dry (Curtis §4.3.3) — explicit, not default-dependent
-          const fitBrush = () =>
-            wc.brushSize(
+          // brush ⌀ = hero height / 5, as a v2 radius fraction. The page
+          // keeps its own copy (brushR) so pointer handlers never read
+          // back across the worker boundary.
+          let brushR = 0;
+          const fitBrush = () => {
+            brushR =
               host.clientHeight /
-                5 /
-                2 /
-                Math.min(host.clientWidth, host.clientHeight),
-            ); // brush ⌀ = hero height / 5, as a v2 radius fraction
+              5 /
+              2 /
+              Math.min(host.clientWidth, host.clientHeight);
+            wc.brushSize(brushR);
+          };
           fitBrush();
 
           const hint = document.getElementById("hero-hint");
@@ -1149,12 +1191,14 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // measured K/S instead of eyeballed hexes. UI only; the paper is
           // truth.
           const T = {};
-          for (const s of LIB) {
-            const hex = wc.pigmentColor(s);
-            T[s] = [1, 3, 5].map((i) =>
-              Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 1.8),
-            );
-          }
+          await Promise.all(
+            LIB.map(async (s) => {
+              const hex = await ask("pigmentColor", s);
+              T[s] = [1, 3, 5].map((i) =>
+                Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 1.8),
+              );
+            }),
+          );
           const mixHex = (m) => {
             const ch = [0, 1, 2].map((c) => {
               let t = 1;
@@ -1273,8 +1317,18 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // advances while the painter is allowed to work (visible, unpaused,
           // human not mid-stroke). Dissolve fades EVERYTHING — visitor marks
           // recede with the organism, then the sheet regrows clean.
+          // v2.6.2 — the painter runs on the page's own rAF clock instead of
+          // wc.onFrame: in worker mode engine frames happen off-thread, and
+          // the page only posts verbs. Same cadence (onFrame fired once per
+          // engine frame ≈ once per rAF).
           let frameParity = 0;
-          wc.onFrame((dt) => {
+          let covPending = false;
+          let lastPainterT = performance.now();
+          const painterTick = () => {
+            requestAnimationFrame(painterTick);
+            const now = performance.now();
+            const dt = now - lastPainterT;
+            lastPainterT = now;
             if (
               document.hidden ||
               !inView ||
@@ -1298,18 +1352,34 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
                 phaseMs = 0;
               }
             } else if (phase === "dissolve") {
-              // coverage() is a full-grid scan — sample it sparsely
+              // v2.6.2 — fadeStats() is a byproduct of the fade pass itself
+              // (no scan at all; coverage() walks the whole grid). It reads
+              // null until the first fade tick — that just means "keep
+              // dissolving". Sampled sparsely anyway: it's a worker
+              // round-trip in worker mode.
               if (
                 (frameParity = (frameParity + 1) % 24) === 0 ||
                 phaseMs > 9000
               ) {
-                if (wc.coverage(0.04) < 0.02 || phaseMs > 9000) {
+                if (phaseMs > 9000) {
                   wc.fadePainting(0);
                   spawnGen();
+                } else if (!covPending) {
+                  covPending = true;
+                  ask("fadeStats")
+                    .then((st) => {
+                      covPending = false;
+                      if (phase === "dissolve" && st && st.coverage < 0.02) {
+                        wc.fadePainting(0);
+                        spawnGen();
+                      }
+                    })
+                    .catch(() => (covPending = false));
                 }
               }
             }
-          });
+          };
+          requestAnimationFrame(painterTick);
 
           // ---- opening: sign the page in the hour's first premix, then grow ----
           const bezier = (a, c, b, n = 24) => {
@@ -1335,23 +1405,70 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
               [0.92, y - 0.012],
             );
           };
-          const opening = async () => {
-            // concurrent timeline passes, one per pigment in the hour's
-            // first premix — the stroke premixes live, on the paper
-            const pts = flourish(),
-              m = MIXES[palName][0];
-            await Promise.all(
-              Object.entries(m.w).map(([s, w]) =>
-                new WashesTimeline(wc).once(pts, {
-                  duration: 1400,
-                  easing: "easeOutCubic",
-                  pigment: IDX[s],
-                  nradius: 0.011,
-                  strength: 0.55 * w,
-                }),
-              ),
-            );
-          };
+          // v2.6.2 — the flourish is driven page-side (WashesTimeline needs
+          // the instance in-thread): a rAF loop walks the path by eased arc
+          // length and posts stroke() marks for every pigment in the premix,
+          // identical on both engine homes. The pigments share the one
+          // engine pen at the same point each tick, so the stroke premixes
+          // live on the paper, exactly as the concurrent timelines did.
+          const opening = () =>
+            new Promise((done) => {
+              const pts = flourish(),
+                m = MIXES[palName][0];
+              const entries = Object.entries(m.w);
+              const segs = [];
+              let total = 0;
+              for (let i = 1; i < pts.length; i++) {
+                const L = Math.hypot(
+                  pts[i][0] - pts[i - 1][0],
+                  pts[i][1] - pts[i - 1][1],
+                );
+                segs.push(L);
+                total += L;
+              }
+              const at = (u) => {
+                let dist = u * total;
+                for (let i = 0; i < segs.length; i++) {
+                  if (dist <= segs[i] || i === segs.length - 1) {
+                    const t = segs[i] > 0 ? dist / segs[i] : 0;
+                    return [
+                      pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+                      pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+                    ];
+                  }
+                  dist -= segs[i];
+                }
+                return pts[pts.length - 1];
+              };
+              const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+              const mark = (u) => {
+                const [nx, ny] = at(u);
+                for (const [s, w] of entries)
+                  wc.stroke(nx, ny, {
+                    pigment: IDX[s],
+                    nradius: 0.011,
+                    strength: 0.55 * w,
+                  });
+              };
+              if (reduced) {
+                // no animation — stamp the whole signature in one pass
+                for (let i = 0; i <= 24; i++) mark(i / 24);
+                wc.penUp();
+                done();
+                return;
+              }
+              const t0 = performance.now();
+              const step = () => {
+                const t = Math.min(1, (performance.now() - t0) / 1400);
+                mark(easeOutCubic(t));
+                if (t < 1) requestAnimationFrame(step);
+                else {
+                  wc.penUp();
+                  done();
+                }
+              };
+              step();
+            });
 
           // ---- interaction: drag paints the premix; a clean tap splashes ----
           const toNorm = (e) => {
@@ -1385,7 +1502,7 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
                 return;
               const [x, y] = toNorm(e);
               if (Math.hypot(x - lx, y - ly) < 0.004) return;
-              mixLine(ink(), lx, ly, x, y, wc.brushSize(), 0.55);
+              mixLine(ink(), lx, ly, x, y, brushR, 0.55);
               lx = x;
               ly = y;
             },
@@ -1407,7 +1524,7 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
               )
                 return;
               const [x, y] = toNorm(e);
-              const R = wc.brushSize(); // v2 brushSize() IS the normalized radius fraction
+              const R = brushR; // v2 brushSize() IS the normalized radius fraction
               const m = ink();
               // impact blob — the full premix stacked at a random size, up to
               // half the brush; overlapping off-center dabs read as one splat
@@ -1478,10 +1595,14 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
               // v2.6.1 — GROW the channel set with any pigments this hour
               // brings that aren't aboard yet (growing preserves existing
               // paint exactly), then remap slug → channel.
-              const have = wc.palette().map((p) => p.slug);
-              const missing = hourPigs(name).filter((s) => !have.includes(s));
+              // curSlugs mirrors the engine palette (all library slugs, so
+              // the grow call is one fire-and-forget post — no read-back).
+              const missing = hourPigs(name).filter(
+                (s) => !curSlugs.includes(s),
+              );
               if (missing.length) {
-                wc.palette([...wc.palette(), ...missing]);
+                wc.palette([...curSlugs, ...missing]);
+                curSlugs = [...curSlugs, ...missing];
                 reindex();
               }
               palName = name;
@@ -1507,13 +1628,13 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // survives the switch; the hint line echoes the call and the new grid.
           const qBtns = controls.querySelectorAll(".hc-q");
           qBtns.forEach((btn) =>
-            btn.addEventListener("click", () => {
+            btn.addEventListener("click", async () => {
               const name = btn.dataset.q;
               wc.quality(name);
               qBtns.forEach((b) =>
                 b.setAttribute("aria-pressed", String(b === btn)),
               );
-              const s = wc.state();
+              const s = await ask("state"); // posts after quality() — ordered
               hint.textContent = `quality('${name}') — grid ${s.gridWidth}×${s.gridHeight}`;
               hint.hidden = false;
             }),
@@ -1554,7 +1675,11 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           document
             .getElementById("hc-save")
             .addEventListener("click", async () => {
-              const blob = await wc.exportImage({ asBlob: true });
+              // worker mode: the dedicated export RPC renders the PNG
+              // worker-side via convertToBlob (no toDataURL off-thread)
+              const blob = isWorker
+                ? await wc.exportImage({ type: "image/png" })
+                : await wc.exportImage({ asBlob: true });
               const url = URL.createObjectURL(blob);
               const a = Object.assign(document.createElement("a"), {
                 href: url,
@@ -1580,7 +1705,10 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             rzTimer = setTimeout(() => {
               lastW = host.clientWidth;
               lastH = host.clientHeight;
-              wc.remeasure();
+              // worker mode: the engine can't measure the page's host —
+              // forward the new size (art-preserving on both paths)
+              if (isWorker) wc.resize(lastW, lastH);
+              else wc.remeasure();
               fitBrush();
               opening();
             }, 350);

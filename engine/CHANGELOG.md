@@ -96,6 +96,60 @@ and off, and an injected-probe scenario proves the shed (paint two
 channels → fade to zero → `fadePainting(0)` lists none; a fresh stamp
 re-marks; `clearPaint()` sheds everything).
 
+**Perf: the fade tick renders only what faded, and `fadeStats()` makes
+dissolve polling free.** The idle-sheet fade tick used to invalidate the
+whole canvas and force a full render every ~6 frames (`setActiveRectFull()`
++ `render(true)`), even when the pass changed a corner — or nothing.
+`fadeStep` is now one cell-major pass (same per-cell math in the same cell
+visit order, so every value is bit-identical) that records the bounding box
+of the cells it actually wrote; the loop marks just that box render-dirty
+(the `_markRenderDirty` machinery from `dry()`) and skips the render
+entirely when nothing faded. A sheet that has fully dissolved now costs the
+tick nothing at all — and a mid-fade wet stroke no longer leaves stale
+faded pixels outside the active rect, since the box rides the normal frame
+render too. While it's at it, the pass counts the cells whose post-fade
+deposit (+ glaze band) mass still exceeds `coverage()`'s default threshold:
+`fadeStats()` returns `{ coverage, changed }` — the same number a
+`coverage()` call right after the tick would compute, for free — or `null`
+until the first pass of a fade session (suspended pigment isn't counted;
+fade never reads it). Dissolve loops that polled `coverage()`'s full-grid
+scan every few frames (the landing hero) now poll the byproduct. New
+`tests/fade-stats.test.mjs` (`npm run test:fadestats`): stats equal
+`coverage()` exactly on a settled scene, `changed` falls once the spring
+snaps everything to zero, at-rest ticks push no frames, fresh paint
+re-arms.
+
+**Worker mode: `resize()` and `exportImage()` cross the boundary, and
+`remeasure({ size })` sizes the unmeasurable.** The worker can't observe
+the page's DOM, so host-size changes never reached it, and `exportImage`
+needed `toDataURL`, which an OffscreenCanvas lacks. `wc.resize(width,
+height)` now forwards the host's new CSS size (art-preserving remeasure;
+resolves the new grid dims) and `wc.exportImage(opts)` resolves a Blob
+rendered worker-side via `convertToBlob` (node workers reject cleanly
+naming the need). Underneath, `remeasure({ size: { width, height } })` is
+new engine surface: `createHeadless` pins `options.size` at create — the
+instance window prefers the pin over the host rect, so no plain remeasure
+could ever resize a headless instance — and the option updates the pin
+before the preserving rebuild. `tests/worker-host.test.mjs` covers both
+RPCs.
+
+**The landing hero runs its engine in the worker.** `index.html` now boots
+`createWorkerWashes` first — sim, KM render and paper generation leave the
+main thread, frames reach the screen through the transferred
+OffscreenCanvas — and falls back to the classic main-thread `createAsync`
+where module workers or `transferControlToOffscreen` are missing (the host
+carries `data-engine-mode="worker" | "main"`). The port removes every
+synchronous read from the hot paths: the painter runs on the page's own
+rAF clock instead of `onFrame`, the opening flourish is a page-side
+arc-length stroke driver instead of the in-thread timeline sidecar, the
+slug → channel map and brush radius are page-tracked, the dissolve phase
+polls `fadeStats()` (null = keep dissolving) instead of scanning
+`coverage()`, saves use the export RPC, and the ResizeObserver forwards
+through `wc.resize()`. New `tests/browser/landing-hero.spec.mjs` proves it
+in a real browser: worker boot + painted pixels, the main-thread fallback,
+a drag + worker-rendered PNG download, and a quality switch that keeps the
+painting.
+
 **Fixed: a quality/scale rescale blanked an N-channel painting until the
 next stamp.** The rescale rebuild re-censuses channel activity inside
 `refreshBindings` while the freshly reallocated planes are still all

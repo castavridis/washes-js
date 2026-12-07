@@ -66,6 +66,8 @@ jobs:
 
       - name: wetDarken render knob (v2.6, render-only)
         run: node tests/wet-darken.test.mjs
+      - name: fade stats + localized fade render (v2.6.2)
+        run: node tests/fade-stats.test.mjs
       - name: npm pack sanity (tarball assembles with declared files)
         run: npm pack --dry-run
       - name: standalone build (classic-script parse + global attach)

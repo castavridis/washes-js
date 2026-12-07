@@ -1093,9 +1093,13 @@ export interface WashesInstance {
    * v1.4 — rebuild the grid at the host's current size. v2.0.0 —
    * PRESERVES the painting (resampled into the new grid) unless
    * `{ wipe: true }`; chains. (v1 always wiped — that behavior lives on
-   * compat1.)
+   * compat1.) v2.6.2 — `size` sets an explicit size first, for hosts the
+   * engine can't measure (headless instances, worker mode).
    */
-  remeasure(opts?: { wipe?: boolean }): WashesInstance;
+  remeasure(opts?: {
+    wipe?: boolean;
+    size?: { width: number; height: number };
+  }): WashesInstance;
 
   /** v1.4 — one-call health report for "why is my canvas blank". */
   diagnose(): DiagnoseReport;
@@ -1488,6 +1492,16 @@ export interface WashesInstance {
   /** Half-life of the fade-out (ms). */
   fadeHalfLife(): number;
   fadeHalfLife(ms: number): WashesInstance;
+  /**
+   * v2.6.2 — what the last fade pass saw, free of charge: `coverage` is the
+   * fraction of cells whose deposited (+ glaze band) mass still exceeds
+   * coverage()'s default 0.04 threshold, and `changed` says whether the pass
+   * faded anything at all. A dissolve loop polls this instead of paying
+   * coverage()'s full-grid scan. Suspended pigment is not counted (fade
+   * never reads it), so pair with a timeout or fall back to coverage() when
+   * exactness matters. `null` until a pass has run since fade was enabled.
+   */
+  fadeStats(): { coverage: number; changed: boolean } | null;
   /** Auto-fade the background between strokes. */
   autoDryBackground(): boolean;
   autoDryBackground(v: boolean): WashesInstance;

@@ -10685,6 +10685,19 @@ function createSimCore(env) {
       fadeFactor = Math.pow(0.5, _fadeSpringDt / halfLifeSec);
     }
 
+    // v2.6.2 — what the last fade pass did, recorded while the pass is
+    // already touching every cell. The loop reads the box + changed flag
+    // to redraw exactly the cells that faded (and to skip the redraw
+    // entirely when nothing did), and fadeStats() hands hosts a free
+    // deposits-coverage reading — a dissolve loop (the landing hero's
+    // grow→dissolve→regrow) polls it instead of paying coverage()'s
+    // full-grid scan. above = post-pass cells whose deposit (+ glaze
+    // band) sum exceeds coverage()'s default 0.04 threshold; -1 means no
+    // pass has run since fade was enabled.
+    let _fadeChanged = false;
+    let _fadeDirtyMinX = 0, _fadeDirtyMaxX = -1, _fadeDirtyMinY = 0, _fadeDirtyMaxY = -1;
+    let _fadeStatAbove = -1;
+
     function fadeStep() {
       // Spring integration constants (precomputed in setFadeHalfLifeMs)
       const omega = _fadeSpringOmega;
@@ -10704,12 +10717,26 @@ function createSimCore(env) {
       const _act = _simCore.channelActivity();
       const _aIdx = _act.idx, _aN = _act.count;
 
+      // v2.6.2 — one cell-major pass over everything fade touches: the
+      // deposit spring AND (in glaze) the band exponential. Each entry's
+      // update is independent (no neighbour reads), so folding the old
+      // plane-major band loops into the cell loop leaves every value
+      // bit-identical while the pass gathers its bookkeeping in one walk.
+      const glz = _layering === "glaze" && fBase !== null;
+      const ff = fadeFactor;
+      // Stats threshold — coverage()'s default (0.04), same scaling.
+      const statTh = 0.04 * CH * MAX_PIGMENT;
+      let above = 0;
+      let minX = GW, maxX = -1, minY = GH, maxY = -1;
+
       // Closed-form one-step integration of the critically-damped spring
       // ODE ẍ + 2ω·ẋ + ω²·x = 0 from current state (x, v):
       //   B  = v + ω·x
       //   x' = (x + B·dt) · e^(-ω·dt)
       //   v' = (B·(1 - ω·dt) - ω·x) · e^(-ω·dt)
       // Exact (no integrator drift), stable for any dt.
+      // Returns the post-step deposit, or -1 when the cell was already at
+      // rest (nothing written).
       function stepChannel(d_, v_, i) {
         const x = d_[i];
         if (x <= 0) {
@@ -10717,7 +10744,7 @@ function createSimCore(env) {
           // be 0 (paintAt resets it; floor clamp resets it; no other source
           // of velocity). Belt-and-suspenders zero it anyway.
           if (v_[i] !== 0) v_[i] = 0;
-          return;
+          return -1;
         }
         const v = v_[i];
         const B = v + omega * x;
@@ -10733,55 +10760,76 @@ function createSimCore(env) {
         }
         d_[i] = newX;
         v_[i] = newV;
+        return newX;
       }
 
-      // Masked cells freeze pigment in place — fade can't reach them.
-      // Branch on maskActive to keep the hot loop tight when no mask exists.
-      if (maskActive) {
-        for (let y = 0; y < GH; y++) {
-          const rowMaybeMasked = y >= maskRectMinY && y <= maskRectMaxY;
-          const yo = y * GW;
-          for (let x = 0; x < GW; x++) {
-            const i = yo + x;
-            if (
-              rowMaybeMasked &&
-              x >= maskRectMinX &&
-              x <= maskRectMaxX &&
-              mask[i] > MASK_THRESHOLD
-            )
-              continue;
-            for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) stepChannel(d[k], dVel[k], i);
+      for (let y = 0; y < GH; y++) {
+        const yo = y * GW;
+        const rowMaybeMasked =
+          maskActive && y >= maskRectMinY && y <= maskRectMaxY;
+        for (let x = 0; x < GW; x++) {
+          const i = yo + x;
+          let sum = 0;
+          if (
+            rowMaybeMasked &&
+            x >= maskRectMinX &&
+            x <= maskRectMaxX &&
+            mask[i] > MASK_THRESHOLD
+          ) {
+            // Masked cells freeze pigment in place — fade can't reach
+            // them, but their mass still counts toward the stat (coverage
+            // counts frozen paint too).
+            for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) {
+              sum += d[k][i];
+              if (glz) sum += fBase[k][i] + fTop[k][i];
+            }
+            if (sum > statTh) above++;
+            continue;
           }
-        }
-      } else {
-        for (let i = 0; i < N; i++) {
-          for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) stepChannel(d[k], dVel[k], i);
-        }
-      }
-
-      // v2.4 — glaze: dried paint lives in the bands, so fade them too. A
-      // plain exponential at the same half-life (the legacy fadeFactor) —
-      // the spring would need six more velocity arrays for a curve shape
-      // nobody can tell apart on settled paint.
-      if (_layering === "glaze" && fBase !== null) {
-        const ff = fadeFactor;
-        // v2.6.2 — active channels only (an inactive channel's bands are
-        // all-zero by the activity census, so every cell is the x<=0
-        // early-out). Band planes decay independently, so per-plane order
-        // doesn't matter.
-        for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) {
-          for (let b = 0; b < 2; b++) {
-            const arr = b === 0 ? fBase[k] : fTop[k];
-            for (let i = 0; i < N; i++) {
-              const x = arr[i];
-              if (x <= 0) continue;
-              if (maskActive && mask[i] > MASK_THRESHOLD) continue;
-              const nx = x * ff;
-              arr[i] = nx < floor ? 0 : nx;
+          let wrote = false;
+          for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) {
+            const r = stepChannel(d[k], dVel[k], i);
+            if (r >= 0) {
+              wrote = true;
+              sum += r;
+            }
+            if (glz) {
+              // v2.4 — glaze: dried paint lives in the bands, so fade
+              // them too. A plain exponential at the same half-life (the
+              // legacy fadeFactor) — the spring would need six more
+              // velocity arrays for a curve shape nobody can tell apart
+              // on settled paint.
+              const b0 = fBase[k][i];
+              if (b0 > 0) {
+                const nb = b0 * ff;
+                const w = nb < floor ? 0 : nb;
+                fBase[k][i] = w;
+                wrote = true;
+                sum += w;
+              }
+              const t0 = fTop[k][i];
+              if (t0 > 0) {
+                const nt = t0 * ff;
+                const w = nt < floor ? 0 : nt;
+                fTop[k][i] = w;
+                wrote = true;
+                sum += w;
+              }
             }
           }
+          if (wrote) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+          if (sum > statTh) above++;
         }
       }
+      _fadeChanged = maxX >= minX;
+      _fadeDirtyMinX = minX; _fadeDirtyMaxX = maxX;
+      _fadeDirtyMinY = minY; _fadeDirtyMaxY = maxY;
+      _fadeStatAbove = above;
     }
 
     // ============================================================
@@ -15136,17 +15184,26 @@ function _ensureTextureNoise(mode) {
         } else {
           fadeStep();
         }
-        if (!runSim) {
-          // Sim is idle but fade just changed pigment. Force a full render
-          // so the fade is visible. Also wake the sim briefly — fade may
-          // expose previously-static cells that need future paints to
-          // re-mark them active. simIsIdle stays true so we don't pay
-          // simStep cost.
-          setActiveRectFull();
-          if (typeof useGPU !== "undefined" && useGPU && gpuAvailable) {
-            gpuRender();
-          } else {
-            render(true);
+        // v2.6.2 — redraw exactly what the pass touched. fadeStep records
+        // the bounding box of every cell it wrote; marking that box
+        // render-dirty makes the NEXT render (the idle one forced here, or
+        // the normal frame render when the sim is running) cover it, so
+        // faded cells outside the active rect stay in sync without the
+        // old full-canvas invalidation (setActiveRectFull + render(true)
+        // on every tick). When the pass changed nothing — the sheet has
+        // fully faded, or fade is on with nothing left — there is nothing
+        // to redraw and the tick costs no render at all.
+        if (_fadeChanged) {
+          _markRenderDirty(
+            _fadeDirtyMinX, _fadeDirtyMinY, _fadeDirtyMaxX, _fadeDirtyMaxY,
+          );
+          if (!runSim) {
+            // simIsIdle stays true so we don't pay simStep cost.
+            if (typeof useGPU !== "undefined" && useGPU && gpuAvailable) {
+              gpuRender();
+            } else {
+              render();
+            }
           }
         }
       }
@@ -17335,6 +17392,11 @@ function _ensureTextureNoise(mode) {
           if (fadeEnabled && !wasEnabled) {
             ensureFadeVelocityArrays();
             resetFadeVelocityArrays();
+            // v2.6.2 — fadeStats() reports the LAST pass of THIS fade
+            // session; stale numbers from a previous session would let a
+            // dissolve loop end before its first tick.
+            _fadeStatAbove = -1;
+            _fadeChanged = false;
           }
           // v2.6.2 — fade's end is a shed point. The spring snaps cells
           // to exactly 0 below FADE_SKIP_BELOW, so by the time a host
@@ -17351,6 +17413,24 @@ function _ensureTextureNoise(mode) {
           return api;
         }
         return fadeEnabled;
+      },
+      // v2.6.2 — what the last fade pass saw, free of charge: the pass
+      // already touches every cell, so it counts the cells whose deposit
+      // (+ glaze band) mass still exceeds coverage()'s default 0.04
+      // threshold and whether anything faded at all. A dissolve loop
+      // (the landing hero's grow→dissolve→regrow) polls this instead of
+      // paying coverage()'s full-grid scan every check. Suspended
+      // pigment (g) is NOT counted — fade never reads it — so wet
+      // strokes laid mid-dissolve undercount until they settle; pair
+      // with a timeout, or fall back to coverage() when exactness
+      // matters. Returns null until a pass has run since fade was last
+      // enabled (fadePainting(on) resets it).
+      fadeStats() {
+        if (_fadeStatAbove < 0) return null;
+        return {
+          coverage: N > 0 ? _fadeStatAbove / N : 0,
+          changed: _fadeChanged,
+        };
       },
       transparent(v) {
         if (v !== undefined) {
@@ -18360,6 +18440,18 @@ function _ensureTextureNoise(mode) {
       return v2;
     };
     v2.remeasure = function (opts) {
+      // v2.6.2 — explicit size, for hosts the engine can't measure:
+      // createHeadless pins options.size at create (instanceWindow
+      // prefers the pin over the host rect, so a plain remeasure can
+      // never resize a headless instance), and worker mode's real host
+      // element lives in another thread. Updating the pin here, then
+      // rebuilding, is the whole resize.
+      if (opts && opts.size && +opts.size.width > 0 && +opts.size.height > 0) {
+        options.size = {
+          width: +opts.size.width,
+          height: +opts.size.height,
+        };
+      }
       if (opts && opts.wipe) {
         api.remeasure();
         return v2;
@@ -18606,7 +18698,7 @@ function _ensureTextureNoise(mode) {
       tuning: ["flow", "evaporation", "waterLoad", "paintLoad",
         "gravityVector", "gravityStrength", "gravityDirection",
         "edgeMode", "edgeDarkening", "edgeFade",
-        "fadePainting", "fadeHalfLife", "autoDryBackground",
+        "fadePainting", "fadeHalfLife", "fadeStats", "autoDryBackground",
         "paperWetness", "paperWetnessPresets", "velocityClamp",
         "gouacheMode", "gouacheLerpAmount",
         "animation", "visualization", "backgroundAnimation",

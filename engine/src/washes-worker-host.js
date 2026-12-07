@@ -25,11 +25,13 @@
 //   - wc.ready resolves after the worker's instance exists (with
 //     {channels, grid}); wc.canvas is the mounted element; wc.destroy()
 //     tears both sides down.
-//   - Not available: exportImage (no toDataURL on an OffscreenCanvas),
-//     the wetness heatmap / cursor overlays (no DOM in the worker), and
-//     engine-native pointer handling — with options.pointer !== false
-//     this file forwards pointer input as stroke()/penUp() calls, the
-//     same surface the public API offers.
+//   - wc.resize(width, height) forwards a host-size change (the worker
+//     can't observe the page DOM); wc.exportImage(opts) resolves a Blob
+//     rendered worker-side via convertToBlob (both v2.6.2).
+//   - Not available: the wetness heatmap / cursor overlays (no DOM in
+//     the worker) and engine-native pointer handling — with
+//     options.pointer !== false this file forwards pointer input as
+//     stroke()/penUp() calls, the same surface the public API offers.
 //
 // Requirements: module workers + transferControlToOffscreen (every
 // evergreen browser). Throws early where they're missing so a caller can
@@ -116,6 +118,15 @@ export function createWorkerWashes(targetEl, options = {}) {
       worker.postMessage({ t: kind, id, method, args });
     });
   }
+  // v2.6.2 — messages with their own fields (resize, export).
+  function postRaw(msg) {
+    if (destroyed) return Promise.reject(new Error('washes worker host: destroyed'));
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      worker.postMessage({ ...msg, id });
+    });
+  }
 
   // ---- pointer forwarding (default on, like create()) ----
   // Engine-native pointer handling lives with the instance; across the
@@ -167,6 +178,23 @@ export function createWorkerWashes(targetEl, options = {}) {
     call: (method, ...args) => post('call', method, args),
     /** Invoke a grid.* method (cell-space surface). */
     grid: (method, ...args) => post('gridcall', method, args),
+    /**
+     * v2.6.2 — resize the worker instance to the host's new CSS size
+     * (art-preserving remeasure; the engine resizes the transferred
+     * canvas itself). The engine can't observe the page's DOM, so hosts
+     * forward size changes here. Resolves {gridWidth, gridHeight}.
+     */
+    resize: (width, height) =>
+      postRaw({
+        t: 'resize', width, height,
+        dpr: (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1,
+      }),
+    /**
+     * v2.6.2 — export the painting as a Blob (PNG by default), rendered
+     * worker-side via OffscreenCanvas.convertToBlob. Shadows the engine
+     * verb, which needs toDataURL and cannot run on an OffscreenCanvas.
+     */
+    exportImage: (opts) => postRaw({ t: 'export', opts }),
     on(name, cb) {
       (listeners[name] = listeners[name] || []).push(cb);
       if (!subscribed.has(name) && !destroyed) {

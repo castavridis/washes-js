@@ -20,8 +20,10 @@ export interface WorkerWashesInfo {
  * - Sugar: any instance method is a direct property. A bare name posts
  *   fire-and-forget (order preserved) and returns the proxy; a trailing
  *   `$` awaits the value: `await wc.channels$()`.
- * - Not available over the proxy: exportImage, the wetness heatmap and
- *   cursor overlays, engine-native pointer handling (pointer input is
+ * - `resize(w, h)` forwards a host-size change; `exportImage(opts)`
+ *   resolves a Blob rendered worker-side (both v2.6.2).
+ * - Not available over the proxy: the wetness heatmap and cursor
+ *   overlays, engine-native pointer handling (pointer input is
  *   forwarded as stroke()/penUp() unless `pointer: false`).
  */
 export interface WorkerWashes {
@@ -35,6 +37,16 @@ export interface WorkerWashes {
   call(method: string, ...args: unknown[]): Promise<unknown>;
   /** Invoke a `grid.*` method by name. */
   grid(method: string, ...args: unknown[]): Promise<unknown>;
+  /**
+   * v2.6.2 — resize the worker instance to the host's new CSS size
+   * (art-preserving; the worker can't observe the page DOM).
+   */
+  resize(width: number, height: number): Promise<{ gridWidth: number; gridHeight: number }>;
+  /**
+   * v2.6.2 — export the painting as a Blob (PNG by default), rendered
+   * worker-side via OffscreenCanvas.convertToBlob (browser workers only).
+   */
+  exportImage(opts?: { type?: string; quality?: number }): Promise<Blob>;
   /** Subscribe to an engine event; returns an unsubscribe function. */
   on<K extends WashesEventName>(name: K, cb: (detail: WashesEventMap[K]) => void): () => void;
   /** Tear down the proxy, the worker, and the mounted canvas. */

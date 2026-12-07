@@ -110,7 +110,7 @@
     "assemble": "node scripts/assemble.cjs",
     "test:browser": "playwright test",
     "build": "node scripts/build-standalone.cjs",
-    "prepublishOnly": "node scripts/sync-gpu.cjs --check && node scripts/build-standalone.cjs && npm test && npm run test:texture-parity && npm run test:api && npm run test:gpu-sync && npm run test:headless && npm run test:library && npm run test:channels && npm run test:activity && npm run test:adaptive && npm run test:worker-host && npm run test:wetdarken",
+    "prepublishOnly": "node scripts/sync-gpu.cjs --check && node scripts/build-standalone.cjs && npm test && npm run test:texture-parity && npm run test:api && npm run test:gpu-sync && npm run test:headless && npm run test:library && npm run test:channels && npm run test:activity && npm run test:adaptive && npm run test:worker-host && npm run test:wetdarken && npm run test:fadestats",
     "test:sim-core": "node tests/sim-core-standalone.test.mjs",
     "test:worker": "node tests/worker-backend.test.mjs",
     "test:save-load": "node tests/save-load.test.mjs",
@@ -130,6 +130,7 @@
     "test:worker-host": "node tests/worker-host.test.mjs",
     "test:liftbead": "node tests/liftbead.test.mjs",
     "test:wetdarken": "node tests/wet-darken.test.mjs",
+    "test:fadestats": "node tests/fade-stats.test.mjs",
     "test:beading": "node tests/beading.test.mjs",
     "snapshot:v1": "node scripts/snapshot-v1-surface.mjs"
   },

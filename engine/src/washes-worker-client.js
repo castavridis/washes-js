@@ -14,6 +14,11 @@
 // async proxy. Protocol (all messages tagged by `t`):
 //   init    {width, height, dpr?, canvas?, options?} → ready {channels,…}
 //   call    {id, method, args} → ret {id, value | self | error}
+//   resize  {id, width, height, dpr?} → ret {id, value:{gridWidth,gridHeight}}
+//           (v2.6.2 — the host element lives page-side; this forwards its
+//           new size onto the headless stub and remeasure()s, preserving)
+//   export  {id, opts?}        → ret {id, value: Blob} (v2.6.2 — PNG via
+//           OffscreenCanvas.convertToBlob; browser workers only)
 //   sub     {name}             → event {name, detail} (per emission)
 //   destroy                    → destroyed (and the worker closes)
 //
@@ -22,11 +27,12 @@
 // surface the engine's own headless shim uses — there are no pixels to
 // show in node, but the full engine, loop included, runs for tests).
 //
-// Not available over the proxy, stated honestly: exportImage (the display
-// canvas is an OffscreenCanvas — no toDataURL), the wetness heatmap
+// Not available over the proxy, stated honestly: the wetness heatmap
 // overlay and cursor preview (DOM overlays; there is no DOM here), and
 // engine-native pointer handling (the host forwards pointer input as
-// stroke()/penUp() calls instead).
+// stroke()/penUp() calls instead). exportImage crosses as the dedicated
+// 'export' message (v2.6.2): the engine's own verb needs toDataURL, which
+// an OffscreenCanvas lacks, so the client answers with convertToBlob.
 
 // ---- port adapter: browser worker global vs node worker_threads ----
 async function getPort() {
@@ -211,6 +217,48 @@ port.on(async (msg) => {
         const v = fn.apply(wc.grid, msg.args || []);
         if (v === wc || v === wc.grid) port.post({ t: 'ret', id: msg.id, self: true });
         else port.post({ t: 'ret', id: msg.id, value: v });
+      } catch (e) {
+        port.post({ t: 'ret', id: msg.id, error: String((e && e.message) || e) });
+      }
+      break;
+    }
+    case 'resize': {
+      // v2.6.2 — the page-side host element is unreachable from here, so
+      // the host forwards its new CSS size and we remeasure to it
+      // (art-preserving rebuild; the engine resizes the transferred
+      // display canvas itself).
+      if (!wc) { port.post({ t: 'ret', id: msg.id, error: 'not initialized' }); break; }
+      try {
+        if (msg.dpr) {
+          globalThis._washesDpr = msg.dpr;
+          if (globalThis.window) globalThis.window.devicePixelRatio = msg.dpr;
+        }
+        // createHeadless pins its size at create; remeasure({size}) is the
+        // v2.6.2 override for exactly this (hosts the engine can't measure).
+        wc.remeasure({ size: { width: msg.width, height: msg.height } });
+        port.post({
+          t: 'ret', id: msg.id,
+          value: { gridWidth: wc.grid.width, gridHeight: wc.grid.height },
+        });
+      } catch (e) {
+        port.post({ t: 'ret', id: msg.id, error: String((e && e.message) || e) });
+      }
+      break;
+    }
+    case 'export': {
+      // v2.6.2 — exportImage across the thread boundary. The display
+      // canvas is an OffscreenCanvas: no toDataURL, but convertToBlob
+      // exists in browser workers and a Blob is structured-cloneable.
+      if (!wc) { port.post({ t: 'ret', id: msg.id, error: 'not initialized' }); break; }
+      try {
+        const c = wc.canvas;
+        if (!c || typeof c.convertToBlob !== 'function')
+          throw new Error('washes worker: export needs OffscreenCanvas.convertToBlob (browser worker only)');
+        const blob = await c.convertToBlob({
+          type: (msg.opts && msg.opts.type) || 'image/png',
+          quality: msg.opts && msg.opts.quality,
+        });
+        port.post({ t: 'ret', id: msg.id, value: blob });
       } catch (e) {
         port.post({ t: 'ret', id: msg.id, error: String((e && e.message) || e) });
       }
