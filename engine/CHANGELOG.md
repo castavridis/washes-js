@@ -71,6 +71,31 @@ the way `forceGenericCh` pins the generic branches. Covered by
 glaze and a mid-run settle, plus a host-level verb scenario — proves every
 field and every rendered pixel bit-identical with the skip on and off.
 
+**Perf: the fade pass joins the skip, and fade-off / clearPaint() shed
+dead channels.** Two gaps in the activity story. First, `fadeStep` — the
+critically-damped spring over `d[]` plus the exponential over the glaze
+bands, the heaviest recurring full-grid pass in any dissolve loop — still
+walked all CH channels per cell; it now iterates the active list like
+every other generic loop (an inactive channel's planes are zero with the
+spring at rest, so the skip is bit-identical), and `coverage()` does the
+same (each skipped term adds exactly +0.0 in the same order, so the counts
+can't move). Second, the activity flags only ever GREW during a run: a
+regenerating host that paints, dissolves and repaints — the landing hero's
+grow→dissolve→regrow cycle, which swaps premix palettes by local hour —
+converged on every-channel-active over a long session even though the
+spring snaps fully-faded cells back to exact zeros. `fadePainting(off)`
+and `clearPaint()` are now shed points: each re-censuses the planes
+(`recomputeChannelActivity`), so channels whose paint has fully faded or
+been cleared leave the list and stop costing sim + render, until a new
+stamp re-marks them. The hero already calls `fadePainting(0)` at the end
+of every dissolve, so it gets the shed for free: a long session now pays
+for the pigments still on the sheet, not the union of everything ever
+painted. Extends `tests/channel-activity.test.mjs`: an rAF-driven fade
+scenario (spring + glaze branches) proves bit-identity with the skip on
+and off, and an injected-probe scenario proves the shed (paint two
+channels → fade to zero → `fadePainting(0)` lists none; a fresh stamp
+re-marks; `clearPaint()` sheds everything).
+
 **Fixed: destroy() no longer leaks the whole instance.** Every `create()`
 started a ResizeObserver on the host element (the host-size safety watch),
 but it lived in a local const that escaped nowhere — `destroy()` had no

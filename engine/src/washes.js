@@ -10684,6 +10684,15 @@ function createSimCore(env) {
       const oneMinOD = _fadeSpringOneMinOD;
       const floor = FADE_SKIP_BELOW;
 
+      // v2.6.2 — iterate the sim core's active-channel list, like render()
+      // and the sim-core hot loops (CHANNEL ACTIVITY block). An inactive
+      // channel's d plane is all zeros and its dVel is at rest (nonzero
+      // dVel keeps a channel listed — see recomputeChannelActivity), so
+      // stepChannel there is the x<=0/v==0 early-out for every cell:
+      // skipping is bit-identical, and the dissolve pass stops paying for
+      // palette slots that carry no paint.
+      const _act = _simCore.channelActivity();
+      const _aIdx = _act.idx, _aN = _act.count;
 
       // Closed-form one-step integration of the critically-damped spring
       // ODE ẍ + 2ω·ẋ + ω²·x = 0 from current state (x, v):
@@ -10731,12 +10740,12 @@ function createSimCore(env) {
               mask[i] > MASK_THRESHOLD
             )
               continue;
-            for (let k = 0; k < CH; k++) stepChannel(d[k], dVel[k], i);
+            for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) stepChannel(d[k], dVel[k], i);
           }
         }
       } else {
         for (let i = 0; i < N; i++) {
-          for (let k = 0; k < CH; k++) stepChannel(d[k], dVel[k], i);
+          for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) stepChannel(d[k], dVel[k], i);
         }
       }
 
@@ -10746,15 +10755,20 @@ function createSimCore(env) {
       // nobody can tell apart on settled paint.
       if (_layering === "glaze" && fBase !== null) {
         const ff = fadeFactor;
-        const bands = fBase.concat(fTop); // 2×CH band planes
-        for (let b = 0; b < bands.length; b++) {
-          const arr = bands[b];
-          for (let i = 0; i < N; i++) {
-            const x = arr[i];
-            if (x <= 0) continue;
-            if (maskActive && mask[i] > MASK_THRESHOLD) continue;
-            const nx = x * ff;
-            arr[i] = nx < floor ? 0 : nx;
+        // v2.6.2 — active channels only (an inactive channel's bands are
+        // all-zero by the activity census, so every cell is the x<=0
+        // early-out). Band planes decay independently, so per-plane order
+        // doesn't matter.
+        for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) {
+          for (let b = 0; b < 2; b++) {
+            const arr = b === 0 ? fBase[k] : fTop[k];
+            for (let i = 0; i < N; i++) {
+              const x = arr[i];
+              if (x <= 0) continue;
+              if (maskActive && mask[i] > MASK_THRESHOLD) continue;
+              const nx = x * ff;
+              arr[i] = nx < floor ? 0 : nx;
+            }
           }
         }
       }
@@ -14914,6 +14928,10 @@ function _ensureTextureNoise(mode) {
       // old dried painting in fBase/fTop: the canvas cleared, then the
       // next redraw brought it back.
       _zeroGlazeBuffers();
+      // v2.6.2 — every plane is zeros now: re-census the active-channel
+      // list so a cleared sheet stops iterating its old palette slots
+      // (at CH === 3 this re-pins all three, same as before).
+      _simCore.recomputeChannelActivity();
       setActiveRectEmpty();
       imgData.data.fill(0);
       renderCtx.clearRect(0, 0, GW, GH);
@@ -15515,15 +15533,21 @@ function _ensureTextureNoise(mode) {
         const th = (threshold == null ? 0.04 : +threshold) * CH * MAX_PIGMENT;
         let hit = 0;
         const glz = _layering === "glaze" && fBase !== null;
+        // v2.6.2 — active channels only. Inactive planes are all-zero
+        // (CHANNEL ACTIVITY census), each skipped term is exactly +0.0,
+        // and the list is ascending, so the sums — and the counts — are
+        // bit-identical to the full 0..CH-1 walk.
+        const _act = _simCore.channelActivity();
+        const _aIdx = _act.idx, _aN = _act.count;
         for (let i = 0; i < N; i++) {
           // accumulation order matches the old unrolled sums exactly
           // (g0..g2, d0..d2, fb0..fb2, ft0..ft2) for bit-stable counts
           let t = 0;
-          for (let k = 0; k < CH; k++) t += g[k][i];
-          for (let k = 0; k < CH; k++) t += d[k][i];
+          for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) t += g[k][i];
+          for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) t += d[k][i];
           if (glz) {
-            for (let k = 0; k < CH; k++) t += fBase[k][i];
-            for (let k = 0; k < CH; k++) t += fTop[k][i];
+            for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) t += fBase[k][i];
+            for (let ci = 0, k = _aIdx[0]; ci < _aN; k = _aIdx[++ci]) t += fTop[k][i];
           }
           if (t > th) hit++;
         }
@@ -17296,6 +17320,18 @@ function _ensureTextureNoise(mode) {
             ensureFadeVelocityArrays();
             resetFadeVelocityArrays();
           }
+          // v2.6.2 — fade's end is a shed point. The spring snaps cells
+          // to exactly 0 below FADE_SKIP_BELOW, so by the time a host
+          // turns fade off a fully-dissolved channel's planes are all
+          // zeros again — re-census so the active-channel list shrinks
+          // back to the pigments still on the sheet (flags only ever
+          // GROW during a run otherwise; see the CHANNEL ACTIVITY
+          // block). A regenerating host (the landing-page hero's
+          // grow→dissolve→regrow cycle calls fadePainting(0) each
+          // generation) stops paying sim + render for palette slots
+          // whose paint has fully faded, instead of converging on
+          // every-channel-active over a long session.
+          if (!fadeEnabled && wasEnabled) _simCore.recomputeChannelActivity();
           return api;
         }
         return fadeEnabled;

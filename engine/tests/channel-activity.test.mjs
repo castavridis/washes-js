@@ -90,12 +90,14 @@ function runScenario(extraOpts) {
   wc.dry(); // settle to glaze bands
   wc.grid.paint(40, 40, 7, 7, 0.7); // re-wet work over dried paint
   const state = wc.saveState();
+  // v2.6.2 — coverage() iterates the active list; its counts must not move
+  const cov = wc.coverage();
   // force a full render and copy the pixel buffer
   lastPut = null;
   wc.wetDarken(0.0001); wc.wetDarken(0);
   const px = lastPut ? new Uint8ClampedArray(lastPut.data) : null;
   wc.destroy();
-  return { state, px };
+  return { state, px, cov };
 }
 
 {
@@ -111,6 +113,8 @@ function runScenario(extraOpts) {
     }
   }
   ok('sparse 12-channel scenario: every sim field bit-identical with the skip on and off');
+  assert.equal(a.cov, b.cov, 'coverage() identical with the skip on and off');
+  ok('coverage() counts bit-stable over the active-channel list');
 
   assert.ok(a.px && b.px && a.px.length === b.px.length, 'both renders captured');
   for (let i = 0; i < a.px.length; i++) {
@@ -264,6 +268,121 @@ function runScenario(extraOpts) {
   assert.ok(after < before, `lift reduced loaded channel-6 mass (${before} -> ${after}): activity re-scanned`);
   dst.destroy();
   ok('loadState re-scans activity from the snapshot planes');
+}
+
+// ── v2.6.2: the fade pass iterates the active list ───────────────────
+// fadeStep (the spring on d[] plus the exponential on the glaze bands)
+// now walks _chIdx like every other generic-CH loop. Inactive planes are
+// zero with the spring at rest, so the skip must be bit-invisible: drive
+// real rAF frames with fade enabled, skip on vs forceAllChannels, and
+// compare every saved plane and every rendered byte.
+{
+  const realNow = global.performance.now.bind(global.performance);
+  const realRaf = global.requestAnimationFrame;
+  let t = 1e6;
+  let loopCb = null;
+  global.performance.now = () => t;
+  global.requestAnimationFrame = (cb) => { loopCb = cb; return 1; };
+
+  const runFade = (extraOpts) => {
+    seedMathRandom(21);
+    const wc = Washes.createHeadless({
+      width: 160, height: 120, seed: 9, pigments: slugs,
+      layering: 'glaze', ...extraOpts,
+    });
+    const frame = () => { t += 16; const cb = loopCb; loopCb = null; if (cb) cb(); };
+    wc.dry();
+    for (const [ch, x, y] of [[1, 40, 30], [6, 80, 60], [10, 120, 90]])
+      wc.grid.paint(x, y, 8, ch, 0.9);
+    wc.dry(); // settle to the glaze bands — the exponential branch
+    wc.grid.paint(60, 45, 8, 6, 0.8); // fresh d[] mass — the spring branch
+    const covBefore = wc.coverage(0.01);
+    wc.fadePainting(1200);
+    for (let i = 0; i < 240; i++) frame();
+    wc.fadePainting(0);
+    const state = wc.saveState();
+    const cov = wc.coverage();
+    // guard: the driven frames really ticked the fade (not a no-op pass)
+    assert.ok(wc.coverage(0.01) < covBefore,
+      `fade decayed coverage (${covBefore} -> ${wc.coverage(0.01)})`);
+    lastPut = null;
+    wc.wetDarken(0.0001); wc.wetDarken(0);
+    const px = lastPut ? new Uint8ClampedArray(lastPut.data) : null;
+    wc.destroy();
+    return { state, px, cov };
+  };
+
+  const a = runFade({});
+  const b = runFade({ forceAllChannels: true });
+  for (const key of ['fluid', 'pigment', 'deposit', 'fixedBase', 'fixedTop']) {
+    const pa = a.state[key], pb = b.state[key];
+    assert.ok(pa && pb && pa.length === pb.length, `${key} present in both`);
+    for (let i = 0; i < pa.length; i++) {
+      if (pa[i] !== pb[i])
+        assert.fail(`${key}[${i}]: skip ${pa[i]} vs forceAllChannels ${pb[i]}`);
+    }
+  }
+  assert.equal(a.cov, b.cov, 'post-fade coverage identical');
+  assert.ok(a.px && b.px && a.px.length === b.px.length, 'both renders captured');
+  for (let i = 0; i < a.px.length; i++) {
+    if (a.px[i] !== b.px[i]) assert.fail(`pixel byte ${i}: ${a.px[i]} vs ${b.px[i]}`);
+  }
+  ok('fade pass (spring + glaze bands) bit-identical with the skip on and off');
+
+  global.performance.now = realNow;
+  global.requestAnimationFrame = realRaf;
+}
+
+// ── v2.6.2: fade-off and clear() shed fully-faded channels ───────────
+// The activity flags only grow during a run; fadePainting(off) and
+// clearPaintBuffers are the shed points — a re-census after the spring
+// has snapped planes back to exact zeros. A regenerating host (the
+// landing-page hero calls fadePainting(0) at the end of every dissolve)
+// must converge to the pigments actually on the sheet, not the union of
+// everything ever painted.
+{
+  // The harness's loadLibWithHelpers pattern, inlined (requiring the
+  // harness runs its CLI): inject _debug_* methods into the api object
+  // via string replacement, then eval the self-contained lib.
+  const fs = require('node:fs');
+  const loadLibWithHelpers = (libPath, extraMethods) => {
+    let src = fs.readFileSync(libPath, 'utf8');
+    src = src.replace('  state() {', extraMethods + '\n  state() {');
+    src = src.replace(/^export .+$/gm, '');
+    new Function(src)();
+    return global.window.Washes;
+  };
+  const W2 = loadLibWithHelpers(path.join(SRC, 'washes.js'), `
+    _debug_act() {
+      const a = _simCore.channelActivity();
+      return { count: a.count, idx: Array.from(a.idx.slice(0, a.count)) };
+    },
+    _debug_fadeSteps(n) { for (let i = 0; i < n; i++) fadeStep(); },`);
+  seedMathRandom(31);
+  const wc = W2.createHeadless({ width: 160, height: 120, seed: 5, pigments: slugs });
+  wc.dry();
+  wc.grid.paint(40, 30, 8, 2, 0.9);
+  wc.grid.paint(90, 60, 8, 8, 0.9);
+  wc.dry(); // settle suspended mass into d[]
+  assert.deepEqual(wc._debug_act(), { count: 2, idx: [2, 8] }, 'two painted channels active');
+
+  // Fade to nothing: the spring snaps every cell below FADE_SKIP_BELOW
+  // to exactly 0, so after enough ticks both planes are all-zero again.
+  wc.fadePainting(800);
+  wc._debug_fadeSteps(600);
+  assert.deepEqual(wc._debug_act(), { count: 2, idx: [2, 8] }, 'flags only grow while fade runs');
+  wc.fadePainting(0);
+  assert.deepEqual(wc._debug_act(), { count: 0, idx: [] }, 'fade-off re-census shed the faded channels');
+  ok('fadePainting(off) sheds channels whose paint fully faded');
+
+  // New paint re-marks through the normal choke point...
+  wc.grid.paint(60, 45, 8, 5, 0.7);
+  assert.deepEqual(wc._debug_act(), { count: 1, idx: [5] }, 'a fresh stamp re-marks its channel');
+  // ...and clearPaint() sheds everything (the planes are zeroed outright).
+  wc.clearPaint();
+  assert.deepEqual(wc._debug_act(), { count: 0, idx: [] }, 'clearPaint() re-census shed every channel');
+  ok('clearPaint() sheds every channel; a fresh stamp re-marks');
+  wc.destroy();
 }
 
 console.log(`\nchannel-activity: all ${passed} checks passed`);

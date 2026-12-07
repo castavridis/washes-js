@@ -913,7 +913,9 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
       // count, new in 2.6), and Kubelka–Munk does the mixing on the paper,
       // exactly like a real palette well. v2.6.1: only the CURRENT hour's
       // pigments board at launch (5–7 channels); swapping hours grows the
-      // palette, so a long session converges on the full twelve.
+      // palette. v2.6.2: the engine sheds fully-faded channels at each
+      // dissolve's end, so only pigments actually on the sheet are
+      // simulated — new ones join the working set when painted.
       //
       // Performance posture (the v6-organism lesson — its capped square stage
       // is why it outran the old full-bleed hero): the stage is width-capped
@@ -962,9 +964,12 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // per-cell sim and KM-render cost is linear in the channel count,
           // so the full-library poetry cost ~2x before anyone drew a
           // stroke. Swapping palettes GROWS the channel set (growing
-          // preserves existing paint exactly — v2.6 resize semantics), so
-          // across the four hours a long session converges on the full
-          // twelve, paying for pigments only once they are truly in play.
+          // preserves existing paint exactly — v2.6 resize semantics), and
+          // v2.6.2 closes the loop: the engine re-censuses the sheet when
+          // a dissolve's fadePainting(0) lands, so pigments whose paint
+          // has fully faded leave the active set again. A long session
+          // pays for the pigments still on the paper — typically one
+          // generation's premix — not the union of every hour visited.
           const hourPigs = (name) => {
             const list = [];
             for (const m of MIXES[name])
