@@ -1,0 +1,390 @@
+// generate.mjs — bakes the landing page's plate vignettes as PNGs.
+//
+// Every plate on the landing page is a real wash: the engine paints each
+// recipe below on its own small sheet, the water works for a few seconds,
+// the sheet dries, and the canvas is exported 2x. The page ships the baked
+// PNGs (assets/plates/*.png); this script is the provenance and the way to
+// repaint them:
+//
+//   node assets/plates/generate.mjs
+//
+// Needs engine/node_modules (npm install in engine/ brings playwright-core
+// via @playwright/test, the same dependency the browser specs use).
+//
+// Paper texture is random per boot, so every bake is a new painting of the
+// same motif — rerun until you like the sheet, like a real print run.
+//
+// The bloom triptych is tuned after tmp/peony-bloom-12fps.webm: a small
+// saturated flower on a long kinked stem, petals as discrete loaded
+// strokes. It bakes on a finer grid (bake.scale) with fast evaporation so
+// the strokes keep their edges — the 12fps demo dries each frame almost
+// immediately, and that crispness is the look.
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import url from "node:url";
+
+const HERE = path.dirname(url.fileURLToPath(import.meta.url));
+const ROOT = path.join(HERE, "..", "..");
+const { chromium } = await import(
+  url
+    .pathToFileURL(
+      path.join(ROOT, "engine", "node_modules", "playwright-core", "index.mjs"),
+    )
+    .href
+).catch(() => {
+  throw new Error(
+    "playwright-core not found — run `npm install` in engine/ first",
+  );
+});
+
+// ---- the recipes (channel = index into pigments) ----------------------
+// paint(wc, D, L, ar): D(x,y,nr,ch,s) dab · L(x0,y0,x1,y1,ch,nr,s) line ·
+// ar = height/width for pieces that need round geometry on a wide sheet.
+// This block runs INSIDE the page (no outer references).
+const RECIPES_SRC = String.raw`
+const S = {
+  rose: "quinacridone-rose",
+  ind: "indian-red",
+  cy: "cadmium-yellow",
+  hook: "hookers-green",
+  cer: "cerulean-blue",
+  umb: "burnt-umber",
+  cr: "cadmium-red",
+  or: "brilliant-orange",
+  hansa: "hansa-yellow",
+  phth: "phthalo-green",
+  ultra: "french-ultramarine",
+  lilac: "interference-lilac",
+};
+const RECIPES = {
+  playground: {
+    pigments: ["cer", "rose", "hansa", "ultra", "cr", "hook", "umb"],
+    paint(wc, D, L) {
+      D(0.34, 0.42, 0.15, 0, 0.7);
+      D(0.5, 0.56, 0.14, 1, 0.6);
+      D(0.46, 0.33, 0.11, 2, 0.65);
+      L(0.12, 0.78, 0.5, 0.68, 3, 0.028, 0.6);
+      L(0.5, 0.68, 0.88, 0.63, 3, 0.022, 0.5);
+      D(0.8, 0.25, 0.03, 4, 0.75);
+      D(0.87, 0.31, 0.026, 5, 0.75);
+      D(0.84, 0.17, 0.022, 6, 0.7);
+    },
+  },
+  "pigment-library": {
+    // the N-channel flex: all twelve at once (interference-lilac dries
+    // near-invisible on white paper — authentic; see the demo's
+    // dark-paper trick)
+    pigments: ["rose","ind","cy","hook","cer","umb","cr","or","hansa","phth","ultra","lilac"],
+    paint(wc, D) {
+      for (let i = 0; i < 12; i++)
+        D(0.2 + (i % 4) * 0.2, 0.27 + Math.floor(i / 4) * 0.23, 0.055, i, 0.85);
+    },
+  },
+  "cube-mirror": {
+    pigments: ["hansa", "cr", "ultra", "cer", "umb"],
+    paint(wc, D, L) {
+      L(0.08, 0.66, 0.92, 0.66, 4, 0.005, 0.45); // the horizon
+      D(0.5, 0.25, 0.085, 0, 0.9); // lit top
+      D(0.46, 0.42, 0.078, 1, 0.85); // shaded faces
+      D(0.54, 0.42, 0.078, 2, 0.85);
+      D(0.5, 0.8, 0.09, 3, 0.35); // the reflection
+    },
+  },
+  glazing: {
+    pigments: ["hansa", "cer"],
+    opts: { layering: "glaze" },
+    paint(wc, D, L) {
+      for (const y of [0.36, 0.46, 0.56]) L(0.18, y, 0.55, y, 0, 0.08, 0.75);
+      wc.dry(); // glazes build on dried paint — KM makes the green
+      for (const y of [0.36, 0.46, 0.56]) L(0.42, y, 0.82, y, 1, 0.08, 0.6);
+    },
+  },
+  serpentine: {
+    pigments: ["phth", "cer"],
+    paint(wc, D, L) {
+      const pts = [
+        [0.06, 0.74],[0.2, 0.5],[0.34, 0.72],[0.5, 0.48],[0.64, 0.62],[0.78, 0.38],[0.9, 0.3],
+      ];
+      for (let i = 1; i < pts.length; i++) {
+        const u = i / (pts.length - 1); // tail → head
+        L(pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1], 0, 0.008 + 0.02 * u, 0.25 + 0.4 * u);
+        if (i % 2)
+          L(pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1], 1, 0.006 + 0.028 * u, 0.15);
+      }
+      D(0.9, 0.3, 0.03, 0, 0.7); // the head
+    },
+  },
+  develop: {
+    pigments: ["umb", "cer", "ind"],
+    paint(wc, D, L) {
+      L(0.25, 0.42, 0.75, 0.42, 0, 0.1, 0.16); // the latent image
+      L(0.25, 0.62, 0.75, 0.62, 0, 0.1, 0.14);
+      L(0.14, 0.62, 0.86, 0.38, 1, 0.05, 0.55); // the revealing stroke
+      L(0.3, 0.58, 0.8, 0.42, 2, 0.014, 0.3);
+    },
+  },
+  "washes-lab": {
+    pigments: ["ultra", "or", "umb"],
+    paint(wc, D, L) {
+      L(0.5, 0.18, 0.55, 0.84, 2, 0.004, 0.5); // the fold
+      D(0.33, 0.48, 0.11, 0, 0.85);
+      D(0.68, 0.56, 0.1, 1, 0.85);
+    },
+  },
+  "washes-physics": {
+    pigments: ["cr"],
+    verbs: (wc) =>
+      wc
+        .edgeMode("closed-gravity")
+        .gravityDirection("down")
+        .gravityStrength(2)
+        .evaporation(3), // dry fast: the run freezes with body
+    paint(wc, D) {
+      // gravity thins everything it carries, so the body is stacked
+      // deposits, not one dab
+      for (let i = 0; i < 4; i++) D(0.5, 0.3, 0.085, 0, 0.95);
+      D(0.5, 0.35, 0.05, 0, 0.9);
+      D(0.39, 0.22, 0.018, 0, 0.7); // ejecta
+      D(0.63, 0.24, 0.022, 0, 0.65);
+      D(0.57, 0.15, 0.014, 0, 0.6);
+    },
+  },
+  paintbench: {
+    pigments: ["umb", "ultra", "cr", "hansa", "cer"],
+    paint(wc, D, L) {
+      L(0.2, 0.8, 0.47, 0.4, 0, 0.018, 0.75); // the handle
+      L(0.47, 0.4, 0.55, 0.28, 1, 0.028, 0.8); // the loaded tip
+      D(0.25, 0.3, 0.05, 2, 0.8); // the cakes
+      D(0.37, 0.25, 0.05, 3, 0.85);
+      L(0.73, 0.56, 0.85, 0.56, 4, 0.045, 0.35); // water in the glass
+      L(0.73, 0.66, 0.85, 0.66, 4, 0.045, 0.3);
+    },
+  },
+  "wash-button": {
+    pigments: ["cer", "rose"],
+    verbs: (wc) =>
+      // freeze the pill itself: the pour floods around it, banks along
+      // its rim, and the button knocks out as clean paper
+      wc.maskPath(
+        "M118 62 H202 A28 28 0 0 1 202 118 H118 A28 28 0 0 1 118 62 Z",
+        { viewBox: [320, 180] },
+      ),
+    paint(wc, D) {
+      D(0.24, 0.5, 0.14, 0, 0.65);
+      D(0.76, 0.5, 0.14, 0, 0.65);
+      D(0.5, 0.2, 0.13, 0, 0.6);
+      D(0.5, 0.8, 0.13, 0, 0.6);
+      D(0.33, 0.26, 0.1, 0, 0.55);
+      D(0.67, 0.26, 0.1, 1, 0.45);
+      D(0.33, 0.74, 0.1, 0, 0.55);
+      D(0.67, 0.74, 0.1, 0, 0.55);
+    },
+  },
+  "login-form": {
+    pigments: ["cer", "rose"],
+    // freeze the card itself: the pour banks along its edges
+    verbs: (wc) => wc.mask(0.34, 0.26, 0.32, 0.48),
+    paint(wc, D) {
+      // a ring of pours hugging the card, so the surround merges
+      D(0.3, 0.5, 0.16, 0, 0.65);
+      D(0.7, 0.5, 0.16, 0, 0.65);
+      D(0.5, 0.18, 0.14, 0, 0.6);
+      D(0.5, 0.82, 0.14, 0, 0.6);
+      D(0.32, 0.24, 0.1, 0, 0.55);
+      D(0.68, 0.24, 0.1, 0, 0.55);
+      D(0.32, 0.76, 0.1, 0, 0.55);
+      D(0.68, 0.76, 0.1, 1, 0.45);
+    },
+  },
+  "dot-wells": {
+    pigments: ["ultra", "rose"],
+    verbs: (wc) => {
+      // the sheet is masked everywhere except the dots
+      let d = "";
+      for (let r = 0; r < 3; r++)
+        for (let c = 0; c < 5; c++) {
+          const cx = 80 + c * 40, cy = 55 + r * 35;
+          d += "M" + (cx + 11) + " " + cy +
+            " A11 11 0 1 0 " + (cx - 11) + " " + cy +
+            " A11 11 0 1 0 " + (cx + 11) + " " + cy + " Z ";
+        }
+      wc.maskPath(d, { viewBox: [320, 180], invert: true });
+    },
+    paint(wc, D) {
+      D(0.42, 0.45, 0.2, 0, 0.95); // one pour fills many wells
+      D(0.65, 0.68, 0.12, 1, 0.85);
+    },
+  },
+  "service-blueprint": {
+    pigments: ["cer", "cr", "umb"],
+    paint(wc, D, L) {
+      for (const y of [0.28, 0.44, 0.6, 0.76])
+        L(0.08, y, 0.92, y, 2, 0.0045, 0.35); // the lanes
+      L(0.47, 0.18, 0.47, 0.86, 0, 0.065, 0.5); // the focused column
+      D(0.3, 0.37, 0.024, 1, 0.8); // pain-point flags
+      D(0.68, 0.53, 0.024, 1, 0.8);
+    },
+  },
+  triptych: {
+    pigments: ["rose", "cr", "hook", "cy"],
+    // after tmp/peony-bloom-12fps.webm — fine grid, fast dry (see bake)
+    bake: { width: 960, height: 250, scale: 1.5, wait: 3500 },
+    verbs: (wc) => wc.evaporation(2.2),
+    paint(wc, D, L, ar) {
+      const stem = (bx, topY, sway) => {
+        const k1 = topY + (1 - topY) * 0.38,
+          k2 = topY + (1 - topY) * 0.66;
+        L(bx, topY, bx + sway * ar, k1, 2, 0.007, 0.85);
+        L(bx + sway * ar, k1, bx - sway * 0.6 * ar, k2, 2, 0.007, 0.8);
+        L(bx - sway * 0.6 * ar, k2, bx + sway * 0.3 * ar, 1.02, 2, 0.007, 0.8);
+        D(bx + sway * ar, k1, 0.012, 2, 0.8); // nodes
+        D(bx - sway * 0.6 * ar, k2, 0.012, 2, 0.75);
+      };
+      const petal = (bx, by, a, len, ch, s, k = 1) => {
+        const x1 = bx + Math.cos(a) * len * ar,
+          y1 = by + Math.sin(a) * len;
+        L(bx + Math.cos(a) * 0.02 * ar, by + Math.sin(a) * 0.02, x1, y1, ch, 0.016 * k, s);
+        D(x1, y1, 0.022 * k, ch, s * 0.9); // the bulbous tip
+      };
+      const up = -Math.PI / 2;
+
+      // I — the bud: a tight crimson cup on a long stem
+      stem(0.167, 0.44, 0.05);
+      petal(0.167, 0.44, up, 0.08, 1, 0.95, 0.8);
+      petal(0.167, 0.44, up - 0.28, 0.07, 1, 0.9, 0.8);
+      petal(0.167, 0.44, up + 0.28, 0.07, 0, 0.9, 0.8);
+      D(0.167, 0.44, 0.018, 1, 0.95); // the loaded heel
+      D(0.167, 0.47, 0.014, 2, 0.8); // the sepal cradles it
+
+      // II — half open: the cup fans wide, light finds the tips
+      stem(0.5, 0.42, -0.04);
+      for (const [a, len, ch, s] of [
+        [up, 0.18, 0, 0.9],
+        [up - 0.55, 0.16, 1, 0.9],
+        [up + 0.55, 0.16, 1, 0.9],
+        [up - 1.1, 0.13, 0, 0.8],
+        [up + 1.1, 0.13, 0, 0.8],
+        [up - 0.25, 0.15, 1, 0.7],
+      ])
+        petal(0.5, 0.42, a, len, ch, s, 1.1);
+      D(0.5, 0.43, 0.02, 3, 0.9); // the heart shows
+      D(0.5, 0.425, 0.016, 1, 0.9);
+
+      // III — full bloom: a pompon of rings, dark at the heart
+      stem(0.833, 0.46, 0.06);
+      const fx = 0.833, fy = 0.4;
+      for (let ring = 0; ring < 3; ring++) {
+        const n = 7 + ring * 4,
+          R0 = 0.04 + ring * 0.055,
+          len = 0.06 + ring * 0.018;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + ring * 0.45;
+          petal(
+            fx + Math.cos(a) * R0 * ar,
+            fy + Math.sin(a) * R0,
+            a,
+            len,
+            ring === 0 || i % 3 === 0 ? 1 : 0,
+            0.92 - ring * 0.12,
+          );
+        }
+      }
+      D(fx, fy, 0.03, 1, 1.0); // the dark heart
+      D(fx, fy, 0.016, 3, 0.85);
+    },
+  },
+};
+window.__R = { S, RECIPES };
+`;
+
+// ---- the bake harness --------------------------------------------------
+const MIME = {
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".html": "text/html",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split("?")[0]);
+  if (p === "/gen.html") {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+    return;
+  }
+  const f = path.join(ROOT, p);
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || !fs.statSync(f).isFile()) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    "content-type": MIME[path.extname(f)] || "application/octet-stream",
+  });
+  res.end(fs.readFileSync(f));
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ args: ["--no-sandbox"] });
+const page = await browser.newPage({
+  viewport: { width: 1100, height: 700 },
+  deviceScaleFactor: 1,
+});
+page.on("pageerror", (e) => console.log("PAGEERROR", String(e)));
+await page.goto(origin + "/gen.html");
+await page.addScriptTag({ content: RECIPES_SRC });
+await page.addScriptTag({
+  content: `
+window.genPlate = async (name) => {
+  const { Washes } = await import('/engine/src/index.js');
+  const { S, RECIPES } = window.__R;
+  const r = RECIPES[name];
+  const bake = r.bake || {};
+  const w = bake.width || 480, h = bake.height || 270;
+  const host = document.createElement('div');
+  host.style.cssText = 'width:' + w + 'px;height:' + h + 'px;position:fixed;left:0;top:0;';
+  document.body.appendChild(host);
+  const wc = await Washes.createAsync(host, {
+    pointer: false, opaque: true, loader: false,
+    pigments: r.pigments.map((k) => S[k]),
+    scale: bake.scale || 3.2,
+    canvasScale: 2, // bake at 2x for retina
+    ...(r.opts || {}),
+  });
+  wc.paperColor('#fffcf4'); // = --plate
+  wc.maskTint(false);
+  wc.edgeDarkening(true);
+  wc.run('until-dry');
+  if (r.verbs) r.verbs(wc);
+  const D = (x, y, nr, ch, s) => wc.paint(x, y, nr, ch, s);
+  const L = (x0, y0, x1, y1, ch, nr, s) =>
+    wc.line(x0, y0, x1, y1, { pigment: ch, nradius: nr, strength: s });
+  r.paint(wc, D, L, host.clientHeight / Math.max(1, host.clientWidth));
+  await new Promise((res) => setTimeout(res, bake.wait || 12000)); // the water works
+  wc.dry();
+  await new Promise((res) => setTimeout(res, 700)); // one settled render
+  const url = host.querySelector('canvas').toDataURL('image/png');
+  try { wc.destroy && wc.destroy(); } catch (_) {}
+  host.remove();
+  return url;
+};`,
+});
+
+const only = process.argv.slice(2); // optionally bake a subset by name
+const names = (
+  await page.evaluate(() => Object.keys(window.__R.RECIPES))
+).filter((n) => !only.length || only.includes(n));
+console.log("baking:", names.join(", "));
+for (const name of names) {
+  const dataUrl = await page.evaluate((n) => window.genPlate(n), name);
+  const buf = Buffer.from(dataUrl.split(",")[1], "base64");
+  fs.writeFileSync(path.join(HERE, name + ".png"), buf);
+  console.log(" ", name, Math.round(buf.length / 1024) + "KB");
+}
+await browser.close();
+server.close();
+console.log("done →", HERE);

@@ -336,17 +336,8 @@
         color: var(--ink-soft);
       }
 
-      /* painted SVG washes — the vignette technique */
+      /* painted SVG daubs — section marks and changelog ticks */
       .w {
-        filter: url(#wash);
-        mix-blend-mode: multiply;
-      }
-      .ws {
-        filter: url(#washsoft);
-        mix-blend-mode: multiply;
-      }
-      .rim {
-        fill: none;
         filter: url(#wash);
         mix-blend-mode: multiply;
       }
@@ -442,20 +433,14 @@
           box-shadow 0.2s ease,
           transform 0.2s ease;
       }
-      /* the inline SVG is the instant placeholder + engine-failure fallback;
-         the live wash canvas boots over it */
+      /* the plate art: a wash the engine painted, baked to PNG by
+         assets/plates/generate.mjs (the recipes live there) */
       .vfall {
         position: absolute;
         inset: 0;
         width: 100%;
         height: 100%;
-      }
-      /* plates are links: the live canvas must never eat the click, and
-         the engine's inline touch-action:none would trap page scrolling */
-      .vignette canvas,
-      .trip-stage canvas {
-        pointer-events: none !important;
-        touch-action: auto !important;
+        object-fit: cover;
       }
       .plate:hover .vignette {
         filter: saturate(1.3);
@@ -610,17 +595,6 @@
           />
           <feDisplacementMap in="SourceGraphic" in2="n" scale="22" />
           <feGaussianBlur stdDeviation="0.5" />
-        </filter>
-        <filter id="washsoft" x="-35%" y="-35%" width="170%" height="170%">
-          <feTurbulence
-            type="fractalNoise"
-            baseFrequency="0.011 0.02"
-            numOctaves="3"
-            seed="4"
-            result="n"
-          />
-          <feDisplacementMap in="SourceGraphic" in2="n" scale="36" />
-          <feGaussianBlur stdDeviation="1.7" />
         </filter>
       </defs>
     </svg>
@@ -853,208 +827,8 @@
           movements of the same bloom.
         </p>
         <div class="triptych">
-          <div class="trip-stage" data-plate="triptych" aria-hidden="true">
-          <svg
-            class="trip-art vfall"
-            viewBox="0 0 960 250"
-            preserveAspectRatio="xMidYMid slice"
-          >
-            <!-- film sprockets — the 12fps nod -->
-            <g fill="none" stroke="rgba(43,38,32,0.14)">
-              <rect x="22" y="8" width="10" height="7" />
-              <rect x="70" y="8" width="10" height="7" />
-              <rect x="118" y="8" width="10" height="7" />
-              <rect x="166" y="8" width="10" height="7" />
-              <rect x="214" y="8" width="10" height="7" />
-              <rect x="262" y="8" width="10" height="7" />
-              <rect x="310" y="8" width="10" height="7" />
-              <rect x="358" y="8" width="10" height="7" />
-              <rect x="406" y="8" width="10" height="7" />
-              <rect x="454" y="8" width="10" height="7" />
-              <rect x="502" y="8" width="10" height="7" />
-              <rect x="550" y="8" width="10" height="7" />
-              <rect x="598" y="8" width="10" height="7" />
-              <rect x="646" y="8" width="10" height="7" />
-              <rect x="694" y="8" width="10" height="7" />
-              <rect x="742" y="8" width="10" height="7" />
-              <rect x="790" y="8" width="10" height="7" />
-              <rect x="838" y="8" width="10" height="7" />
-              <rect x="886" y="8" width="10" height="7" />
-              <rect x="934" y="8" width="10" height="7" />
-            </g>
-            <line
-              x1="320"
-              y1="0"
-              x2="320"
-              y2="250"
-              stroke="rgba(43,38,32,0.14)"
-            />
-            <line
-              x1="640"
-              y1="0"
-              x2="640"
-              y2="250"
-              stroke="rgba(43,38,32,0.14)"
-            />
-
-            <!-- I. the bud -->
-            <g>
-              <path
-                class="ws"
-                d="M160 128 C 150 180, 158 220, 160 250"
-                stroke="var(--hooker)"
-                stroke-width="6"
-                fill="none"
-                opacity="0.55"
-              />
-              <path
-                class="w"
-                d="M160 196 C 142 192, 128 198, 118 212 C 136 214, 152 208, 160 196 Z"
-                fill="var(--hooker)"
-                opacity="0.5"
-              />
-              <ellipse
-                class="w"
-                cx="160"
-                cy="108"
-                rx="16"
-                ry="34"
-                fill="var(--quinrose)"
-                opacity="0.55"
-              />
-              <ellipse
-                class="w"
-                cx="148"
-                cy="114"
-                rx="12"
-                ry="30"
-                transform="rotate(-14 148 114)"
-                fill="var(--cadred)"
-                opacity="0.42"
-              />
-              <ellipse
-                class="w"
-                cx="172"
-                cy="114"
-                rx="12"
-                ry="30"
-                transform="rotate(14 172 114)"
-                fill="var(--quinrose)"
-                opacity="0.42"
-              />
-              <ellipse
-                class="rim"
-                cx="160"
-                cy="108"
-                rx="17"
-                ry="35"
-                stroke="var(--quinrose)"
-                stroke-width="1.6"
-                opacity="0.5"
-              />
-            </g>
-
-            <!-- II. half open -->
-            <g>
-              <path
-                class="ws"
-                d="M480 140 C 472 190, 482 225, 480 250"
-                stroke="var(--hooker)"
-                stroke-width="6"
-                fill="none"
-                opacity="0.55"
-              />
-              <path
-                class="w"
-                d="M480 205 C 498 200, 514 204, 526 218 C 506 221, 489 215, 480 205 Z"
-                fill="var(--hooker)"
-                opacity="0.5"
-              />
-              <ellipse
-                class="w"
-                cx="450"
-                cy="110"
-                rx="15"
-                ry="38"
-                transform="rotate(-38 450 110)"
-                fill="var(--quinrose)"
-                opacity="0.45"
-              />
-              <ellipse
-                class="w"
-                cx="510"
-                cy="110"
-                rx="15"
-                ry="38"
-                transform="rotate(38 510 110)"
-                fill="var(--quinrose)"
-                opacity="0.45"
-              />
-              <ellipse
-                class="w"
-                cx="463"
-                cy="98"
-                rx="14"
-                ry="36"
-                transform="rotate(-18 463 98)"
-                fill="var(--cadred)"
-                opacity="0.42"
-              />
-              <ellipse
-                class="w"
-                cx="497"
-                cy="98"
-                rx="14"
-                ry="36"
-                transform="rotate(18 497 98)"
-                fill="var(--cadred)"
-                opacity="0.42"
-              />
-              <ellipse
-                class="w"
-                cx="480"
-                cy="94"
-                rx="14"
-                ry="36"
-                fill="var(--quinrose)"
-                opacity="0.55"
-              />
-              <circle
-                class="w"
-                cx="480"
-                cy="128"
-                r="7"
-                fill="var(--cadyellow)"
-                opacity="0.7"
-              />
-            </g>
-
-            <!-- III. full bloom -->
-            <g>
-              <path
-                class="ws"
-                d="M800 150 C 792 195, 804 228, 800 250"
-                stroke="var(--hooker)"
-                stroke-width="6"
-                fill="none"
-                opacity="0.55"
-              />
-              <ellipse class="w" cx="800" cy="70" rx="15" ry="36" fill="var(--quinrose)" opacity="0.4" />
-              <ellipse class="w" cx="842" cy="84" rx="15" ry="36" transform="rotate(55 842 84)" fill="var(--quinrose)" opacity="0.4" />
-              <ellipse class="w" cx="856" cy="122" rx="15" ry="36" transform="rotate(100 856 122)" fill="var(--cadred)" opacity="0.36" />
-              <ellipse class="w" cx="836" cy="158" rx="15" ry="36" transform="rotate(145 836 158)" fill="var(--quinrose)" opacity="0.4" />
-              <ellipse class="w" cx="800" cy="170" rx="15" ry="36" transform="rotate(180 800 170)" fill="var(--cadred)" opacity="0.36" />
-              <ellipse class="w" cx="764" cy="158" rx="15" ry="36" transform="rotate(215 764 158)" fill="var(--quinrose)" opacity="0.4" />
-              <ellipse class="w" cx="744" cy="122" rx="15" ry="36" transform="rotate(260 744 122)" fill="var(--cadred)" opacity="0.36" />
-              <ellipse class="w" cx="758" cy="84" rx="15" ry="36" transform="rotate(305 758 84)" fill="var(--quinrose)" opacity="0.4" />
-              <ellipse class="w" cx="782" cy="96" rx="12" ry="26" transform="rotate(-25 782 96)" fill="var(--cadred)" opacity="0.5" />
-              <ellipse class="w" cx="818" cy="96" rx="12" ry="26" transform="rotate(25 818 96)" fill="var(--quinrose)" opacity="0.55" />
-              <ellipse class="w" cx="800" cy="104" rx="12" ry="24" fill="var(--cadred)" opacity="0.5" />
-              <circle class="w" cx="794" cy="120" r="5" fill="var(--cadyellow)" opacity="0.75" />
-              <circle class="w" cx="806" cy="118" r="4" fill="var(--brorange)" opacity="0.7" />
-              <circle class="w" cx="800" cy="128" r="4" fill="var(--cadyellow)" opacity="0.7" />
-            </g>
-          </svg>
+          <div class="trip-stage" aria-hidden="true">
+          <img class="trip-art vfall" src="assets/plates/triptych.png" alt="" decoding="async" />
           <svg class="trip-overlay" viewBox="0 0 960 250" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <g fill="none" stroke="rgba(43,38,32,0.14)">
               <rect x="22" y="8" width="10" height="7" />
@@ -1121,17 +895,13 @@
           </svg>
           Paintings
         </h2>
+        <p class="room-note">
+          every plate is a wash the engine painted of its own demo — poured,
+          dried, kept (<code>assets/plates/generate.mjs</code>)
+        </p>
         <div class="wall">
           <a class="plate wide" href="demos/playground.html">
-            <span class="vignette" data-plate="playground" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <ellipse class="ws" cx="110" cy="80" rx="62" ry="44" fill="var(--cerulean)" opacity="0.5" />
-              <ellipse class="ws" cx="180" cy="100" rx="58" ry="42" fill="var(--quinrose)" opacity="0.45" />
-              <ellipse class="ws" cx="150" cy="60" rx="48" ry="34" fill="var(--hansa)" opacity="0.5" />
-              <path class="w" d="M40 140 C 110 118, 210 150, 285 120" stroke="var(--ultramarine)" stroke-width="7" fill="none" opacity="0.55" />
-              <circle class="w" cx="262" cy="46" r="7" fill="var(--cadred)" opacity="0.6" />
-              <circle class="w" cx="282" cy="52" r="6" fill="var(--hooker)" opacity="0.6" />
-              <circle class="w" cx="276" cy="34" r="5" fill="var(--umber)" opacity="0.6" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/playground.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Playground</h3>
             <p>
               the full instrument — every brush, every palette, masks,
@@ -1141,22 +911,7 @@
           </a>
 
           <a class="plate" href="demos/pigment-library.html">
-            <span class="vignette" data-plate="pigment-library" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <g opacity="0.75">
-                <circle class="w" cx="70" cy="55" r="15" fill="var(--quinrose)" />
-                <circle class="w" cx="130" cy="55" r="15" fill="var(--indianred)" />
-                <circle class="w" cx="190" cy="55" r="15" fill="var(--cadyellow)" />
-                <circle class="w" cx="250" cy="55" r="15" fill="var(--hooker)" />
-                <circle class="w" cx="70" cy="95" r="15" fill="var(--cerulean)" />
-                <circle class="w" cx="130" cy="95" r="15" fill="var(--umber)" />
-                <circle class="w" cx="190" cy="95" r="15" fill="var(--cadred)" />
-                <circle class="w" cx="250" cy="95" r="15" fill="var(--brorange)" />
-                <circle class="w" cx="70" cy="135" r="15" fill="var(--hansa)" />
-                <circle class="w" cx="130" cy="135" r="15" fill="var(--phthalo)" />
-                <circle class="w" cx="190" cy="135" r="15" fill="var(--ultramarine)" />
-                <circle class="w" cx="250" cy="135" r="15" fill="var(--lilac)" />
-              </g>
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/pigment-library.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Pigment Library</h3>
             <p>
               all 12 measured formulae of Curtis et al. Figure 5, as KM-real
@@ -1166,13 +921,7 @@
           </a>
 
           <a class="plate wide" href="demos/cube-washes.html">
-            <span class="vignette" data-plate="cube-mirror" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <line x1="18" y1="112" x2="302" y2="112" stroke="var(--ink-soft)" stroke-width="1.5" opacity="0.5" />
-              <path class="w" d="M160 28 L 208 48 L 160 68 L 112 48 Z" fill="var(--hansa)" opacity="0.6" />
-              <path class="w" d="M112 48 L 160 68 L 160 118 L 112 96 Z" fill="var(--cadred)" opacity="0.5" />
-              <path class="w" d="M208 48 L 160 68 L 160 118 L 208 96 Z" fill="var(--ultramarine)" opacity="0.5" />
-              <path class="ws" d="M120 122 L 200 122 L 190 152 L 130 152 Z" fill="var(--cerulean)" opacity="0.25" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/cube-mirror.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Cube Mirror</h3>
             <p>
               a lit six-pigment cube over a sharp horizon, repainted live from
@@ -1182,11 +931,7 @@
           </a>
 
           <a class="plate" href="demos/glaze.html">
-            <span class="vignette" data-plate="glazing" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <rect class="w" x="50" y="40" width="150" height="100" rx="6" fill="var(--hansa)" opacity="0.6" />
-              <rect class="w" x="120" y="55" width="150" height="100" rx="6" fill="var(--cerulean)" opacity="0.55" />
-              <rect class="rim" x="120" y="55" width="150" height="100" rx="6" stroke="var(--cerulean)" stroke-width="1.6" opacity="0.5" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/glazing.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Glazing</h3>
             <p>
               dried paint stays put — blue over yellow is not yellow over blue
@@ -1195,36 +940,21 @@
           </a>
 
           <a class="plate" href="demos/snake.html">
-            <span class="vignette" data-plate="serpentine" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <path class="w" d="M30 130 C 90 60, 140 170, 200 90 C 230 50, 262 60, 288 48" stroke="var(--phthalo)" stroke-width="12" fill="none" opacity="0.55" />
-              <path class="ws" d="M30 130 C 90 60, 140 170, 200 90" stroke="var(--cerulean)" stroke-width="18" fill="none" opacity="0.22" />
-              <circle class="w" cx="290" cy="46" r="8" fill="var(--phthalo)" opacity="0.6" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/serpentine.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Serpentine</h3>
             <p>a watercolor snake — continuous strokes, fading trails</p>
             <span class="medium">live sim · autonomous brush</span>
           </a>
 
           <a class="plate" href="demos/mask-reveal.html">
-            <span class="vignette" data-plate="develop" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <rect x="60" y="35" width="200" height="110" rx="4" fill="none" stroke="var(--hairline)" />
-              <rect class="ws" x="60" y="35" width="200" height="110" rx="4" fill="var(--umber)" opacity="0.18" />
-              <path class="w" d="M75 120 C 120 70, 180 130, 245 60" stroke="var(--cerulean)" stroke-width="26" fill="none" opacity="0.5" />
-              <path class="w" d="M75 120 C 120 70, 180 130, 245 60" stroke="var(--indianred)" stroke-width="10" fill="none" opacity="0.4" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/develop.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Develop</h3>
             <p>paint to reveal an image — the wash is the mask</p>
             <span class="medium">alpha &amp; luminance masks</span>
           </a>
 
           <a class="plate" href="demos/washes-lab.html">
-            <span class="vignette" data-plate="washes-lab" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <path class="w" d="M70 120 L 160 40 L 250 75 L 175 150 Z" fill="var(--paper-deep)" opacity="0.9" />
-              <path class="rim" d="M70 120 L 160 40 L 250 75 L 175 150 Z" stroke="var(--umber)" stroke-width="1.5" opacity="0.5" />
-              <line x1="160" y1="40" x2="175" y2="150" stroke="var(--hairline)" />
-              <ellipse class="ws" cx="130" cy="95" rx="26" ry="18" fill="var(--ultramarine)" opacity="0.45" />
-              <ellipse class="ws" cx="208" cy="100" rx="22" ry="16" fill="var(--brorange)" opacity="0.45" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/washes-lab.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Washes Lab</h3>
             <p>
               the sim as a live texture on a folding 3D sheet — paint on it in
@@ -1234,15 +964,7 @@
           </a>
 
           <a class="plate" href="demos/washes-physics.html">
-            <span class="vignette" data-plate="washes-physics" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <rect x="95" y="20" width="130" height="140" rx="3" fill="none" stroke="var(--hairline)" />
-              <circle class="w" cx="160" cy="78" r="16" fill="var(--cadred)" opacity="0.6" />
-              <circle class="ws" cx="160" cy="78" r="30" fill="var(--cadred)" opacity="0.2" />
-              <path class="w" d="M150 95 C 148 120, 152 140, 150 158" stroke="var(--cadred)" stroke-width="4" fill="none" opacity="0.45" />
-              <path class="w" d="M172 92 C 174 115, 171 132, 173 150" stroke="var(--cadred)" stroke-width="3" fill="none" opacity="0.35" />
-              <circle class="w" cx="128" cy="60" r="4" fill="var(--cadred)" opacity="0.5" />
-              <circle class="w" cx="195" cy="64" r="5" fill="var(--cadred)" opacity="0.5" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/washes-physics.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Washes Physics</h3>
             <p>
               rigid bodies thrown at hanging wet paper — impacts splash, fresh
@@ -1252,14 +974,7 @@
           </a>
 
           <a class="plate" href="demos/paintbench.html">
-            <span class="vignette" data-plate="paintbench" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <path d="M200 60 L 258 60 L 252 128 L 206 128 Z" fill="none" stroke="var(--hairline)" stroke-width="2" />
-              <rect class="ws" x="206" y="92" width="46" height="36" fill="var(--cerulean)" opacity="0.4" />
-              <path class="w" d="M60 140 L 150 46" stroke="var(--umber)" stroke-width="7" opacity="0.6" />
-              <path class="w" d="M146 50 L 162 34" stroke="var(--ultramarine)" stroke-width="9" opacity="0.65" />
-              <circle class="w" cx="70" cy="60" r="12" fill="var(--cadred)" opacity="0.55" />
-              <circle class="w" cx="100" cy="52" r="12" fill="var(--hansa)" opacity="0.6" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/paintbench.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Painting Bench</h3>
             <p>
               dip, swirl pigment from the cakes, paint until the stroke drags
@@ -1289,11 +1004,7 @@
         </p>
         <div class="wall">
           <a class="plate" href="demos/templates/wash-button/index.html">
-            <span class="vignette" data-plate="wash-button" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <rect x="80" y="65" width="160" height="50" rx="25" fill="none" stroke="var(--ink-soft)" stroke-width="1.5" opacity="0.6" />
-              <path class="ws" d="M95 100 C 130 82, 200 118, 228 92 L 228 108 C 190 118, 120 112, 95 108 Z" fill="var(--cerulean)" opacity="0.45" />
-              <circle class="w" cx="210" cy="80" r="6" fill="var(--quinrose)" opacity="0.5" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/wash-button.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Wash Button</h3>
             <p>
               its face is wet paper — hovering paints, pressing pours a deluge
@@ -1302,13 +1013,7 @@
           </a>
 
           <a class="plate" href="demos/templates/login-form/index.html">
-            <span class="vignette" data-plate="login-form" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <ellipse class="ws" cx="160" cy="90" rx="130" ry="70" fill="var(--cerulean)" opacity="0.35" />
-              <rect x="105" y="48" width="110" height="84" rx="6" fill="var(--plate)" stroke="var(--hairline)" />
-              <line x1="120" y1="72" x2="200" y2="72" stroke="var(--hairline)" />
-              <line x1="120" y1="94" x2="200" y2="94" stroke="var(--hairline)" />
-              <rect class="w" x="120" y="108" width="80" height="14" rx="7" fill="var(--cerulean)" opacity="0.5" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/login-form.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Login Form</h3>
             <p>
               a grainy cerulean wash pours around the card, banks on its edges,
@@ -1318,16 +1023,7 @@
           </a>
 
           <a class="plate" href="demos/templates/dot-wells/index.html">
-            <span class="vignette" data-plate="dot-wells" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <g fill="none" stroke="var(--hairline)">
-                <circle cx="80" cy="60" r="9" /><circle cx="120" cy="60" r="9" /><circle cx="160" cy="60" r="9" /><circle cx="200" cy="60" r="9" /><circle cx="240" cy="60" r="9" />
-                <circle cx="80" cy="95" r="9" /><circle cx="200" cy="95" r="9" /><circle cx="240" cy="95" r="9" />
-                <circle cx="80" cy="130" r="9" /><circle cx="120" cy="130" r="9" /><circle cx="200" cy="130" r="9" /><circle cx="240" cy="130" r="9" />
-              </g>
-              <circle class="w" cx="120" cy="95" r="9" fill="var(--ultramarine)" opacity="0.65" />
-              <circle class="w" cx="160" cy="95" r="9" fill="var(--ultramarine)" opacity="0.5" />
-              <circle class="w" cx="160" cy="130" r="9" fill="var(--quinrose)" opacity="0.55" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/dot-wells.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Dot Wells</h3>
             <p>
               ink can only live inside the dots — 1,500 wells pool, granulate,
@@ -1337,17 +1033,7 @@
           </a>
 
           <a class="plate" href="demos/templates/service-blueprint/index.html">
-            <span class="vignette" data-plate="service-blueprint" aria-hidden="true"><svg class="vfall" viewBox="0 0 320 180">
-              <g stroke="var(--hairline)">
-                <line x1="30" y1="55" x2="290" y2="55" />
-                <line x1="30" y1="85" x2="290" y2="85" />
-                <line x1="30" y1="115" x2="290" y2="115" />
-                <line x1="30" y1="145" x2="290" y2="145" />
-              </g>
-              <rect class="ws" x="120" y="30" width="60" height="130" fill="var(--cerulean)" opacity="0.35" />
-              <path class="w" d="M90 70 l 10 -14 l 4 16 Z" fill="var(--cadred)" opacity="0.6" />
-              <path class="w" d="M215 100 l 10 -14 l 4 16 Z" fill="var(--cadred)" opacity="0.6" />
-            </svg></span>
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/service-blueprint.png" alt="" loading="lazy" decoding="async" /></span>
             <h3>Service Blueprint</h3>
             <p>
               focus a phase and its column washes; drops blot the pain-point
@@ -2495,394 +2181,6 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             spawnGen();
           }
 
-          // ---- the plates: every vignette is a real wash ----
-          // Each demo/template plate hosts its own tiny engine instance,
-          // booted serially the first time it nears the viewport, stamped
-          // with its motif, and left to run('until-dry') — the water
-          // animates, the sheet dries, the loop idles. The inline SVG
-          // beneath stays as the instant placeholder and the fallback when
-          // an engine can't boot. Coarse scale + capped raster keep every
-          // plate grid small; a dried plate costs nothing per frame.
-          const PLATE_PAPER = "#fffcf4"; // = --plate
-          let washesClassP = null;
-          const getWashesClass = () =>
-            (washesClassP ||= (async () => {
-              // the hero's file:// rung already left the global behind
-              if (window.Washes) return window.Washes;
-              try {
-                return (await import("./engine/src/index.js")).Washes;
-              } catch (_) {
-                return await new Promise((resolve, reject) => {
-                  if (window.Washes) return resolve(window.Washes);
-                  const s = document.createElement("script");
-                  s.src = "./engine/dist/washes.standalone.js";
-                  s.onload = () =>
-                    window.Washes
-                      ? resolve(window.Washes)
-                      : reject(new Error("standalone loaded, no global"));
-                  s.onerror = () =>
-                    reject(new Error("standalone bundle failed to load"));
-                  document.head.appendChild(s);
-                });
-              }
-            })());
-
-          // library slugs, shorthand for the recipes
-          const S = {
-            rose: "quinacridone-rose",
-            ind: "indian-red",
-            cy: "cadmium-yellow",
-            hook: "hookers-green",
-            cer: "cerulean-blue",
-            umb: "burnt-umber",
-            cr: "cadmium-red",
-            or: "brilliant-orange",
-            hansa: "hansa-yellow",
-            phth: "phthalo-green",
-            ultra: "french-ultramarine",
-            lilac: "interference-lilac",
-          };
-          // Each recipe: pigments (channel order), opts (extra create
-          // options), verbs (setters before painting — masks, gravity),
-          // paint(wc, D, L, ar) with D(x,y,nr,ch,s) a dab and
-          // L(x0,y0,x1,y1,ch,nr,s) a line; ar = height/width for pieces
-          // that need round geometry on a wide sheet.
-          const RECIPES = {
-            playground: {
-              pigments: ["cer", "rose", "hansa", "ultra", "cr", "hook", "umb"],
-              paint(wc, D, L) {
-                D(0.34, 0.42, 0.15, 0, 0.7);
-                D(0.5, 0.56, 0.14, 1, 0.6);
-                D(0.46, 0.33, 0.11, 2, 0.65);
-                L(0.12, 0.78, 0.5, 0.68, 3, 0.028, 0.6);
-                L(0.5, 0.68, 0.88, 0.63, 3, 0.022, 0.5);
-                D(0.8, 0.25, 0.03, 4, 0.75);
-                D(0.87, 0.31, 0.026, 5, 0.75);
-                D(0.84, 0.17, 0.022, 6, 0.7);
-              },
-            },
-            "pigment-library": {
-              // the N-channel flex: all twelve at once
-              pigments: [
-                "rose",
-                "ind",
-                "cy",
-                "hook",
-                "cer",
-                "umb",
-                "cr",
-                "or",
-                "hansa",
-                "phth",
-                "ultra",
-                "lilac",
-              ],
-              paint(wc, D) {
-                for (let i = 0; i < 12; i++)
-                  D(
-                    0.2 + (i % 4) * 0.2,
-                    0.27 + Math.floor(i / 4) * 0.23,
-                    0.055,
-                    i,
-                    0.85,
-                  );
-              },
-            },
-            "cube-mirror": {
-              pigments: ["hansa", "cr", "ultra", "cer", "umb"],
-              paint(wc, D, L) {
-                L(0.08, 0.66, 0.92, 0.66, 4, 0.005, 0.45); // the horizon
-                // three faces as tight lobes meeting at the cube's center —
-                // the wet sim softens them into one lit solid
-                D(0.5, 0.25, 0.085, 0, 0.9); // lit top
-                D(0.46, 0.42, 0.078, 1, 0.85); // shaded faces
-                D(0.54, 0.42, 0.078, 2, 0.85);
-                D(0.5, 0.8, 0.09, 3, 0.35); // the reflection
-              },
-            },
-            glazing: {
-              pigments: ["hansa", "cer"],
-              opts: { layering: "glaze" },
-              paint(wc, D, L) {
-                for (const y of [0.36, 0.46, 0.56])
-                  L(0.18, y, 0.55, y, 0, 0.08, 0.75);
-                wc.dry(); // glazes build on dried paint — KM makes the green
-                for (const y of [0.36, 0.46, 0.56])
-                  L(0.42, y, 0.82, y, 1, 0.08, 0.6);
-              },
-            },
-            serpentine: {
-              pigments: ["phth", "cer"],
-              paint(wc, D, L) {
-                const pts = [
-                  [0.06, 0.74],
-                  [0.2, 0.5],
-                  [0.34, 0.72],
-                  [0.5, 0.48],
-                  [0.64, 0.62],
-                  [0.78, 0.38],
-                  [0.9, 0.3],
-                ];
-                for (let i = 1; i < pts.length; i++) {
-                  const u = i / (pts.length - 1); // tail → head
-                  L(
-                    pts[i - 1][0],
-                    pts[i - 1][1],
-                    pts[i][0],
-                    pts[i][1],
-                    0,
-                    0.008 + 0.02 * u,
-                    0.25 + 0.4 * u,
-                  );
-                  if (i % 2)
-                    L(
-                      pts[i - 1][0],
-                      pts[i - 1][1],
-                      pts[i][0],
-                      pts[i][1],
-                      1,
-                      0.006 + 0.028 * u,
-                      0.15,
-                    );
-                }
-                D(0.9, 0.3, 0.03, 0, 0.7); // the head
-              },
-            },
-            develop: {
-              pigments: ["umb", "cer", "ind"],
-              paint(wc, D, L) {
-                L(0.25, 0.42, 0.75, 0.42, 0, 0.1, 0.16); // the latent image
-                L(0.25, 0.62, 0.75, 0.62, 0, 0.1, 0.14);
-                L(0.14, 0.62, 0.86, 0.38, 1, 0.05, 0.55); // the revealing stroke
-                L(0.3, 0.58, 0.8, 0.42, 2, 0.014, 0.3);
-              },
-            },
-            "washes-lab": {
-              pigments: ["ultra", "or", "umb"],
-              paint(wc, D, L) {
-                L(0.5, 0.18, 0.55, 0.84, 2, 0.004, 0.5); // the fold
-                D(0.33, 0.48, 0.11, 0, 0.85);
-                D(0.68, 0.56, 0.1, 1, 0.85);
-              },
-            },
-            "washes-physics": {
-              pigments: ["cr"],
-              verbs: (wc) =>
-                wc
-                  .edgeMode("closed-gravity")
-                  .gravityDirection("down")
-                  .gravityStrength(2)
-                  .evaporation(3), // dry fast: the run freezes with body
-              paint(wc, D) {
-                // the impact, heavily loaded — gravity thins everything it
-                // carries, so the body is stacked deposits, not one dab
-                for (let i = 0; i < 4; i++) D(0.5, 0.3, 0.085, 0, 0.95);
-                D(0.5, 0.35, 0.05, 0, 0.9);
-                D(0.39, 0.22, 0.018, 0, 0.7); // ejecta
-                D(0.63, 0.24, 0.022, 0, 0.65);
-                D(0.57, 0.15, 0.014, 0, 0.6);
-              },
-            },
-            paintbench: {
-              pigments: ["umb", "ultra", "cr", "hansa", "cer"],
-              paint(wc, D, L) {
-                L(0.2, 0.8, 0.47, 0.4, 0, 0.018, 0.75); // the handle
-                L(0.47, 0.4, 0.55, 0.28, 1, 0.028, 0.8); // the loaded tip
-                D(0.25, 0.3, 0.05, 2, 0.8); // the cakes
-                D(0.37, 0.25, 0.05, 3, 0.85);
-                L(0.73, 0.56, 0.85, 0.56, 4, 0.045, 0.35); // water in the glass
-                L(0.73, 0.66, 0.85, 0.66, 4, 0.045, 0.3);
-              },
-            },
-            "wash-button": {
-              pigments: ["cer", "rose"],
-              verbs: (wc) =>
-                // freeze the pill itself: the pour floods around it, banks
-                // along its rim, and the button knocks out as clean paper
-                wc.maskPath(
-                  "M118 62 H202 A28 28 0 0 1 202 118 H118 A28 28 0 0 1 118 62 Z",
-                  { viewBox: [320, 180] },
-                ),
-              paint(wc, D) {
-                // a merged surround hugging the pill, so it knocks out
-                D(0.24, 0.5, 0.14, 0, 0.65);
-                D(0.76, 0.5, 0.14, 0, 0.65);
-                D(0.5, 0.2, 0.13, 0, 0.6);
-                D(0.5, 0.8, 0.13, 0, 0.6);
-                D(0.33, 0.26, 0.1, 0, 0.55);
-                D(0.67, 0.26, 0.1, 1, 0.45);
-                D(0.33, 0.74, 0.1, 0, 0.55);
-                D(0.67, 0.74, 0.1, 0, 0.55);
-              },
-            },
-            "login-form": {
-              pigments: ["cer", "rose"],
-              // freeze the card itself: the pour banks along its edges
-              verbs: (wc) => wc.mask(0.34, 0.26, 0.32, 0.48),
-              paint(wc, D) {
-                // a ring of pours hugging the card, so the surround merges
-                D(0.3, 0.5, 0.16, 0, 0.65);
-                D(0.7, 0.5, 0.16, 0, 0.65);
-                D(0.5, 0.18, 0.14, 0, 0.6);
-                D(0.5, 0.82, 0.14, 0, 0.6);
-                D(0.32, 0.24, 0.1, 0, 0.55);
-                D(0.68, 0.24, 0.1, 0, 0.55);
-                D(0.32, 0.76, 0.1, 0, 0.55);
-                D(0.68, 0.76, 0.1, 1, 0.45);
-              },
-            },
-            "dot-wells": {
-              pigments: ["ultra", "rose"],
-              verbs: (wc) => {
-                // the sheet is masked everywhere except the dots
-                let d = "";
-                for (let r = 0; r < 3; r++)
-                  for (let c = 0; c < 5; c++) {
-                    const cx = 80 + c * 40,
-                      cy = 55 + r * 35;
-                    d += `M${cx + 11} ${cy} A11 11 0 1 0 ${cx - 11} ${cy} A11 11 0 1 0 ${cx + 11} ${cy} Z `;
-                  }
-                wc.maskPath(d, { viewBox: [320, 180], invert: true });
-              },
-              paint(wc, D) {
-                D(0.42, 0.45, 0.2, 0, 0.95); // one pour fills many wells
-                D(0.65, 0.68, 0.12, 1, 0.85);
-              },
-            },
-            "service-blueprint": {
-              pigments: ["cer", "cr", "umb"],
-              paint(wc, D, L) {
-                for (const y of [0.28, 0.44, 0.6, 0.76])
-                  L(0.08, y, 0.92, y, 2, 0.0045, 0.35); // the lanes
-                L(0.47, 0.18, 0.47, 0.86, 0, 0.065, 0.5); // the focused column
-                D(0.3, 0.37, 0.024, 1, 0.8); // pain-point flags
-                D(0.68, 0.53, 0.024, 1, 0.8);
-              },
-            },
-            triptych: {
-              pigments: ["rose", "cr", "hook", "cy"],
-              paint(wc, D, L, ar) {
-                // three movements of the same peony on one wide sheet;
-                // x offsets in units of height, mapped through ar so the
-                // blooms stay round
-                const bloom = (bx, by, petals) => {
-                  L(bx, by + 0.12, bx - 0.02 * ar, 1.02, 2, 0.012, 0.55); // stem
-                  for (const [a, len, ch, s] of petals) {
-                    const x1 = bx + Math.cos(a) * len * ar,
-                      y1 = by + Math.sin(a) * len;
-                    L(
-                      bx + Math.cos(a) * 0.03 * ar,
-                      by + Math.sin(a) * 0.03,
-                      x1,
-                      y1,
-                      ch,
-                      0.04,
-                      s,
-                    );
-                    D(x1, y1, 0.035 + len * 0.1, ch, s * 0.8); // the flared tip
-                  }
-                };
-                const up = -Math.PI / 2;
-                // I — the bud: short, tight, still closed
-                bloom(0.167, 0.52, [
-                  [up, 0.16, 0, 0.65],
-                  [up - 0.2, 0.13, 1, 0.55],
-                  [up + 0.2, 0.13, 0, 0.55],
-                ]);
-                L(0.167, 0.62, 0.155, 0.52, 2, 0.02, 0.55); // sepals
-                L(0.167, 0.62, 0.179, 0.52, 2, 0.02, 0.55);
-                // II — half open
-                bloom(0.5, 0.56, [
-                  [up, 0.3, 0, 0.6],
-                  [up - 0.45, 0.27, 1, 0.55],
-                  [up + 0.45, 0.27, 1, 0.55],
-                  [up - 0.85, 0.22, 0, 0.5],
-                  [up + 0.85, 0.22, 0, 0.5],
-                  [up - 0.15, 0.24, 0, 0.45],
-                ]);
-                D(0.5, 0.52, 0.04, 3, 0.7); // the heart shows
-                // III — full bloom
-                const full = [];
-                for (let i = 0; i < 10; i++)
-                  full.push([
-                    (i / 10) * Math.PI * 2,
-                    0.3,
-                    i % 3 === 0 ? 1 : 0,
-                    0.55,
-                  ]);
-                bloom(0.833, 0.5, full);
-                D(0.833, 0.5, 0.05, 3, 0.85);
-                D(0.833 + 0.04 * ar, 0.47, 0.025, 1, 0.6);
-              },
-            },
-          };
-
-          const paintPlate = async (el) => {
-            const recipe = RECIPES[el.dataset.plate];
-            if (!recipe) return;
-            const W = await getWashesClass();
-            const pwc = await W.createAsync(el, {
-              pointer: false,
-              opaque: true,
-              loader: false,
-              pigments: recipe.pigments.map((k) => S[k]),
-              scale: 3.2,
-              canvasScale: Math.min(window.devicePixelRatio || 1, 1.5),
-              ...(recipe.opts || {}),
-            });
-            pwc.paperColor(PLATE_PAPER);
-            pwc.maskTint(false);
-            pwc.edgeDarkening(true);
-            pwc.run("until-dry");
-            if (recipe.verbs) recipe.verbs(pwc);
-            const D = (x, y, nr, ch, s) => pwc.paint(x, y, nr, ch, s);
-            const L = (x0, y0, x1, y1, ch, nr, s) =>
-              pwc.line(x0, y0, x1, y1, {
-                pigment: ch,
-                nradius: nr,
-                strength: s,
-              });
-            recipe.paint(
-              pwc,
-              D,
-              L,
-              el.clientHeight / Math.max(1, el.clientWidth),
-            );
-            if (reduced) pwc.dry(); // a still, already-dried plate
-          };
-          const plateQueue = [];
-          let platePumping = false;
-          const platePump = async () => {
-            if (platePumping) return;
-            platePumping = true;
-            while (plateQueue.length) {
-              const el = plateQueue.shift();
-              try {
-                await paintPlate(el);
-              } catch (e) {
-                console.info(
-                  "washes plate unavailable:",
-                  el.dataset.plate,
-                  e,
-                );
-              }
-            }
-            platePumping = false;
-          };
-          const plateIO = new IntersectionObserver(
-            (entries) => {
-              for (const en of entries)
-                if (en.isIntersecting) {
-                  plateIO.unobserve(en.target);
-                  plateQueue.push(en.target);
-                  platePump();
-                }
-            },
-            { rootMargin: "160px" },
-          );
-          document
-            .querySelectorAll("[data-plate]")
-            .forEach((el) => plateIO.observe(el));
         } catch (err) {
           console.warn("Washes hero unavailable, using static fallback:", err);
         }
