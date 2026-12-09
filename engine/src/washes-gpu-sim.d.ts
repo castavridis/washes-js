@@ -22,8 +22,9 @@
  * Brush stamp queued by the lib for the GPU sim to flush at the
  * top of its next step. Coordinates are in grid (not display)
  * pixels. brushType: 0 = pigment, 1 = water, 2 = lift, 3 = mask,
- * 4 = paper. pigmentIdx: 0/1/2 for K-M slots, 3 for rainbow (uses
- * u_rainbowWeights set via {@link GpuSimHandle.setRainbowWeights}).
+ * 4 = paper. pigmentIdx: any channel index 0..CH-1; on a 3-channel
+ * instance, 3 means rainbow (uses u_rainbowWeights set via
+ * {@link GpuSimHandle.setRainbowWeights}).
  */
 export interface GpuBrushStamp {
   cx: number;
@@ -31,7 +32,7 @@ export interface GpuBrushStamp {
   radius: number;
   strength: number;
   brushType: 0 | 1 | 2 | 3 | 4;
-  pigmentIdx: 0 | 1 | 2 | 3;
+  pigmentIdx: number;
   wetAmount: number;
   pressureAmount: number;
 }
@@ -75,12 +76,12 @@ export interface GpuSimParams {
    * dried bands.
    */
   layering?: 'mixed' | 'glaze';
-  /** Per-pigment re-wet release share r_k = reactivation · liftability. */
-  pigReactK?: [number, number, number];
-  /** Per-pigment dried-band lift factor FIXED_LIFT · liftability (the lift brush). */
-  pigFixedLiftK?: [number, number, number];
-  /** Per-pigment water-brush scrub factor GLAZE_SCRUB · (SCRUB_FLOOR + (1 − SCRUB_FLOOR) · liftability). */
-  pigScrubK?: [number, number, number];
+  /** Per-pigment re-wet release share r_k = reactivation · liftability (length CH). */
+  pigReactK?: number[];
+  /** Per-pigment dried-band lift factor FIXED_LIFT · liftability (the lift brush; length CH). */
+  pigFixedLiftK?: number[];
+  /** Per-pigment water-brush scrub factor GLAZE_SCRUB · (SCRUB_FLOOR + (1 − SCRUB_FLOOR) · liftability); length CH. */
+  pigScrubK?: number[];
   /** Share of what the water brush loosens that leaves with the brush (GLAZE_PICKUP). */
   glazePickup?: number;
   /** A thin dried film clings: the scrub rate × t / (t + glazeStain). */
@@ -93,20 +94,34 @@ export interface GpuSimParams {
   glazeFixedMax?: number;
 }
 
-/** Float32Array buffers for full-state CPU↔GPU sync. */
+/**
+ * Float32Array buffers for full-state CPU↔GPU sync — the v2.6.2 GROUP
+ * shape. Channels live in RGBA plane groups: channel k occupies plane
+ * k >> 2, component k & 3, so `pigment`/`deposit` (and the glaze bands)
+ * are arrays of P = ceil(CH / 4) buffers of N × 4 floats each. The mask
+ * and the glaze re-wet arm are their own N-length planes.
+ *
+ * A 3-channel instance also still accepts the legacy v1 interleaved
+ * shape (single `pigment`/`deposit` buffers with the mask in deposit.a
+ * and the arm in fixedTop.a) for upload AND download.
+ */
 export interface GpuSimState {
   /** (u, v, pressure, wet) per cell — N × 4 floats. */
   fluid: Float32Array;
-  /** (g0, g1, g2, 0) per cell — N × 4 floats. */
-  pigment: Float32Array;
-  /** (d0, d1, d2, mask) per cell — N × 4 floats. */
-  deposit: Float32Array;
+  /** One buffer per plane group — each N × 4 floats of suspended pigment. */
+  pigment: Float32Array[];
+  /** One buffer per plane group — each N × 4 floats of deposit. */
+  deposit: Float32Array[];
   /** (paperH, 0, 0, 0) per cell — N × 4 floats. */
   paper: Float32Array;
-  /** v2.4 — (base0, base1, base2, 0) — glaze only; uploaded/downloaded when present. */
-  fixedBase?: Float32Array;
-  /** v2.4 — (top0, top1, top2, rewetArmed) — glaze only. */
-  fixedTop?: Float32Array;
+  /** The mask plane — N floats. */
+  mask?: Float32Array;
+  /** v2.4 — base bands, one buffer per plane group — glaze only. */
+  fixedBase?: Float32Array[];
+  /** v2.4 — top bands, one buffer per plane group — glaze only. */
+  fixedTop?: Float32Array[];
+  /** v2.4 — the re-wet arm plane — N floats, glaze only. */
+  arm?: Float32Array;
 }
 
 /**
@@ -124,12 +139,21 @@ export interface GpuSimHandle {
   uploadState(state: GpuSimState): void;
   /** Download GPU textures into the provided CPU arrays. */
   downloadState(state: GpuSimState): void;
-  /** Get the current pigment texture (read-only handle). */
-  getPigmentTexture(): WebGLTexture;
+  /** Get plane group `p` (default 0) of the current pigment state. */
+  getPigmentTexture(p?: number): WebGLTexture;
   /** Get the current fluid texture (read-only handle). */
   getFluidTexture(): WebGLTexture;
-  /** Get the current deposit texture (read-only handle). */
-  getDepositTexture(): WebGLTexture;
+  /** Get plane group `p` (default 0) of the current deposit state. */
+  getDepositTexture(p?: number): WebGLTexture;
+  /** v2.6.2 — the mask plane texture (mask in .r). */
+  getMaskTexture(): WebGLTexture;
+  /** v2.6.2 — the channel count this handle was built for. */
+  readonly channels: number;
+  /** v2.6.2 — ceil(channels / 4): plane groups per field. */
+  readonly planeGroups: number;
+  /** v2.6.2 — the grid size this handle was built for. */
+  readonly gridW: number;
+  readonly gridH: number;
   /**
    * v2.4 — glaze layering. `'glaze'` lazily allocates the dried-band
    * textures and compiles the glaze passes (settle after transfer, band
@@ -137,10 +161,12 @@ export interface GpuSimHandle {
    * the lib keeps the painting on the CPU sim. `'mixed'` turns them off.
    */
   setLayering(mode: 'mixed' | 'glaze'): void;
-  /** v2.4 — the base-band texture while glazing, else null. */
-  getFixedBaseTexture(): WebGLTexture | null;
-  /** v2.4 — the top-band texture (alpha = re-wet flag) while glazing, else null. */
-  getFixedTopTexture(): WebGLTexture | null;
+  /** v2.4 — plane group `p` (default 0) of the base band while glazing, else null. */
+  getFixedBaseTexture(p?: number): WebGLTexture | null;
+  /** v2.4 — plane group `p` (default 0) of the top band while glazing, else null. */
+  getFixedTopTexture(p?: number): WebGLTexture | null;
+  /** v2.6.2 — the re-wet arm plane texture while glazing, else null. */
+  getArmTexture(): WebGLTexture | null;
   /** Set rainbow brush weights consumed by stamps with pigIdx=3. */
   setRainbowWeights(w0: number, w1: number, w2: number): void;
   /**
@@ -192,12 +218,16 @@ export interface GpuSimHandle {
  *           Typically obtained via `wc.gpuSimContext().gl`.
  * @param GW Grid width in cells.
  * @param GH Grid height in cells.
+ * @param CH v2.6.2 — channel count (default 3). Must match the
+ *           instance's palette length; `wc.gpuSim(handle)` refuses a
+ *           mismatched handle.
  * @returns A handle to be passed to `wc.gpuSim(handle)`.
  */
 export function initGpuSim(
   gl: WebGL2RenderingContext,
   GW: number,
   GH: number,
+  CH?: number,
 ): GpuSimHandle;
 
 /** Version string of the loaded GPU sim build. */

@@ -1,11 +1,17 @@
 # N-channel GPU plan — lifting the CH === 3 gate
 
-Status: **plan only** (v2.6.1). Nothing here is implemented; the v2.6
-posture stands — the GPU sim and WebGL render **decline at CH ≠ 3 by
-design**, the CPU carries N channels, and after the 2.6.1 perf work
-(channel-activity skip, flat K/S render tables, adaptiveSteps, worker
-mode) it carries them well enough that this plan is about headroom, not
-rescue. Written so the work can be picked up cold.
+Status: **implemented** (v2.6.2, `washes-gpu-sim` v0.100.0) — see the
+2.6.0 CHANGELOG block "The GPU sim goes N-channel". The shipped design
+follows this plan: RGBA plane groups (P = ceil(CH/4)), the mask and the
+glaze re-wet arm evicted to their own planes, per-group passes held
+bit-identical to the fused CH = 3 pipeline through the restructuring,
+a codegen'd render shader, and `gpu: true` compositing sim textures on
+the render context. Deviations from the letter of the plan are noted in
+the CHANGELOG entry (notably: the GPU brush was also re-dosed to match
+the CPU core, and stamp flushing now chunks past 32 per frame).
+In-browser parity at CH = 5 and CH = 12 is covered by
+`tests/browser/nch-gpu.spec.mjs`. The original plan text follows,
+unchanged.
 
 ## Why the gate exists
 

@@ -18,14 +18,16 @@ const here = path.dirname(url.fileURLToPath(import.meta.url));
 const STANDALONE = path.join(here, '..', '..', 'dist', 'washes.standalone.js');
 
 test('GPU sim glaze: the dried band survives a new wash (vs CPU)', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   await page.setContent('<div id="a" style="width:480px;height:360px;position:relative"></div>' +
     '<div id="b" style="width:480px;height:360px;position:relative"></div>');
   await page.addScriptTag({ content: fs.readFileSync(STANDALONE, 'utf8') });
 
   const res = await page.evaluate(async () => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    async function waitDry(wc, ms = 40000) {
+    // v2.6.2 — 90s: the CPU-side scenario can take over 40s of wall
+    // clock to dry under SwiftShader CI ("rose glaze never dried").
+    async function waitDry(wc, ms = 90000) {
       const t0 = performance.now();
       while (performance.now() - t0 < ms) {
         await sleep(300);
@@ -49,24 +51,33 @@ test('GPU sim glaze: the dried band survives a new wash (vs CPU)', async ({ page
       return sum;
     }
     async function scenario(host, gpu) {
+      // v2.6.2 — destroy on every exit: a finished instance's rAF loop
+      // kept eating the frame budget while the NEXT scenario ran, and the
+      // slower CPU run then missed its dry window under SwiftShader CI.
       const wc = window.Washes.create(document.getElementById(host),
         { gpu, layering: 'glaze', pointer: false, seed: 7 });
+      const done = (r) => { try { wc.destroy(); } catch (_) {} return r; };
       const onGpu = wc.gpuSim();
       wc.evaporation(20);
-      if (!(await waitDry(wc))) return { onGpu, error: 'virgin sheet never dried' };
+      // v2.6.2 — the auto idle gate parks the sim once AVERAGE wetness is
+      // negligible, which can strand a few rim cells above 0 forever (the
+      // "rose glaze never dried" CI failure). until-dry keeps stepping
+      // until the sheet is bone dry — exactly what waitDry polls for.
+      wc.run('until-dry');
+      if (!(await waitDry(wc))) return done({ onGpu, error: 'virgin sheet never dried' });
       for (let x = 0.12; x <= 0.88; x += 0.01) wc.paint(x, 0.5, 0.04, 1, 0.5);
-      if (!(await waitDry(wc))) return { onGpu, error: 'yellow band never dried' };
+      if (!(await waitDry(wc))) return done({ onGpu, error: 'yellow band never dried' });
       const s0 = wc.saveState();
       const m0 = yellowInBox(s0);
       for (let x = 0.02; x <= 0.98; x += 0.01) wc.paint(x, 0.5, 0.1, 0, 0.35);
-      if (!(await waitDry(wc))) return { onGpu, error: 'rose glaze never dried' };
+      if (!(await waitDry(wc))) return done({ onGpu, error: 'rose glaze never dried' });
       const s1 = wc.saveState();
       let base = 0, top = 0;
       for (let i = 0; i < s1.fixedBase.length; i += 4) {
         base += s1.fixedBase[i] + s1.fixedBase[i + 1] + s1.fixedBase[i + 2];
         top += s1.fixedTop[i] + s1.fixedTop[i + 1] + s1.fixedTop[i + 2];
       }
-      return { onGpu, format: s1.format, m0, m1: yellowInBox(s1), base, top };
+      return done({ onGpu, format: s1.format, m0, m1: yellowInBox(s1), base, top });
     }
     return { gpu: await scenario('a', true), cpu: await scenario('b', false) };
   });

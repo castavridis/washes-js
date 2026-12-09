@@ -174,6 +174,41 @@ atomic down-stroke-up, as documented. As old as the verb itself; covered
 by a pen-atomicity check in `tests/api-v2-additive.test.mjs`. No golden
 or in-repo caller chained a stroke off a `line()`.
 
+**The GPU sim goes N-channel — any palette length runs on the GPU**
+(docs/GPU_N_CHANNELS_PLAN.md). `initGpuSim(gl, GW, GH, CH?)` builds a
+handle for the palette's channel count: channels live in P = ceil(CH/4)
+RGBA *plane groups* (channel k at plane k >> 2, component k & 3), the
+mask moves out of deposit.a into its own texture and the glaze re-wet
+arm out of fixedTop.a the same way, and the fused MRT passes split into
+per-group passes that replay the identical per-cell math (the CH = 3
+pipeline was held bit-identical through the restructuring against a
+captured fixture before the channel count was allowed to vary). Settle's
+cross-channel sums bind every plane group; left-to-right lane order
+keeps the zero padding at exactly +0.0. The WebGL render shader is now
+generated per channel count (`uPigK[CH]`/`uPigS[CH]`, one sampler pair
+per plane group) and rebuilds itself when `palette()` changes CH, so
+`webgl(true)` works at any palette length. `gpu: true` now creates its
+handle **on the render context** and composites the sim textures
+straight into the render pass — fixing the 1.0.1 "flat fill" incident
+(the old own-context handle could never feed the renderer) — and the
+handle survives `palette()` and quality/scale rescales by being rebuilt
+at the new geometry (externally attached handles fall back to the CPU
+sim with a warning; `gpuSim(handle)` refuses a handle whose `channels`
+or grid don't match). The GPU brush pass now doses exactly like the CPU
+core (deposit `strength·f2` into suspension only, proportional water
+lift with the 0.001 floor, strength-free 0.22·f2 lift blot, additive
+wet with the 1.0 cap) and a frame's stamp queue flushes in 32-stamp
+chunks instead of silently dropping the 33rd. The handle's state
+contract is now the group shape (`pigment`/`deposit`/bands as arrays of
+plane buffers, mask and arm their own planes); 3-channel handles still
+accept the legacy interleaved shape. Covered by
+`tests/browser/nch-gpu.spec.mjs` — CH = 5 and CH = 12 paint one dab
+cluster per channel on CPU and `gpu: true` instances and match
+per-channel mass within 10% (measured ≤ 1.2%) and centroids within
+0.02, plus a CH = 5 GPU glaze retention scenario — and the updated
+`tests/glaze-gpu-parity.test.mjs` anchors / `tests/gpu-sync.test.cjs`
+whole-core guard.
+
 **Fixed: destroy() no longer leaks the whole instance.** Every `create()`
 started a ResizeObserver on the host element (the host-size safety watch),
 but it lived in a local const that escaped nowhere — `destroy()` had no

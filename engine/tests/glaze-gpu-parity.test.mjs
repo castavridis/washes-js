@@ -25,31 +25,42 @@ import { createSimCore } from '../src/washes-sim-core.js';
 const here = path.dirname(url.fileURLToPath(import.meta.url));
 const GPU_SRC = fs.readFileSync(path.join(here, '..', 'src', 'washes-gpu-sim.js'), 'utf8');
 
-function shader(name) {
-  const m = GPU_SRC.match(new RegExp(`const ${name} = ("(?:[^"\\\\]|\\\\.)*");`));
-  assert.ok(m, `${name} present as a single-line string const`);
-  return JSON.parse(m[1]);
+// v2.6.2 — the glaze shaders became plane-group template literals
+// (makeGlazeSettleGroupFrag generates one per instance, with the
+// cross-channel sums unrolled over the P groups; the arm decision moved
+// to its own makeGlazeArmFrag pass; glazeBrushFrag is channel-local and
+// vec4-lane). Extraction slices the source between the declarations.
+function region(fromDecl, toDecl) {
+  const a = GPU_SRC.indexOf(fromDecl);
+  const b = GPU_SRC.indexOf(toDecl);
+  assert.ok(a >= 0, `${fromDecl} present`);
+  assert.ok(b > a, `${toDecl} present after ${fromDecl}`);
+  return GPU_SRC.slice(a, b);
 }
 
 // ---------------------------------------------------------------- anchors
-const SETTLE = shader('glazeSettleFrag');
-const BRUSH = shader('glazeBrushFrag');
+// Settle region includes the settle factory AND the arm factory (the arm
+// decision is its own pass now).
+const SETTLE = region('const makeGlazeSettleGroupFrag', 'const glazeBrushFrag');
+const BRUSH = region('const glazeBrushFrag', 'const copyTextureFrag');
 const SETTLE_ANCHORS = [
-  'if (u_maskActive != 0 && dep.a > 0.1) return;',
+  'if (u_maskActive != 0 && texture(u_mask, uv).r > 0.1) return;',
   'if (wet == 0.0) {',
-  'float sNew = d.r + d.g + d.b;',
+  // cross-channel sums — unrolled per plane group, zero lanes add +0.0
+  'sNew = sNew + dv.r + dv.g + dv.b + dv.a',
+  'sTop = sTop + tv.r + tv.g + tv.b + tv.a',
   'if (sNew >= u_minLayer && sNew >= u_shiftRatio * sTop) {',
-  'base = min(base + top, vec3(u_fixedMax));',
-  'top = min(d, vec3(u_fixedMax));',
-  'top = min(top + d, vec3(u_fixedMax));',
+  'base = min(base + top, vec4(u_fixedMax));',
+  'top = min(d, vec4(u_fixedMax));',
+  'top = min(top + d, vec4(u_fixedMax));',
   'arm = 1.0;',
   '} else if (wet >= 0.04) {',
   'if (arm > 0.5) {',
-  'vec3 want = top * u_reactK;',
-  'want = min(want, max(vec3(1.0) - d, vec3(0.0)));',
+  'vec4 want = top * u_reactK;',
+  'want = min(want, max(vec4(1.0) - d, vec4(0.0)));',
   // v2.5 — wet stain
-  'vec3 hg = vec3(1.0) - texture(u_paper, uv).r * u_granulation;',
-  'vec3 amt = min(d * u_stickK * hg, max(vec3(u_fixedMax) - top, vec3(0.0)));',
+  'vec4 hg = vec4(1.0) - texture(u_paper, uv).r * u_granulation;',
+  'vec4 amt = min(d * u_stickK * hg, max(vec4(u_fixedMax) - top, vec4(0.0)));',
 ];
 const BRUSH_ANCHORS = [
   'if (maskVal > 0.1) break;',
@@ -57,23 +68,27 @@ const BRUSH_ANCHORS = [
   'float frac = f2 * min(strength, 1.0) * liftGain;',
   'float pk = min(u_pickup * frac, 1.0);',
   'g -= g * pk;',
-  'vec3 fr = min(vec3(frac) * u_scrubK, vec3(1.0));',
-  'vec3 amt = tot * fr * (tot / (tot + vec3(u_stain)));',
-  'vec3 keep = amt * (1.0 - u_pickup);',
-  'vec3 room = max(vec3(u_maxPigment) - g, vec3(0.0));',
+  'vec4 fr = min(vec4(frac) * u_scrubK, vec4(1.0));',
+  'vec4 amt = tot * fr * (tot / (tot + vec4(u_stain)));',
+  'vec4 keep = amt * (1.0 - u_pickup);',
+  'vec4 room = max(vec4(u_maxPigment) - g, vec4(0.0));',
   'amt = mix(amt, room / (1.0 - u_pickup), over);',
   'g += keep;',
-  'vec3 fromTop = min(amt, top);',
-  'base = max(base - (amt - fromTop), vec3(0.0));',
-  'vec3 fr = min(vec3(0.22 * f2) * u_fixedLiftK, vec3(1.0));',
+  'vec4 fromTop = min(amt, top);',
+  'base = max(base - (amt - fromTop), vec4(0.0));',
+  'vec4 fr = min(vec4(0.22 * f2) * u_fixedLiftK, vec4(1.0));',
   'float keep = max(0.0, 1.0 - strength * f2);',
   // v2.5 — pigment/rainbow scrub (pickup 0)
   'float frac = f2 * min(strength, 1.0) * u_pigmentScrub * textureMul;',
-  'amt = min(amt, max(vec3(u_maxPigment) - g, vec3(0.0)));',
+  'amt = min(amt, max(vec4(u_maxPigment) - g, vec4(0.0)));',
   'g += amt;',
 ];
-for (const a of SETTLE_ANCHORS) assert.ok(SETTLE.includes(a), `glazeSettleFrag anchor: ${a}`);
+for (const a of SETTLE_ANCHORS) assert.ok(SETTLE.includes(a), `glaze settle anchor: ${a}`);
 for (const a of BRUSH_ANCHORS) assert.ok(BRUSH.includes(a), `glazeBrushFrag anchor: ${a}`);
+// The transliteration below models the first three lanes; the padded
+// lanes carry density 0 / staining 1 / reactK, stickK, scrubK, liftK 0,
+// so an exact zero stays zero through every anchored expression and the
+// cross-channel sums gain only +0.0 terms.
 
 // ---------------------------------------------------------------- transliteration
 const f32 = Math.fround;

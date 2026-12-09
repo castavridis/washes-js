@@ -234,11 +234,21 @@ function gridSum(wc, field) {
       calls: [], uploads: [],
       step() {}, stampBrush() {},
       uploadState(st) { h.uploads.push(Object.keys(st).sort().join(',')); },
+      // v2.6.2 — the handle contract is the GROUP shape: pigment/deposit/
+      // fixedBase/fixedTop are arrays of plane buffers, mask/arm their own
+      // N-length planes.
       downloadState(st) {
-        st.fluid.fill(0); st.pigment.fill(0); st.deposit.fill(0);
+        st.fluid.fill(0);
+        for (const p of st.pigment) p.fill(0);
+        for (const p of st.deposit) p.fill(0);
+        if (st.mask) st.mask.fill(0);
         st.fluid[3] = 0.123; // wet of cell 0 — proves saveState fetched
-        if (st.fixedTop) { st.fixedTop.fill(0); st.fixedTop[1] = 0.456; st.fixedTop[3] = 1; }
-        if (st.fixedBase) st.fixedBase.fill(0);
+        if (st.fixedTop) {
+          for (const p of st.fixedTop) p.fill(0);
+          st.fixedTop[0][1] = 0.456; // channel 1, cell 0
+          if (st.arm) { st.arm.fill(0); st.arm[0] = 1; }
+        }
+        if (st.fixedBase) for (const p of st.fixedBase) p.fill(0);
       },
     };
     if (glazeCapable) h.setLayering = (m) => { if (throws) throw new Error('no MRT'); h.calls.push(m); };
@@ -265,7 +275,8 @@ function gridSum(wc, field) {
 
   wc.layering('mixed');
   assert.deepEqual(h.calls, ['glaze', 'mixed'], "layering('mixed') tells the handle");
-  assert.ok(h.uploads.at(-1) === 'deposit,fluid,paper,pigment', 'mixed push carries no band planes');
+  assert.ok(!h.uploads.at(-1).includes('fixedBase') && !h.uploads.at(-1).includes('fixedTop'),
+    'mixed push carries no band planes');
   wc.layering('glaze');
   assert.deepEqual(h.calls, ['glaze', 'mixed', 'glaze'], "layering('glaze') tells the handle");
   assert.ok(h.uploads.at(-1).includes('fixedBase') && h.uploads.at(-1).includes('fixedTop'),

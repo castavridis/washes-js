@@ -216,44 +216,55 @@ ok('rainbow: CH=3 bit-matches the legacy cycle; CH=4 visits all stops; CH=5 pain
 
 // ── 5. GPU gates + fetch-before-realloc ──────────────────────────────
 {
-  function fakeHandle() {
+  // v2.6.2 — the GPU sim is N-channel (plane groups): a handle carries
+  // its channel count and the engine only accepts a matching one. The
+  // handle contract is the GROUP shape (pigment/deposit as arrays of
+  // plane buffers, mask its own plane).
+  function fakeHandle(channels) {
     const h = {
       log: [],
       step() {}, stampBrush() {},
       uploadState() { h.log.push('upload'); },
       downloadState(st) {
         h.log.push('download');
-        st.fluid.fill(0); st.pigment.fill(0); st.deposit.fill(0);
+        st.fluid.fill(0);
+        for (const p of st.pigment) p.fill(0);
+        for (const p of st.deposit) p.fill(0);
+        if (st.mask) st.mask.fill(0);
         st.fluid[3] = 0.321; // wet of cell 0 — proves the fetch landed
       },
       setLayering() {},
     };
+    if (channels != null) h.channels = channels;
     return h;
   }
 
   const w5 = headless({ pigments: slugs.slice(0, 5) });
   const warns1 = captureWarn(() => {
-    assert.equal(w5.gpuSim(fakeHandle()), false, 'gpuSim(handle) refused at CH=5');
-    w5.webgl(true);
-    assert.equal(w5.webgl(), false, 'webgl(true) refused at CH=5');
+    assert.equal(w5.gpuSim(fakeHandle()), false,
+      'a legacy handle (no .channels → 3) is refused at CH=5');
   });
-  assert.ok(warns1.length >= 2, 'both refusals warn');
+  assert.ok(warns1.some((w) => /3-channel but the palette has 5/.test(w)),
+    'the refusal names the channel mismatch');
   assert.equal(w5.gpuSim(), false, 'still CPU sim');
+  assert.equal(w5.gpuSim(fakeHandle(5)), true, 'a 5-channel handle is accepted at CH=5');
+  w5.gpuSim(false);
   w5.destroy();
 
-  // palette resize away from 3 leaves the GPU, fetching FIRST
+  // palette resize drops an EXTERNAL handle (sized per channel count),
+  // fetching FIRST; gpu:true auto handles are rebuilt instead (browser).
   const w3 = headless();
-  const h = fakeHandle();
+  const h = fakeHandle(3);
   assert.equal(w3.gpuSim(h), true, 'handle accepted at CH=3');
   h.log.length = 0;
   const warns2 = captureWarn(() => w3.palette(slugs.slice(0, 4)));
-  assert.ok(warns2.some((w) => /GPU sim is 3-channel/.test(w)), 'resize warned about the GPU retreat');
+  assert.ok(warns2.some((w) => /sized per channel count/.test(w)), 'resize warned about the GPU retreat');
   assert.equal(h.log[0], 'download', 'the resize fetched GPU state BEFORE reallocating');
   assert.equal(w3.gpuSim(), false, 'GPU sim off after the resize');
   assert.equal(w3.grid.sample(0, 0).wetness, Math.fround(0.321), 'the fetched state survived the resize');
   w3.destroy();
 }
-ok('gates refuse CH≠3; palette resize fetches GPU state before realloc');
+ok('handle channel counts are enforced; palette resize fetches GPU state before realloc');
 
 // ── 6. washes-state@3 round-trip ─────────────────────────────────────
 for (const glaze of [false, true]) {
