@@ -46,15 +46,15 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
 }
 
 // scrubbing poses petals: hinge angles must widen from bud to full bloom
+const hingeAt = async (t) => {
+  await api(`window.__peony.setBloom(${t})`);
+  return page.evaluate(() => {
+    const ps = window.__peony.three.flower.petals;
+    return ps.reduce((s, p) => s + p.hinge.rotation.x, 0) / ps.length;
+  });
+};
 {
   await api('window.__peony.pause()');
-  const hingeAt = async (t) => {
-    await api(`window.__peony.setBloom(${t})`);
-    return page.evaluate(() => {
-      const ps = window.__peony.three.peony.petals;
-      return ps.reduce((s, p) => s + p.hinge.rotation.x, 0) / ps.length;
-    });
-  };
   const closed = await hingeAt(0);
   await page.screenshot({ path: path.join(outDir, 'peony-bud.png') });
   const half = await hingeAt(0.5);
@@ -66,6 +66,22 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
   if (!(half > closed && open > half)) fails.push(`petals should open monotonically (${closed} → ${half} → ${open})`);
   const echoed = await page.locator('#status').textContent();
   if (!/setBloom/.test(echoed)) fails.push(`status should echo the API call, got "${echoed}"`);
+}
+
+// the ranunculus: dense concentric whorls that open the same way
+{
+  const sp = await api(`window.__peony.showModel('ranunculus')`);
+  if (sp !== 'ranunculus') fails.push(`showModel should accept ranunculus, got ${sp}`);
+  const nPetals = await api('window.__peony.three.flower.petals.length');
+  console.log('ranunculus petals:', nPetals);
+  if (!(nPetals > 60)) fails.push(`ranunculus should be dense (>60 petals), got ${nPetals}`);
+  const closed = await hingeAt(0);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(outDir, 'ranunculus-bud.png') });
+  const open = await hingeAt(1);
+  if (!(open > closed + 0.2)) fails.push(`ranunculus should open (${closed} → ${open})`);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(outDir, 'ranunculus-full.png') });
 }
 
 // palettes retint the world
@@ -81,20 +97,22 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
   await api(`window.__peony.setPalette('dawn')`);
 }
 
-// the CC0 stand-in parsed from its base64 embed and swaps in
+// the CC0 stand-in parsed from its base64 embed and swaps in, and swapping
+// back lands on the last species, not blindly on the peony
 {
   const kids = await page.evaluate(() => {
     const api = window.__peony;
     api.showModel('kenney');
-    const standIn = api.three.scene.children.find((c) => c.visible && c !== api.three.peony.group && c.isGroup);
-    return standIn ? standIn.children.length : -1;
+    return api.three.standIn.visible ? api.three.standIn.children.length : -1;
   });
   console.log('stand-in groups:', kids);
   if (kids < 1) fails.push('Kenney Flower.glb should be parsed and visible after showModel(kenney)');
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, 'peony-standin.png') });
-  const back = await api(`window.__peony.showModel('peony')`);
-  if (back !== 'peony') fails.push('showModel should swap back to the peony');
+  const back = await api(`window.__peony.showModel(window.__peony.species())`);
+  if (back !== 'ranunculus') fails.push(`species() should remember ranunculus through the kenney swap, got ${back}`);
+  const again = await api(`window.__peony.showModel('peony')`);
+  if (again !== 'peony') fails.push('showModel should swap back to the peony');
 }
 
 if (errors.length) fails.push(`console errors: ${errors.join(' | ')}`);

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { makePeony, makeLeaf } from './peony.js';
+import { makeFlower, makeLeaf } from './peony.js';
 import { makeEnvironment, PALETTES } from './environment.js';
 import { flowerGlbBuffer } from './flower-glb.js';
 
@@ -46,37 +46,48 @@ blob.rotation.x = -Math.PI / 2;
 blob.position.y = 0.001;
 scene.add(blob);
 
-// --- the plant ---------------------------------------------------------------
-const plant = new THREE.Group();
-scene.add(plant);
+// --- the plants --------------------------------------------------------------
+// One per species: its own stem character, leaves, and head. The peony rides
+// a sturdy S-bent stem; the ranunculus a slender, wavier one with a deep nod.
+const PLANTS = {
+  peony: {
+    seed: 19, stemR: 0.016, stemColor: 0x3a7042, nod: [0.30, 0.24],
+    curve: [[0, 0, 0], [0.05, 0.4, -0.02], [-0.04, 0.8, 0.03], [0, 1.14, 0]],
+    leaves: [[0.38, 0.6, 1.0, 7], [0.62, 2.9, 0.85, 8], [0.5, 4.4, 0.7, 9]],
+  },
+  ranunculus: {
+    seed: 31, stemR: 0.011, stemColor: 0x4a7a3d, nod: [0.46, 0.36],
+    curve: [[0, 0, 0], [0.09, 0.35, -0.05], [-0.08, 0.72, 0.05], [0.03, 1.12, -0.01]],
+    leaves: [[0.3, 1.1, 0.7, 11], [0.52, 3.6, 0.6, 12]],
+  },
+};
 
-// stem: a gently S-bent tube from the ground to the head
-const stemCurve = new THREE.CatmullRomCurve3([
-  new THREE.Vector3(0, 0, 0),
-  new THREE.Vector3(0.05, 0.4, -0.02),
-  new THREE.Vector3(-0.04, 0.8, 0.03),
-  new THREE.Vector3(0, 1.14, 0),
-]);
-const stem = new THREE.Mesh(
-  new THREE.TubeGeometry(stemCurve, 24, 0.016, 7),
-  new THREE.MeshStandardMaterial({ color: 0x3a7042, roughness: 0.7 }),
-);
-plant.add(stem);
-
-for (const [h, ry, s, seed] of [[0.38, 0.6, 1.0, 7], [0.62, 2.9, 0.85, 8], [0.5, 4.4, 0.7, 9]]) {
-  const leaf = makeLeaf(0.34 * s, 0.16 * s, seed);
-  const pt = stemCurve.getPointAt(h / 1.14 * 0.98);
-  leaf.position.copy(pt);
-  leaf.rotation.set(1.05, ry, 0);
-  plant.add(leaf);
+function buildPlant(name) {
+  const cfg = PLANTS[name];
+  const plant = new THREE.Group();
+  const stemCurve = new THREE.CatmullRomCurve3(cfg.curve.map((p) => new THREE.Vector3(...p)));
+  plant.add(new THREE.Mesh(
+    new THREE.TubeGeometry(stemCurve, 24, cfg.stemR, 7),
+    new THREE.MeshStandardMaterial({ color: cfg.stemColor, roughness: 0.7 }),
+  ));
+  for (const [h, ry, s, seed] of cfg.leaves) {
+    const leaf = makeLeaf(0.34 * s, 0.16 * s, seed);
+    leaf.position.copy(stemCurve.getPointAt(h / 1.14 * 0.98));
+    leaf.rotation.set(1.05, ry, 0);
+    plant.add(leaf);
+  }
+  // head: nods while budding, lifts as it blooms
+  const head = new THREE.Group();
+  head.position.copy(stemCurve.getPointAt(1));
+  plant.add(head);
+  const flower = makeFlower(name, { seed: cfg.seed });
+  head.add(flower.group);
+  scene.add(plant);
+  return { plant, head, flower, nod: cfg.nod };
 }
 
-// head: nods while budding, lifts as it blooms
-const head = new THREE.Group();
-head.position.copy(stemCurve.getPointAt(1));
-plant.add(head);
-const peony = makePeony({ seed: 19 });
-head.add(peony.group);
+const plants = { peony: buildPlant('peony'), ranunculus: buildPlant('ranunculus') };
+plants.ranunculus.plant.visible = false;
 
 // --- the OSS stand-in: Kenney's CC0 Nature Pack flower (via three.js) --------
 const standIn = new THREE.Group();
@@ -97,8 +108,10 @@ new GLTFLoader().parse(flowerGlbBuffer(), '', (gltf) => {
 const state = { t: 0, playing: true, speed: 1, model: 'peony' };
 
 function applyBloom(time = 0) {
-  peony.update(state.t, time);
-  head.rotation.z = 0.30 - 0.24 * Math.min(1, state.t * 1.3); // nod → lift
+  for (const p of Object.values(plants)) {
+    p.flower.update(state.t, time);
+    p.head.rotation.z = p.nod[0] - p.nod[1] * Math.min(1, state.t * 1.3); // nod → lift
+  }
   // the stand-in has no bloom rig: it grows out of the ground instead
   const g = 0.08 + 0.92 * state.t;
   standIn.scale.setScalar(g);
@@ -145,14 +158,18 @@ const api = {
   palette: env.palette,
   palettes: Object.keys(PALETTES),
   showModel(name) {
-    state.model = name === 'kenney' ? 'kenney' : 'peony';
-    plant.visible = state.model === 'peony';
-    standIn.visible = !plant.visible;
+    state.model = (name in plants || name === 'kenney') ? name : 'peony';
+    for (const [n, p] of Object.entries(plants)) p.plant.visible = n === state.model;
+    standIn.visible = state.model === 'kenney';
+    if (state.model !== 'kenney') state.species = state.model;
     const b = $('model');
-    if (b) b.textContent = state.model === 'peony' ? 'swap in the OSS flower' : 'back to the peony';
+    if (b) b.textContent = state.model === 'kenney' ? `back to the ${state.species}` : 'swap in the OSS flower';
+    document.querySelectorAll('[data-species]').forEach((x) =>
+      x.classList.toggle('on', x.dataset.species === state.model));
     echo(`scene.showModel('${state.model}')`);
     return state.model;
   },
+  species: () => state.species,
   model: () => state.model,
   autoRotate(on) {
     controls.autoRotate = !!on;
@@ -160,14 +177,18 @@ const api = {
     echo(`view.autoRotate(${controls.autoRotate})`);
     return controls.autoRotate;
   },
-  three: { scene, camera, renderer, controls, env, peony },
+  three: { scene, camera, renderer, controls, env, plants, standIn,
+    get peony() { return plants.peony.flower; },
+    get flower() { return (plants[state.model] || plants[state.species]).flower; } },
 };
+state.species = 'peony';
 window.__peony = api;
 
 bloomSlider?.addEventListener('input', () => { api.pause(); api.setBloom(+bloomSlider.value / 1000); });
 $('play')?.addEventListener('click', () => (state.playing ? api.pause() : api.play()));
 $('speed')?.addEventListener('change', (e) => api.setSpeed(e.target.value));
-$('model')?.addEventListener('click', () => api.showModel(state.model === 'peony' ? 'kenney' : 'peony'));
+$('model')?.addEventListener('click', () => api.showModel(state.model === 'kenney' ? state.species : 'kenney'));
+document.querySelectorAll('[data-species]').forEach((b) => b.addEventListener('click', () => api.showModel(b.dataset.species)));
 $('spin')?.addEventListener('click', () => api.autoRotate(!controls.autoRotate));
 document.querySelectorAll('[data-pal]').forEach((b) => b.addEventListener('click', () => api.setPalette(b.dataset.pal)));
 
@@ -191,7 +212,8 @@ renderer.setAnimationLoop(() => {
     if (state.t >= 1) { state.playing = false; reflectPlay(); echo('peony.setBloom(1.00) — full bloom'); }
   }
   applyBloom(time);
-  plant.rotation.z = Math.sin(time * 0.45) * 0.008; // breeze
+  plants.peony.plant.rotation.z = Math.sin(time * 0.45) * 0.008;        // breeze
+  plants.ranunculus.plant.rotation.z = Math.sin(time * 0.6 + 1.7) * 0.012; // slender stem sways more
   controls.update();
   renderer.render(scene, camera);
 });

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Washes — peony bloom</title>
+<title>Washes — flower bloom</title>
 <style>
   :root{ --bg:#0c0e11; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32;
     --accent:#e2679a; --chip:rgba(22,24,30,0.88); }
@@ -56,12 +56,14 @@
 
   <div class="hud" id="hudTop">
     <div id="brand">
-      <h1>Washes — peony bloom</h1>
+      <h1>Washes — flower bloom</h1>
       <div class="subline">scene study · one flower, tinted lights, a colored world — the bones of a future Washes demo</div>
     </div>
     <div class="row">
+      <button class="pill on" data-species="peony" title="scene.showModel('peony')">peony</button>
+      <button class="pill" data-species="ranunculus" title="scene.showModel('ranunculus')">ranunculus</button>
       <button class="pill on" id="spin" title="view.autoRotate(bool)">orbit</button>
-      <button class="pill" id="model" title="scene.showModel('peony'|'kenney') — Kenney Nature Pack flower, CC0 1.0">swap in the OSS flower</button>
+      <button class="pill" id="model" title="scene.showModel('kenney') — Kenney Nature Pack flower, CC0 1.0">swap in the OSS flower</button>
     </div>
   </div>
 
