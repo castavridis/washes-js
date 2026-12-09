@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Washes v1.0.22 — live engine, after Curtis et al. 1997</title>
+<title>Washes v1.0.25 — live engine, after Curtis et al. 1997</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -74,10 +74,19 @@
      absolute` inside an `position: relative` container. Same visual
      effect when at the top of the page, correct scrolling everywhere
      else. */
+  /* v1.0.23 — the painting stage is now 72vh tall instead of a full
+     100vh. Two wins at once: the canvas host is ~28% shorter, so the
+     lib allocates ~28% fewer grid cells (the sim cost scales with
+     canvas area) — cheaper every frame on modest hardware — and the
+     documentation section below now peeks above the fold, so the page
+     reads as "paint + docs" rather than "paint, then scroll to find
+     docs." Width still reclaims the panel gap via the rule below.
+     Embedded iframes override this back to full height (see
+     body.wc-embedded .app-section). */
   .app-section {
     position: relative;
     width: 100%;
-    height: 100vh;
+    height: 72vh;
     overflow: hidden;
   }
 
@@ -2229,7 +2238,7 @@
     <div class="docs-grid">
       <aside class="docs-nav" aria-label="Documentation table of contents">
         <div class="docs-nav-title">Washes</div>
-        <div class="docs-nav-subtitle">v1.0.22</div>
+        <div class="docs-nav-subtitle">v1.0.25</div>
         <nav>
           <!-- v0.21 — accordion sections. Each .docs-nav-group has a
                button-styled header (.docs-nav-section) plus a list of
@@ -2411,6 +2420,9 @@
             </button>
             <div class="docs-nav-items">
               <a href="#changelog" class="docs-nav-item">All versions</a>
+              <a href="#cl-1-0-25" class="docs-nav-item">v1.0.25 — engine 2.6, the full arc</a>
+              <a href="#cl-1-0-24" class="docs-nav-item">v1.0.24 — engine 2.6 on tap</a>
+              <a href="#cl-1-0-23" class="docs-nav-item">v1.0.23 — stage above the fold</a>
               <a href="#cl-1-0-22" class="docs-nav-item">v1.0.22 — the docs speak v2</a>
               <a href="#cl-1-0-21" class="docs-nav-item">v1.0.21 — native v2</a>
               <a href="#cl-1-0-20" class="docs-nav-item">v1.0.20 — engine 2.0 ready</a>
@@ -6053,6 +6065,157 @@ node washes-test-harness.js ./watercolor-lib.js all</pre>
           standalone <code>.html</code> file kept in <code>/mnt/user-data/outputs/</code>
           so you can always go back to a previous version's exact behavior.
         </p>
+
+        <!-- ===== v1.0.25 ===== -->
+        <h2 id="cl-1-0-25">v1.0.25 &mdash; engine 2.6, the full arc</h2>
+        <p>
+          Docs-only: no wiring, no behavior changes. The live engine this
+          page loads has moved past the 2.6.0 that v1.0.24 recorded &mdash;
+          the 2.6.1 performance arc and the 2.6.2 GPU work are now on tap
+          at this console. Defaults remain bit-exact, so the playground
+          paints exactly as before; what changes is what a pasted snippet
+          can reach.
+        </p>
+        <h3>Changed</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-perf">engine</span>
+            <strong>Unpainted channels cost nothing (2.6.1).</strong> The
+            sim keeps an active-channel list and the hot loops sweep only
+            it, so a 12-slug <code>palette()</code> costs what you
+            actually paint &mdash; output bit-identical, and within ~25%
+            of the 3-channel engine with three pigments down. The fade
+            pass joined the skip, and <code>fadePainting(0)</code> /
+            <code>clearPaint()</code> shed fully-faded channels so long
+            sessions pay for the pigments still on the sheet.
+            <code>adaptiveSteps(true)</code> adds a second governor:
+            under sustained load the loop drops to one simStep per frame
+            (water at half speed for a moment) instead of janking, and
+            restores itself &mdash; composable with
+            <code>quality('auto')</code>, which this page already runs.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>Worker mode (2.6.1).</strong>
+            <code>Washes.createWorkerWashes(el, options)</code> mounts
+            the whole engine &mdash; sim, KM render, paper generation
+            &mdash; in a module worker behind an async proxy, so a
+            12-channel sheet can take its ~50&nbsp;ms frames while the
+            page scrolls at full rate. <code>resize()</code> and
+            <code>exportImage()</code> cross the boundary; the landing
+            page's hero boots this way now. This page stays main-thread
+            on purpose: <code>window.Watercolor</code> is still the live
+            synchronous instance the console teaches.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong><code>runFront(x)</code> &mdash; rounded run fronts
+            (2.6.0).</strong> With <code>runs</code> on, a drip's
+            advancing head used to be its starved, narrowest point
+            &mdash; a wedge. At <code>runFront(1)</code> the contact
+            line waits for a bulb to fill behind it and advances as a
+            rounded 3-cell arc; 0 (the default) is byte-exact with
+            before. Try
+            <code>Watercolor.runs(true).runFront(1)</code>, then drop a
+            wet blob high on the sheet.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>The GPU paths go N-channel (2.6.2).</strong>
+            Supersedes v1.0.24's note that the GPU declines at
+            &ne;3&nbsp;channels: <code>gpu: true</code> and
+            <code>webgl(true)</code> now run at any palette length
+            (channels tiled into RGBA plane groups, the render shader
+            regenerated per count), and the GPU sim handle survives
+            <code>palette()</code> swaps and quality/scale rescales.</li>
+          <li><span class="cl-tag cl-fix">fix</span>
+            <strong>2.6 fixes along the way.</strong> A quality/scale
+            switch no longer blanks an N-channel painting until the next
+            stamp; <code>line()</code> lifts the shared pen at its
+            endpoint, so the next stroke no longer inherits a spurious
+            connector; and <code>fadeStats()</code> reads a dissolve's
+            progress for free where polling <code>coverage()</code>
+            scanned the whole grid.</li>
+        </ul>
+
+        <!-- ===== v1.0.24 ===== -->
+        <h2 id="cl-1-0-24">v1.0.24 &mdash; engine 2.6 on tap</h2>
+        <p>
+          Docs-only: no wiring, no behavior changes. This page loads the
+          repository's live engine build (the v1.0.18 arrangement), and
+          that engine is now <strong>2.6.0</strong> &mdash; the last
+          version this changelog recorded was 2.1 (v1.0.22), so this
+          entry writes down what has quietly arrived at the console
+          since. Defaults are bit-exact across the whole arc, which is
+          why the playground paints exactly as before.
+        </p>
+        <h3>Changed</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>The measured pigment library (2.5).</strong>
+            <code>pigmentLibrary()</code> ships all 12 watercolor
+            formulae of Curtis et al. (1997) Figure&nbsp;5 &mdash; real
+            K/S per channel plus density&nbsp;ρ, staining&nbsp;ω,
+            granulation&nbsp;γ. <code>palette(['french-ultramarine',
+            'burnt-umber', 'hansa-yellow'])</code> takes slugs (or
+            display names) directly, and <code>pigmentColor()</code>
+            KM-renders any pigment to a flat hex for host UIs. The
+            library has its own lab:
+            <code>demos/pigment-library.html</code>.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>N simultaneous channels (2.6).</strong> The palette's
+            <em>length</em> is now the channel count &mdash;
+            <code>palette(wc.pigmentLibrary().map(p =&gt; p.slug))</code>
+            paints with all twelve mixing in one wash, and
+            <code>channels()</code> reads the live count. The GPU paths
+            decline at &ne;3 channels and the CPU carries the sim;
+            per-cell cost is linear in the count. The landing page's
+            hero now runs exactly this &mdash; twelve channels, inks
+            premixed from library pigments.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>Also along the way (2.2&ndash;2.6).</strong>
+            <code>createAsync()</code> with time-sliced paper generation
+            (2.2); opaque canvases, <code>{ opaque: true }</code> (2.3);
+            glaze layering &mdash; <code>layering('glaze')</code>, where
+            blue over yellow is not yellow over blue &mdash; plus the
+            lift-off bead gather and droplet beading (2.4);
+            <code>wetDarken()</code> &mdash; wet paper renders darker
+            until it dries (2.6); <code>mask()</code>/<code>unmask()</code>
+            stamps render immediately, and <code>destroy()</code> no
+            longer leaks the instance through the host ResizeObserver
+            (2.6 fixes).</li>
+        </ul>
+
+        <!-- ===== v1.0.23 ===== -->
+        <h2 id="cl-1-0-23">v1.0.23 &mdash; stage above the fold</h2>
+        <p>
+          The painting stage was a full <code>100vh</code> &mdash; an
+          immersive surface, but every visitor had to guess there was
+          documentation below and scroll blind to find it, and the sim
+          was paying for a canvas taller than most people paint on. This
+          release trims the stage to <code>72vh</code>. Nothing about the
+          brush, the panel, or the API changes; the canvas is simply a
+          little shorter.
+        </p>
+        <h3>Changed</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-perf">perf</span>
+            <strong>Stage trimmed to 72vh &mdash; ~28% fewer grid
+            cells.</strong> The lib sizes its simulation grid from the
+            canvas host, and sim cost scales with canvas area, so a
+            shorter stage is cheaper on every frame &mdash; a free win on
+            modest and battery-bound hardware, on top of the resolution
+            governor that was already shifting quality under load.
+            Embedded iframes still fill their full height.</li>
+          <li><span class="cl-tag cl-feature">feature</span>
+            <strong>Documentation peeks above the fold.</strong> With the
+            stage at 72vh, the top of the docs (the section rule and the
+            first heading) is visible at rest, so the page reads as
+            &ldquo;paint <em>and</em> read&rdquo; rather than hiding half
+            of itself below the scroll line.</li>
+          <li><span class="cl-tag cl-fix">fix</span>
+            <strong>Painting chrome now clears over the docs.</strong>
+            The <code>body.docs-visible</code> rules that hide the panel,
+            toggles, perf overlay, and cursor over the documentation were
+            defined but never wired. A scroll listener now flips the
+            class once the stage is mostly scrolled past (half its
+            height), so reading is uninterrupted by the fixed panel &mdash;
+            while the at-rest peek keeps the controls in place for
+            painting.</li>
+        </ul>
 
         <!-- ===== v1.0.22 ===== -->
         <h2 id="cl-1-0-22">v1.0.22 &mdash; the docs speak v2</h2>
@@ -11800,6 +11963,29 @@ const headingObserver = new IntersectionObserver((entries) => {
   threshold: 0,
 });
 headings.forEach((h) => headingObserver.observe(h));
+
+// v1.0.23 — dismiss the painting chrome once the reader scrolls the
+// stage mostly out of view. The stage is now 72vh, so ~28vh of docs
+// peeks above the fold at rest and the fixed panel/toggles/overlays
+// stay put there; but as soon as the canvas is mostly behind you, the
+// documentation should read clean. This flips the `body.docs-visible`
+// class that the CSS near the top of <style> already targets (it hides
+// the controls, toggles, perf overlay, indicators, and cursor). The
+// threshold is half the stage height scrolled — comfortably past the
+// at-rest peek, so painting is never interrupted.
+const _appStage = document.querySelector('.app-section');
+if (_appStage) {
+  let _chromeHidden = false;
+  const syncDocsChrome = () => {
+    const hide = window.scrollY > _appStage.offsetHeight * 0.5;
+    if (hide === _chromeHidden) return;
+    _chromeHidden = hide;
+    document.body.classList.toggle('docs-visible', hide);
+  };
+  window.addEventListener('scroll', syncDocsChrome, { passive: true });
+  window.addEventListener('resize', syncDocsChrome, { passive: true });
+  syncDocsChrome();
+}
 
 // ============================================================
 // v0.52 — Preset save/load

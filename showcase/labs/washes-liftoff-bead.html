@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — lift-off bead</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1100px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #stage{ width:100%; aspect-ratio:1/1; max-width:620px; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
+  #status{ margin-top:10px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  @media (max-width:760px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Lift-off bead</h1>
+    <p class="sub">When the brush leaves the paper, the meniscus snaps and the lift point becomes a gravity well over the whole wet stroke — pigment drifts from everywhere in the puddle toward where the brush left. Paint a loaded stroke, let go, watch it all lean toward the end.</p>
+
+    <div class="grp">
+      <div class="lab">Gather — <code class="api">liftBead(x)</code></div>
+      <input type="range" id="lb" min="0" max="1" step="0.05" value="0.8">
+      <div class="mini" id="lbReadout">liftBead(0.8) — 0 turns it off</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Pigment — <code class="api">stroke(.., { pigment })</code></div>
+      <div class="row">
+        <button class="pill" data-pig="rose">rose</button>
+        <button class="pill" data-pig="yellow">yellow</button>
+        <button class="pill" data-pig="blue">blue</button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Brush load — <code class="api">waterLoad(y)</code></div>
+      <input type="range" id="wl" min="0.2" max="2" step="0.05" value="1.6">
+      <div class="mini" id="wlReadout">waterLoad(1.6) — the gate samples the PAPER: a dry-ish stroke's lift never beads</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Coffee ring — <code class="api">edgeDarkening(b)</code></div>
+      <div class="row">
+        <button class="pill on" id="edge">on</button>
+      </div>
+      <div class="mini">Edge darkening pushes pigment OUT to the rim; the lift-off gather pulls it IN at the lift point, then the rim re-forms. On a quick stroke the two overlap and the toggle is subtle — see the <a href="washes-coffee-ring.html" style="color:var(--accent)">coffee ring lab</a> for edge darkening isolated.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Compare</div>
+      <div class="row">
+        <button class="pill" id="ab">A/B strokes</button>
+        <button class="pill" id="reset">Reset</button>
+      </div>
+      <div class="mini">A/B paints the same stroke twice — left with <code class="api">liftBead(0)</code>, right with the slider's value — and lifts the pen on both.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="stage"></div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../../engine/dist/washes.standalone.js"></script>
+
+<script type="module">
+const host = document.getElementById('stage');
+const wc = window.Washes.create(host, { gpu:false, pointer:false, liftBead:0.8 });
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const status = m => { statusEl.textContent = m; };
+
+let pig = 'blue', drag = false;
+
+wc.paperColor('#fdf3ee');
+wc.waterLoad(1.6);
+wc.paintLoad(0.5);
+
+function locate(e){
+  const r = wc.displayRect();
+  return { nx:(e.clientX - r.x) / r.width, ny:(e.clientY - r.y) / r.height };
+}
+
+host.addEventListener('pointerdown', e => {
+  drag = true;
+  if (host.setPointerCapture) try{ host.setPointerCapture(e.pointerId); }catch(_){}
+  const p = locate(e);
+  wc.stroke(p.nx, p.ny, { pigment:pig, strength:0.75, nradius:0.045 });
+  status("stroke("+p.nx.toFixed(2)+", "+p.ny.toFixed(2)+", { pigment:'"+pig+"' }) — let go to lift the brush");
+});
+host.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const p = locate(e);
+  wc.stroke(p.nx, p.ny, { pigment:pig, strength:0.75, nradius:0.045 });
+});
+const end = ()=>{
+  if (!drag) return;
+  drag = false;
+  wc.penUp();
+  const x = wc.liftBead();
+  status('penUp() → lift-off bead' + (x > 0 ? ' at liftBead('+x.toFixed(2)+')' : ' skipped — liftBead(0)'));
+};
+host.addEventListener('pointerup', end);
+host.addEventListener('pointerleave', end);
+host.addEventListener('pointercancel', end);
+
+document.querySelectorAll('[data-pig]').forEach(b => b.addEventListener('click', ()=>{
+  pig = b.dataset.pig;
+  document.querySelectorAll('[data-pig]').forEach(x=>x.classList.toggle('on', x===b));
+  status('pigment: '+pig);
+}));
+
+$('lb').addEventListener('input', e => {
+  const x = Number(e.target.value);
+  wc.liftBead(x);
+  $('lbReadout').textContent = 'liftBead('+x.toFixed(2)+')' + (x === 0 ? ' — off' : '');
+  status('liftBead('+x.toFixed(2)+')');
+});
+
+$('wl').addEventListener('input', e => {
+  const y = Number(e.target.value);
+  wc.waterLoad(y);
+  $('wlReadout').textContent = 'waterLoad('+y.toFixed(2)+')' + (y < 0.6 ? ' — dry-ish: lifts will no-op' : '');
+  status('waterLoad('+y.toFixed(2)+')');
+});
+
+$('edge').addEventListener('click', ()=>{
+  const on = !wc.edgeDarkening();
+  wc.edgeDarkening(on);
+  $('edge').textContent = on ? 'on' : 'off';
+  $('edge').classList.toggle('on', on);
+  status('edgeDarkening('+on+')');
+});
+
+$('ab').addEventListener('click', ()=>{
+  const x = Number($('lb').value);
+  const strokeAt = (cx) => {
+    for (let t = 0; t <= 1.0001; t += 0.05) wc.stroke(cx, 0.3 + 0.4*t, { pigment:pig, strength:0.75, nradius:0.045 });
+    wc.penUp();
+  };
+  wc.liftBead(0);  strokeAt(0.35);
+  wc.liftBead(x);  strokeAt(0.65);
+  status('A/B: left stroke ended with liftBead(0), right with liftBead('+x.toFixed(2)+') — compare the lower ends');
+});
+
+$('reset').addEventListener('click', ()=>{
+  wc.reset(); wc.paperColor('#fdf3ee'); status('reset');
+});
+
+document.querySelector('[data-pig="blue"]').classList.add('on');
+status('ready — paint a loaded stroke, then let go and watch where the brush left');
+</script>
+</body>
+</html>

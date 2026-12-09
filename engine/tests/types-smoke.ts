@@ -236,6 +236,82 @@ async function loaderExample() {
 }
 loaderExample();
 
+// --- glaze layering (v2.4) ---
+import type { LayeringMode } from '../src/washes';
+const wcGlaze = Washes.create(hostElement, { layering: 'glaze', reactivation: 0.05 });
+const layerMode: LayeringMode = wcGlaze.layering();
+wcGlaze.layering('mixed').layering('glaze').reactivation(0.1);
+const react: number = wcGlaze.reactivation();
+const fixedR: number = wcGlaze.sample(0.5, 0.5).fixed.r;
+const stLayer: LayeringMode = wcGlaze.state().layering;
+const glazePreset: Preset = { version: 1, reactivation: 0.08 };
+wcGlaze.applyPreset(glazePreset);
+wcGlaze.palette([
+  { color: '#e8457a', liftability: 0.02 },
+  { color: '#f5c518', liftability: null },
+  { color: '#2f7fd1' },
+]);
+// pigment library (v2.5)
+import type { LibraryPigment } from '../src/washes';
+wcGlaze.palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']);
+wcGlaze.palette(['burnt-umber', { color: '#336699' }, 'hansa-yellow']);
+const lib: LibraryPigment[] = wcGlaze.pigmentLibrary();
+const libSlug: string = lib[0].slug;
+const libOmega: number = lib[0].staining;
+const palSlug: string | null = wcGlaze.palette()[0].slug;
+const swatch: string = wcGlaze.pigmentColor('burnt-umber', { thickness: 1.2, background: '#ffffff' });
+const swatchDefault: string = wcGlaze.pigmentColor({ color: '#336699' });
+void libSlug; void libOmega; void palSlug; void swatch; void swatchDefault;
+// N channels (v2.6)
+wcGlaze.palette(['quinacridone-rose', 'hansa-yellow', 'cerulean-blue', 'burnt-umber', 'phthalo-green']);
+const chCount: number = wcGlaze.channels();
+const chTotals: number[] = wcGlaze.sample(0.5, 0.5).channels;
+const anyIdx: import('../src/washes').PigmentIndex = 7;
+const nSnap = wcGlaze.saveState();
+if (nSnap.format === 'washes-state@3') {
+  const nCh: number = nSnap.channels;
+  const nPal = nSnap.palette;
+  void nCh; void nPal;
+}
+wcGlaze.loadState(nSnap);
+void chCount; void chTotals; void anyIdx;
+const fixedMass: number = wcGlaze.perfMetrics().pigmentFixed;
+const glazeSnap = wcGlaze.saveState();
+if (glazeSnap.format === 'washes-state@2') {
+  const top: Float32Array = glazeSnap.fixedTop; // narrowed to the glaze shape
+  void top;
+}
+wcGlaze.loadState(glazeSnap);
+void layerMode; void react; void fixedR; void stLayer; void fixedMass;
+// @ts-expect-error — not a layering mode
+wcGlaze.layering('wet-on-dry');
+// runs (v2.4)
+const wcRuns = Washes.create(hostElement, { runs: true });
+wcRuns.edgeMode('closed-gravity').gravityDirection('down').gravityStrength(0.02).runs(false);
+const runsOn: boolean = wcRuns.runs() && wcRuns.state().runs;
+void runsOn;
+// liftBead (v2.5)
+const wcLiftBead = Washes.create(hostElement, { liftBead: 0.8 });
+wcLiftBead.liftBead(1).penUp();
+const lbStrength: number = wcLiftBead.liftBead() + wcLiftBead.state().liftBead;
+void lbStrength;
+// @ts-expect-error — liftBead takes a number, not a boolean
+wcLiftBead.liftBead(true);
+// beading (v2.5)
+const wcBeading = Washes.create(hostElement, { beading: 1 });
+wcBeading.beading(0.5).paint(0.5, 0.5, 0.1, 'blue', 0.8);
+const bdStrength: number = wcBeading.beading() + wcBeading.state().beading;
+void bdStrength;
+// @ts-expect-error — beading takes a number, not a boolean
+wcBeading.beading(true);
+// beadingLead (v2.5)
+const wcBeadLead = Washes.create(hostElement, { beading: 1, beadingLead: 2 });
+wcBeadLead.beadingLead(0.8);
+const blLead: number = wcBeadLead.beadingLead() + wcBeadLead.state().beadingLead;
+void blLead;
+// @ts-expect-error — beadingLead takes a number, not a string
+wcBeadLead.beadingLead('fast');
+
 // --- Window global also typed ---
 if (typeof window !== 'undefined') {
   const wc3 = window.Washes.create(hostElement);

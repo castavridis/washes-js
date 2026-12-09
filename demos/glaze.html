@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — glazing over dried paint</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1320px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  .pill:disabled{ opacity:.5; cursor:default; }
+  a.pill{ text-decoration:none; display:inline-block; }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  #main{ flex:1; min-width:0; }
+  #pair{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .col h2{ font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); margin:0 0 6px; font-weight:normal; }
+  .col h2 b{ color:var(--accent); font-weight:normal; }
+  .stage{ width:100%; aspect-ratio:1/1; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
+  .readout{ margin-top:6px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:36px; word-break:break-word; white-space:pre-wrap; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #main{ order:-1; } /* the two sheets first on a phone; controls scroll below */ }
+  @media (max-width:560px){ #pair{ grid-template-columns:1fr; } }
+  /* coarse pointers: everything tappable grows to a comfortable target */
+  @media (pointer:coarse){
+    button.pill,.pill{ padding:11px 15px; font-size:14px; }
+    input[type=range]{ min-height:32px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Glazing — <code class="api">layering</code></h1>
+    <p class="sub">The same strokes, on two sheets. Left keeps every pigment in one deposit — dried paint re-dissolves under a new wash, clips at 1.0, and mixes. Right is <code class="api">create({ layering: 'glaze' })</code>: paint that has dried stays put, glazes build up, and they render as layers. Every control is labelled with the call it makes.</p>
+
+    <div class="grp">
+      <div class="lab">Brush — mirrored to both · <code class="api">stroke(nx, ny, { pigment })</code></div>
+      <div class="row">
+        <button class="pill" data-pig="rose">rose</button>
+        <button class="pill" data-pig="yellow">yellow</button>
+        <button class="pill" data-pig="blue">blue</button>
+        <button class="pill" data-pig="water">water</button>
+      </div>
+      <div class="mini">Paint, let it dry, paint across it. <code class="api">water</code> scrubs: on the glaze sheet each pass lifts a little of the dried paint and carries it off, so pass after pass takes it down to a faint trace (staining pigments more slowly).</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Re-wetting — <code class="api">reactivation(x)</code> · glaze sheet</div>
+      <input type="range" id="react" min="0" max="0.5" step="0.01" value="0.05">
+      <div class="mini" id="reactReadout">reactivation(0.05)</div>
+      <div class="mini">The share of a dried top layer that re-dissolves <em>once</em> when a new wash wets it (× liftability — 1/staining unless a pigment sets <code class="api">liftability</code>). Hansa Yellow (staining 1.0) gives up 5% at the default; Rose and Cerulean about 1%.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Scrubbing — <code class="api">scrub(x)</code> · glaze sheet</div>
+      <input type="range" id="scrub" min="0" max="1" step="0.01" value="0.3">
+      <div class="mini" id="scrubReadout">scrub(0.30)</div>
+      <div class="mini">How hard the loaded brush works dried glazes back into a wet wash. Pressing harder or repeating passes pulls more of the underlayer up and muddies the glaze; what comes loose stays in the wash (only the <code class="api">water</code> brush carries paint away). 0 keeps glazes perfectly clean.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Wet staining — <code class="api">wetStain(x)</code> · glaze sheet</div>
+      <input type="range" id="stain" min="0" max="1" step="0.01" value="0.25">
+      <div class="mini" id="stainReadout">wetStain(0.25)</div>
+      <div class="mini">While the paper is wet, deposited pigment lodges one-way in the fibres — staining pigments fast, liftable ones slowly — so running water leaves a stain trail behind it instead of sweeping the paper clean. Rub it out with the brush, or set 0 for free-flowing paint.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Drying — <code class="api">evaporation(mult) · dry()</code></div>
+      <input type="range" id="evap" min="1" max="30" step="0.5" value="12">
+      <div class="mini" id="evapReadout">evaporation(12)</div>
+      <div class="row" style="margin-top:8px;">
+        <button class="pill" id="dryNow">dry()</button>
+        <button class="pill" id="clear">clearPaint()</button>
+      </div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Auto demo</div>
+      <div class="row">
+        <button class="pill" id="auto">Three yellow glazes + blue</button>
+      </div>
+      <div class="mini">Paints a yellow band and lets it dry naturally (<code class="api">run('until-dry')</code>), three times, then a blue stroke across. Under each sheet: the yellow at the band's middle and at its rim after every glaze, read back with <code class="api">sample(nx, ny)</code>.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Variations</div>
+      <div class="row">
+        <a class="pill" href="glaze-gravity.html">Hang the sheets — gravity down →</a>
+        <a class="pill" href="glaze-outward.html">Pull outward →</a>
+        <a class="pill" href="pigment-library.html">The pigment library →</a>
+        <a class="pill" href="playground-v2.html">The v2 playground →</a>
+      </div>
+      <div class="mini">The same pair, tilted upright (<code class="api">gravityDirection('down')</code>) or pulled outward from the centre (<code class="api">gravityDirection('radial')</code>), with <code class="api">runs: true</code>. Fresh paint runs; on the glaze sheet, paint that has dried stays where it dried.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">The glaze sheet's painting — <code class="api">saveState()</code></div>
+      <div class="row">
+        <button class="pill" id="snap">Snapshot</button>
+        <button class="pill" id="restore">Restore</button>
+      </div>
+      <div class="mini">Glaze paintings save as <code class="api">"washes-state@2"</code> — the dried layers ride along as two more planes.</div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="pair">
+      <div class="col">
+        <h2>layering: <b>'mixed'</b> (default)</h2>
+        <div class="stage" id="stageMixed"></div>
+        <div class="readout" id="readMixed"></div>
+      </div>
+      <div class="col">
+        <h2>layering: <b>'glaze'</b></h2>
+        <div class="stage" id="stageGlaze"></div>
+        <div class="readout" id="readGlaze"></div>
+      </div>
+    </div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="./mobile-paint.js"></script>
+
+<script src="glaze-demo.js"></script>
+</body>
+</html>

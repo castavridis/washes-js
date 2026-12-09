@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — pocket lab</title>
+<style>
+  :root{ --bg:#0e1013; --panel:rgba(18,21,26,0.92); --ink:#e7e3da; --dim:#8b8f98;
+    --line:#262b32; --accent:#c98a5e; --chip:rgba(29,32,39,0.92); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial;
+    overflow:hidden; overscroll-behavior:none; }
+
+  /* the sheet IS the screen; the chrome floats over it */
+  #stage{ position:fixed; inset:0; background:#fdf3ee; touch-action:none; }
+
+  .bar{ position:fixed; left:0; right:0; display:flex; gap:8px; align-items:center;
+    padding:10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
+    pointer-events:none; }
+  .bar > *{ pointer-events:auto; }
+
+  #top{ top:env(safe-area-inset-top, 0px); }
+  #brand{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:7px 12px; backdrop-filter:blur(6px); }
+  #brand h1{ font-size:13px; margin:0; }
+  code.api{ color:var(--accent); font:11px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  .spacer{ flex:1; pointer-events:none; }
+
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:11px; padding:10px 13px; font-size:13px; cursor:pointer;
+    backdrop-filter:blur(6px); }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+
+  /* the gyro pill carries a bubble level: the dot drifts with the tilt */
+  #gyro{ display:flex; align-items:center; gap:8px; }
+  #level{ position:relative; width:20px; height:20px; border-radius:50%;
+    border:1px solid var(--line); background:rgba(255,255,255,0.05); }
+  #bubble{ position:absolute; left:50%; top:50%; width:7px; height:7px; margin:-3.5px;
+    border-radius:50%; background:var(--dim); transition:transform .08s linear; }
+  #gyro.on #bubble{ background:var(--accent); }
+
+  /* pressure meter — fills as the stroke presses harder */
+  #press{ width:52px; height:8px; border-radius:4px; background:rgba(255,255,255,0.08);
+    border:1px solid var(--line); overflow:hidden; }
+  #press i{ display:block; height:100%; width:0%; background:var(--accent); opacity:.85;
+    transition:width .06s linear; }
+
+  #bottom{ bottom:calc(env(safe-area-inset-bottom, 0px)); flex-direction:column;
+    align-items:stretch; gap:7px; }
+  #swatches{ display:flex; gap:8px; overflow-x:auto; padding:4px 2px;
+    -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  #swatches::-webkit-scrollbar{ display:none; }
+  .sw{ flex:0 0 auto; width:44px; height:44px; border-radius:12px; border:1px solid var(--line);
+    padding:0; cursor:pointer; }
+  .sw.on{ outline:2px solid var(--ink); outline-offset:2px; }
+  .sw.water{ background:linear-gradient(135deg,#dfe9f2,#b9cdd8); color:#223;
+    font:10px ui-monospace,Menlo,Consolas,monospace; }
+
+  #row2{ display:flex; gap:8px; align-items:center; }
+  .size{ flex:0 0 auto; width:38px; height:38px; border-radius:50%; border:1px solid var(--line);
+    background:var(--chip); color:var(--ink); cursor:pointer; display:flex;
+    align-items:center; justify-content:center; padding:0; }
+  .size i{ display:block; border-radius:50%; background:var(--ink); }
+  .size.on{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+
+  #status{ background:var(--chip); border:1px solid var(--line); border-radius:11px;
+    padding:8px 12px; backdrop-filter:blur(6px);
+    font:11px/1.45 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div class="bar" id="top">
+  <div id="brand"><h1>Washes <code class="api">pocket lab</code></h1></div>
+  <div class="spacer"></div>
+  <div id="press" title="stroke pressure"><i></i></div>
+  <button class="pill" id="gyro"><span id="level"><span id="bubble"></span></span>&nbsp;gyro</button>
+</div>
+
+<div class="bar" id="bottom">
+  <div id="swatches"></div>
+  <div id="row2">
+    <button class="size" data-r="0.02"><i style="width:8px;height:8px"></i></button>
+    <button class="size on" data-r="0.035"><i style="width:14px;height:14px"></i></button>
+    <button class="size" data-r="0.06"><i style="width:22px;height:22px"></i></button>
+    <button class="pill" id="dry">dry()</button>
+    <button class="pill" id="clear">clearPaint()</button>
+    <div class="spacer"></div>
+  </div>
+  <div id="status">booting…</div>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="./mobile-paint.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const status = (m) => { $('status').textContent = m; };
+
+  // The phone-first lab: the whole screen is one sheet. qualityHint starts
+  // coarse-pointer devices at SCALE 2.5; canvasScale 1 keeps nradius meaning
+  // the real fraction of the screen on a narrow host.
+  const wc = window.Washes.create($('stage'), {
+    seed: 7, pointer: false, gpu: false, canvasScale: 1, qualityHint: 'auto-mobile',
+  });
+  try { wc.autoPerf(true); } catch (e) {}
+  wc.dry(); // a fresh sheet starts damp
+  window.__pocket = wc; // smoke-test / console hook
+
+  // all 12 Curtis library pigments as simultaneous channels (v2.6: the
+  // palette's length IS the channel count) — tap a cake, paint that channel
+  const lib = wc.pigmentLibrary();
+  wc.palette(lib.map((p) => p.slug));
+  status('palette(pigmentLibrary() × ' + lib.length + ") — channels() → " + wc.channels());
+
+  let cur = 0; // channel index ('water' for the water brush)
+  const swatches = $('swatches');
+  lib.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'sw' + (i === 0 ? ' on' : '');
+    b.style.background = wc.pigmentColor(p.slug);
+    b.title = p.name;
+    b.addEventListener('click', () => {
+      cur = i;
+      [...swatches.children].forEach((el) => el.classList.toggle('on', el === b));
+      status("stroke({ pigment: " + i + " })  // '" + p.slug + "'");
+    });
+    swatches.appendChild(b);
+  });
+  const wb = document.createElement('button');
+  wb.className = 'sw water';
+  wb.textContent = 'water';
+  wb.addEventListener('click', () => {
+    cur = 'water';
+    [...swatches.children].forEach((el) => el.classList.toggle('on', el === wb));
+    status("stroke({ pigment: 'water' })  // clean water — re-wets and lifts");
+  });
+  swatches.appendChild(wb);
+
+  // ---- brush sizes + housekeeping ----
+  wc.brushSize(0.035);
+  document.querySelectorAll('.size').forEach((b) =>
+    b.addEventListener('click', () => {
+      document.querySelectorAll('.size').forEach((e2) => e2.classList.toggle('on', e2 === b));
+      wc.brushSize(+b.dataset.r);
+      status('brushSize(' + b.dataset.r + ')');
+    }));
+  $('dry').addEventListener('click', () => { wc.dry(); status('dry()'); });
+  $('clear').addEventListener('click', () => { wc.clearPaint(); status('clearPaint()'); });
+
+  // ---- strokes: pressure-sensitive, palm-filtered (mobile-paint.js) ----
+  const meter = $('press').firstElementChild;
+  const dab = (p) => {
+    const m = WashesMobile.pressMod(p.press);
+    meter.style.width = Math.round(p.press * 100) + '%';
+    wc.stroke(p.nx, p.ny, { pigment: cur, strength: 0.6 * m.strength, nradius: wc.brushSize() * m.radius });
+  };
+  WashesMobile.paintPointer($('stage'), {
+    down(p) {
+      wc.penUp();
+      dab(p);
+      status('stroke(' + p.nx.toFixed(2) + ', ' + p.ny.toFixed(2) + ', { pigment: ' +
+        (cur === 'water' ? "'water'" : cur) + ' })  // press ' + p.press.toFixed(2));
+    },
+    move(p) { dab(p); },
+    up() { wc.penUp(); meter.style.width = '0%'; },
+  });
+
+  // ---- gyro gravity: tilt the phone, the washes run downhill ----
+  // runs(true) rides along so free water visibly streams and drips.
+  const bubble = $('bubble');
+  let tilt = null, echoAt = 0;
+  $('gyro').addEventListener('click', () => {
+    if (tilt) {
+      tilt.stop(); tilt = null;
+      $('gyro').classList.remove('on');
+      bubble.style.transform = '';
+      wc.runs(false).gravityStrength(0).edgeMode('closed');
+      status("gyro off — runs(false).gravityStrength(0)");
+      return;
+    }
+    const t = WashesMobile.tiltGravity((g) => {
+      bubble.style.transform = 'translate(' + (g.x * 6).toFixed(1) + 'px,' + (g.y * 6).toFixed(1) + 'px)';
+      const s = 0.025 * g.mag;
+      if (g.mag < 0.04) {
+        wc.gravityStrength(0);
+      } else {
+        wc.edgeMode('closed-gravity')
+          .gravityDirection({ x: g.x / g.mag, y: g.y / g.mag })
+          .gravityStrength(s);
+      }
+      const now = performance.now();
+      if (now - echoAt > 500) {
+        echoAt = now;
+        status(g.mag < 0.04 ? 'gyro: flat — gravityStrength(0)'
+          : 'gyro → gravityDirection({x:' + (g.x / g.mag).toFixed(2) + ', y:' + (g.y / g.mag).toFixed(2) +
+            '}).gravityStrength(' + s.toFixed(3) + ')');
+      }
+    });
+    if (!t.supported()) { status('// no gyroscope here — DeviceOrientationEvent unavailable'); return; }
+    t.start().then((ok) => {
+      if (!ok) { status('// gyroscope permission declined'); return; }
+      tilt = t;
+      $('gyro').classList.add('on');
+      wc.runs(true);
+      status('gyro on — runs(true); tilt the phone and wet paint streams downhill');
+    });
+  });
+})();
+</script>
+</body>
+</html>

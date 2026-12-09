@@ -2,7 +2,7 @@
 
 All notable changes to **washes** are documented here. Dates are ISO 8601.
 
-## [2.4.0] — 2026-07-15
+## [Unreleased]
 
 **`stirLine()` — velocity along a segment.** Velocity injection was
 per-region only (`stir()` one dab at a time); a stroke or a marbling comb
@@ -25,6 +25,837 @@ interpolation in the engine.
 ### Notes
 - Strong sweeps (high `|vx,vy|`) still want `advectionMode('semilag')` to
   avoid the cardinal-cross artifact, exactly as with `stir()`.
+
+## [2.6.2] — 2026-12-08
+
+**The GPU sim goes N-channel — any palette length runs on the GPU**
+(docs/GPU_N_CHANNELS_PLAN.md). `initGpuSim(gl, GW, GH, CH?)` builds a
+handle for the palette's channel count: channels live in P = ceil(CH/4)
+RGBA *plane groups* (channel k at plane k >> 2, component k & 3), the
+mask moves out of deposit.a into its own texture and the glaze re-wet
+arm out of fixedTop.a the same way, and the fused MRT passes split into
+per-group passes that replay the identical per-cell math (the CH = 3
+pipeline was held bit-identical through the restructuring against a
+captured fixture before the channel count was allowed to vary). Settle's
+cross-channel sums bind every plane group; left-to-right lane order
+keeps the zero padding at exactly +0.0. The WebGL render shader is now
+generated per channel count (`uPigK[CH]`/`uPigS[CH]`, one sampler pair
+per plane group) and rebuilds itself when `palette()` changes CH, so
+`webgl(true)` works at any palette length. `gpu: true` now creates its
+handle **on the render context** and composites the sim textures
+straight into the render pass — fixing the 1.0.1 "flat fill" incident
+(the old own-context handle could never feed the renderer) — and the
+handle survives `palette()` and quality/scale rescales by being rebuilt
+at the new geometry (externally attached handles fall back to the CPU
+sim with a warning; `gpuSim(handle)` refuses a handle whose `channels`
+or grid don't match). The GPU brush pass now doses exactly like the CPU
+core (deposit `strength·f2` into suspension only, proportional water
+lift with the 0.001 floor, strength-free 0.22·f2 lift blot, additive
+wet with the 1.0 cap) and a frame's stamp queue flushes in 32-stamp
+chunks instead of silently dropping the 33rd. The handle's state
+contract is now the group shape (`pigment`/`deposit`/bands as arrays of
+plane buffers, mask and arm their own planes); 3-channel handles still
+accept the legacy interleaved shape. Covered by
+`tests/browser/nch-gpu.spec.mjs` — CH = 5 and CH = 12 paint one dab
+cluster per channel on CPU and `gpu: true` instances and match
+per-channel mass within 10% (measured ≤ 1.2%) and centroids within
+0.02, plus a CH = 5 GPU glaze retention scenario — and the updated
+`tests/glaze-gpu-parity.test.mjs` anchors / `tests/gpu-sync.test.cjs`
+whole-core guard.
+
+### Demos & pages
+
+The 2.6 arc also grew the repo's demo pages (engine-adjacent, outside the
+npm package):
+
+- **Paintbench physics** (`demos/paintbench.html`): the bench becomes a
+  rapier scene — a knockable water glass whose real spill wets the sheet,
+  bristle squash→splay feedback, cakes that hold an inch of pigment and
+  hollow out with use, and ⚪ Ball mode — the easel on a ball joint, the
+  board as its own bubble level.
+- **Mobile painting** (`demos/mobile.html`, `demos/mobile-paint.js`):
+  palm rejection, pointer pressure, gyro tilt, and an auto-lite preset
+  ladder for phones.
+- **The peony suite**: `demos/peony-bloom.html` (a procedural peony and
+  ranunculus unfurl in a lit 3D world), `demos/peony-washes.html` (the 3D
+  rig drives per-petal watercolor strokes — Washes as the renderer), and
+  `demos/peony-anim.html` (a 12 fps painted animation, one fresh painting
+  per frame, with paint-from-my-view and record-a-performance).
+- **The cube mirror** (`demos/cube-washes.html`): a live continuous
+  watercolor of a 6-color lit cube over a sharp horizon — 8 channels,
+  ~5 paintings/sec, six style presets (drippy included), wet-physics
+  toggles.
+- The landing page's demo cards link the four new pages, and the
+  playground's in-page changelog advances to v1.0.25.
+
+## [2.6.1] — 2026-12-08
+
+**Worker mode — the whole engine off the main thread.** `washes/worker-host`
+exports `createWorkerWashes(targetEl, options)`: it mounts a canvas exactly
+like `create()`, transfers it to a module worker
+(`transferControlToOffscreen()`), and runs a COMPLETE engine instance there
+— sim, verbs, KM render, paper generation. No pixel data ever crosses the
+thread boundary (the compositor picks frames up from the worker's
+rendering), so a 12-channel painting can take its ~50ms frames without the
+page dropping one: scrolling and typing stay at full rate however hard the
+sheet works. The returned proxy is async, stated honestly: `call('verb',
+…)` resolves the return value (chainable verbs resolve the proxy, so
+`await wc.call('dry')` works; synchronous chaining can't), `grid('paint',
+…)` reaches the cell-space surface, bare `wc.paint(…)` posts
+fire-and-forget in order, `wc.channels$()` awaits, `on(name, cb)` crosses
+engine events back. Pointer input forwards as `stroke()`/`penUp()` (off
+with `pointer: false`); `exportImage` and the DOM overlays (wetness
+heatmap, cursor preview) don't exist worker-side. Engine hook:
+`create({ displayCanvas })` renders into a provided (Offscreen)Canvas
+instead of making one. The worker half is `washes/worker-client`, which
+runs identically under node worker_threads — covered headlessly by
+`tests/worker-host.test.mjs` (`npm run test:worker-host`: boot, RPC
+contract, the worker's own loop advancing the sim, events, pointer
+forwarding, teardown) and in a real browser by
+`tests/browser/worker-mode.spec.mjs` (module worker + OffscreenCanvas:
+painted pixels reach the screen, a real pointer drag strokes through the
+proxy). The sim-only `washes/worker-backend` (SimBackend protocol) remains
+for batch pipelines. Also fixed here: the sim worker's `upload` now
+re-scans channel activity, matching the host's loadState policy.
+
+**`adaptiveSteps(x)` — drop to one simStep per frame under load.** The
+loop classically runs two simSteps per rAF; on a machine (or a channel
+count) that can't carry that, the page janks. With the governor on
+(`adaptiveSteps(true)`, or the `create()` option), sustained over-budget
+frame intervals (>~26ms) halve the step count and sustained cheap busy
+time (<~11ms) restores it — water moves at half speed for a moment instead
+of the frame stuttering. Unlike `autoPerf` nothing is reallocated or
+rescaled (no rebuild hitch, the painting is untouched), so the two
+governors compose; CPU sim backend only. `stepsPerFrame()` reads the
+current count; `on('simsteps')` reports shifts. Default off. Covered by
+`tests/adaptive-steps.test.mjs` (`npm run test:adaptive`), which drives
+the render loop by hand on a settable clock.
+
+**Perf: channel-activity skip — unpainted channels cost nothing.** A
+12-channel palette used to pay 12-channel prices in every per-cell pass
+even when the painting only ever touched three pigments: each of the ~45
+generic channel loops (advection, transfer, evaporation, settle, runs,
+beading, stamps, drains) swept every plane, zeros included, and the
+N-channel KM render mixed all CH entries per pixel. The sim core now keeps
+an active-channel list — a channel joins it when a stamp or a state load
+can deposit into it, and `refreshBindings`/`loadState` re-scan the planes —
+and the hot loops iterate only that list. Skipping an all-zero plane is a
+no-op by IEEE float identity (sums gain exactly +0.0, writes re-write 0),
+so the output is BIT-IDENTICAL, not merely close; at CH === 3 every channel
+stays pinned active (the classic surface has legacy direct-plane writers
+and nothing to gain). The N-channel render also hoists the pigments' K/S
+into flat arrays per render (`PIGMENTS[k].K[c]` chased two objects per term
+in the hottest call) and skips channels absent from the cell's film. At the
+landing hero's scale (550×310 grid, 12-channel palette, 3 painted), a
+simStep drops ~43 → ~24 ms and a full render ~33 → ~10 ms — within ~25% of
+the 3-channel engine. Core API: `markChannelActive(k)`,
+`recomputeChannelActivity()`, `channelActivity()`; test valve
+`forceAllChannels` (bindings / `create()` option) pins every channel active
+the way `forceGenericCh` pins the generic branches. Covered by
+`tests/channel-activity.test.mjs` (`npm run test:activity`): a sparse
+12-channel scenario — 200 scripted simSteps with runs, beading, gravity,
+glaze and a mid-run settle, plus a host-level verb scenario — proves every
+field and every rendered pixel bit-identical with the skip on and off.
+
+**Perf: the fade pass joins the skip, and fade-off / clearPaint() shed
+dead channels.** Two gaps in the activity story. First, `fadeStep` — the
+critically-damped spring over `d[]` plus the exponential over the glaze
+bands, the heaviest recurring full-grid pass in any dissolve loop — still
+walked all CH channels per cell; it now iterates the active list like
+every other generic loop (an inactive channel's planes are zero with the
+spring at rest, so the skip is bit-identical), and `coverage()` does the
+same (each skipped term adds exactly +0.0 in the same order, so the counts
+can't move). Second, the activity flags only ever GREW during a run: a
+regenerating host that paints, dissolves and repaints — the landing hero's
+grow→dissolve→regrow cycle, which swaps premix palettes by local hour —
+converged on every-channel-active over a long session even though the
+spring snaps fully-faded cells back to exact zeros. `fadePainting(off)`
+and `clearPaint()` are now shed points: each re-censuses the planes
+(`recomputeChannelActivity`), so channels whose paint has fully faded or
+been cleared leave the list and stop costing sim + render, until a new
+stamp re-marks them. The hero already calls `fadePainting(0)` at the end
+of every dissolve, so it gets the shed for free: a long session now pays
+for the pigments still on the sheet, not the union of everything ever
+painted. Extends `tests/channel-activity.test.mjs`: an rAF-driven fade
+scenario (spring + glaze branches) proves bit-identity with the skip on
+and off, and an injected-probe scenario proves the shed (paint two
+channels → fade to zero → `fadePainting(0)` lists none; a fresh stamp
+re-marks; `clearPaint()` sheds everything).
+
+**Perf: the fade tick renders only what faded, and `fadeStats()` makes
+dissolve polling free.** The idle-sheet fade tick used to invalidate the
+whole canvas and force a full render every ~6 frames (`setActiveRectFull()`
++ `render(true)`), even when the pass changed a corner — or nothing.
+`fadeStep` is now one cell-major pass (same per-cell math in the same cell
+visit order, so every value is bit-identical) that records the bounding box
+of the cells it actually wrote; the loop marks just that box render-dirty
+(the `_markRenderDirty` machinery from `dry()`) and skips the render
+entirely when nothing faded. A sheet that has fully dissolved now costs the
+tick nothing at all — and a mid-fade wet stroke no longer leaves stale
+faded pixels outside the active rect, since the box rides the normal frame
+render too. While it's at it, the pass counts the cells whose post-fade
+deposit (+ glaze band) mass still exceeds `coverage()`'s default threshold:
+`fadeStats()` returns `{ coverage, changed }` — the same number a
+`coverage()` call right after the tick would compute, for free — or `null`
+until the first pass of a fade session (suspended pigment isn't counted;
+fade never reads it). Dissolve loops that polled `coverage()`'s full-grid
+scan every few frames (the landing hero) now poll the byproduct. New
+`tests/fade-stats.test.mjs` (`npm run test:fadestats`): stats equal
+`coverage()` exactly on a settled scene, `changed` falls once the spring
+snaps everything to zero, at-rest ticks push no frames, fresh paint
+re-arms.
+
+**Worker mode: `resize()` and `exportImage()` cross the boundary, and
+`remeasure({ size })` sizes the unmeasurable.** The worker can't observe
+the page's DOM, so host-size changes never reached it, and `exportImage`
+needed `toDataURL`, which an OffscreenCanvas lacks. `wc.resize(width,
+height)` now forwards the host's new CSS size (art-preserving remeasure;
+resolves the new grid dims) and `wc.exportImage(opts)` resolves a Blob
+rendered worker-side via `convertToBlob` (node workers reject cleanly
+naming the need). Underneath, `remeasure({ size: { width, height } })` is
+new engine surface: `createHeadless` pins `options.size` at create — the
+instance window prefers the pin over the host rect, so no plain remeasure
+could ever resize a headless instance — and the option updates the pin
+before the preserving rebuild. `tests/worker-host.test.mjs` covers both
+RPCs.
+
+**The landing hero runs its engine in the worker.** `index.html` now boots
+`createWorkerWashes` first — sim, KM render and paper generation leave the
+main thread, frames reach the screen through the transferred
+OffscreenCanvas — and falls back to the classic main-thread `createAsync`
+where module workers or `transferControlToOffscreen` are missing (the host
+carries `data-engine-mode="worker" | "main"`). The port removes every
+synchronous read from the hot paths: the painter runs on the page's own
+rAF clock instead of `onFrame`, the opening flourish is a page-side
+arc-length stroke driver instead of the in-thread timeline sidecar, the
+slug → channel map and brush radius are page-tracked, the dissolve phase
+polls `fadeStats()` (null = keep dissolving) instead of scanning
+`coverage()`, saves use the export RPC, and the ResizeObserver forwards
+through `wc.resize()`. New `tests/browser/landing-hero.spec.mjs` proves it
+in a real browser: worker boot + painted pixels, the main-thread fallback,
+a drag + worker-rendered PNG download, and a quality switch that keeps the
+painting. The boot ladder has a third rung: under `file://` (a
+double-clicked index.html) BOTH dynamic `import()`s are CORS-blocked —
+the worker host AND the ESM fallback — which killed the hero outright,
+so that path now injects the classic standalone `<script>` (exempt from
+CORS) and boots main-thread off its global; covered by a `file://` spec.
+
+**Fixed: a quality/scale rescale blanked an N-channel painting until the
+next stamp.** The rescale rebuild re-censuses channel activity inside
+`refreshBindings` while the freshly reallocated planes are still all
+zeros, then resamples the saved painting back in by direct plane writes
+that no choke point sees. At CH > 3 that left every channel inactive, so
+the render right after a `quality()`/`scale()` switch drew blank paper
+and the painting only reappeared channel by channel as new stamps
+re-marked them (on the landing hero: switch quality → canvas clears →
+draw anywhere → the old painting pops back at the new resolution). The
+rebuild now re-censuses after the restore. Present since the 2.6.1
+activity skip; reproduced on the unfixed engine and covered by a new
+rescale-survival check in `tests/channel-activity.test.mjs`.
+
+**Fixed: `line()` left the shared pen down at its endpoint.** The verb
+pen-upped only at its start, so after a `line()` the stroke chain sat at
+(x1, y1) — and the next `strokeTo` from ANY driver interpolated a
+spurious connecting stroke from there to its own position. On the
+landing hero: drawing while the opening flourish's timeline was mid-
+stroke stitched lines between the visitor's brush and the signature.
+`line()` (grid and v2 surfaces) now lifts the pen when it returns — an
+atomic down-stroke-up, as documented. As old as the verb itself; covered
+by a pen-atomicity check in `tests/api-v2-additive.test.mjs`. No golden
+or in-repo caller chained a stroke off a `line()`.
+
+## [2.6.0] — 2026-12-05
+
+**Fixed: destroy() no longer leaks the whole instance.** Every `create()`
+started a ResizeObserver on the host element (the host-size safety watch),
+but it lived in a local const that escaped nowhere — `destroy()` had no
+handle and never disconnected it. Because the observer keeps observing the
+host (which outlives the instance) and its callback closure retains the
+whole createInstance scope — every N-sized Float32Array grid, the WebGL2
+context, the GPU sim handle — nothing the instance owned became collectable
+after `destroy()`. Each create/destroy cycle (SPA nav, hot-reload,
+remounting hero) leaked a full instance. The observer is now held at
+instance scope and disconnected in `destroy()`, which also frees GPU
+resources it previously omitted: `gpuSimHandle.destroy()` and
+`WEBGL_lose_context` on the render-path context (browsers cap live WebGL
+contexts at ~16, so leaking one per cycle eventually throws on creation).
+Re-applies the unmerged 2.3.1 fix to the 2.6 engine. Covered by
+`tests/destroy-leak.test.mjs` (`npm run test:destroy-leak`), which installs
+a tracking ResizeObserver and asserts every `observe()` is matched by a
+`disconnect()` across repeated create/destroy cycles; it fails against the
+pre-fix engine.
+
+**Fixed: mask stamps render immediately.** `mask()`/`unmask()` (all entry
+points through `maskRectDisplay`/`unmaskRectDisplay`) set mask cells but
+never marked them render-dirty or woke the render loop, so the amber tint
+only appeared on the next unrelated repaint. Both now mark the touched
+region dirty and wake the canvas; rendered values are unchanged (goldens
+bit-exact).
+
+**`runFront(x)` — rounded run fronts.** With `runs` on, the advancing front
+of a drip read as a growing wedge: a head streams `RUN_BEAD_SPEED` (95%) of
+its free water into ONE cell a pass — nearly twice what the channel behind
+feeds it (`RUN_STREAM`, 50%) — so the tip is permanently starved, the
+driest, narrowest point of the run, a one-cell apex widening behind. A real
+running bead is the opposite: the contact line advances slower than the
+body feeds it, and water mounds into a bulb at the front. `runFront(x)`
+(0..1, default 0 = byte-exact v2.4 runs, pinned by the equivalence
+goldens) shapes the DRY-PAPER contact line three ways, each scaled
+continuously by x: the head's tip speed slows toward `RUN_FRONT_TIP`, the
+head pins until it holds `RUN_FRONT_GATE` of free water (the stream fills
+a bulb behind the waiting contact line before it advances), and its push
+lands as a cap — the picked receiver plus its two flanking octants at
+`RUN_FRONT_SIDE` each — so the front is a rounded 3-cell arc, not a point.
+Wet-into-wet flow (channels, beads inside a channel) is untouched. Mass-
+conserving, mask-respecting, inert without `runs`; the cap split follows
+every receiver rule of the main push (room, masks, no off-sheet flank
+drain). Measured in the harness `runs` pattern: the standing column below
+a fed blob widens from 1.2 to 5.1 cells at `runFront(1)`. Also a
+`create()` option and a preset/state field. Covered by
+`tests/runfront.test.mjs` (`npm run test:runfront`) and the harness
+pattern's four new checks.
+
+**`wetDarken(x)` — wet paper renders darker until it dries.** A render-only
+knob (0..1, default 0 = off, bit-exact with previous output): wet cells
+darken in proportion to their wetness — the way real paper darkens where it
+is soaked — and the effect fades as the water evaporates, vanishing on
+`dry()`. Applies to bare damp paper and painted cells alike, before the
+mask tint, on the CPU render (both the 3-channel fast path and the generic
+N-channel branch) and the WebGL render (new `uWetDarken` uniform) in the
+same math. Also a `create()` option and a preset/state field; the setter
+re-renders immediately. Covered by `tests/wet-darken.test.mjs`
+(`npm run test:wetdarken`); the harness goldens pin the knob-off path.
+
+**N simultaneous pigment channels: `palette()` length sets the count.**
+The sim was hard-wired to exactly 3 pigment channels — a literal `3`
+(usually hand-unrolled `g0/g1/g2`) through the core, codec, worker,
+render, brushes and types. Now `palette(list)` accepts any length ≥ 1:
+the list IS the channel roster, so `palette(pigmentLibrary().map(p =>
+p.slug))` paints with all 12 Curtis pigments mixing in one wash.
+
+Why trust it. The defaults are bit-exact by construction: the five
+per-cell-per-frame hot bodies (transfer, glaze transfer, semi-Lagrangian
+advect, pigment diffusion, evaporate) and the render loop keep their
+original unrolled 3-channel code verbatim behind `CH === 3`, with generic
+`k < CH` loops beside them — and a test-only `forceGenericCh` binding
+proves the generic branches reproduce the frozen paths **bitwise** over
+stamps, runs, beading and a glaze dry-down. Every equivalence and render
+golden is unchanged. The GPU sim and WebGL render are still 3-channel:
+at any other count they decline with a warning and the CPU paths carry
+the sim (the `runs: true` rule), now without the stale-texture composite
+bug (`useGpuSimComposite` checked only the handle) and the per-frame
+`_buildGpuSimParams` crash-at-fewer/truncate-at-more latent bugs.
+
+Costs, stated plainly: per-cell sim work is linear in the channel count,
+and state memory is ≈ 12 B/cell/channel (+ 8 in glaze mode, + 4 with
+fade) — a 12-pigment glaze+fade sheet at the default grid ≈ 155 MB vs
+≈ 39 MB at 3.
+
+### Fixed (post-merge)
+
+- **Rainbow brush at > 3 channels painted black**: the CPU rainbow stamp
+  still carried a literal `[w0, w1, w2]`, so the core read `weights[3..]`
+  as `undefined` and NaN-poisoned the extra channels (NaN renders black).
+  The stamp now carries a length-CH copy, and the pigment-panel rainbow
+  swatch sweeps every channel hand-off (it also no longer crashes at
+  fewer than 3). Regression-tested by painting the full rainbow cycle at
+  CH=5 and demanding finite paint in every channel.
+
+### Added
+
+- `palette(list)` with any length ≥ 1 — grow appends empty channels
+  (paint intact); shrink drops the removed channels' paint with a warning
+  naming the mass; both leave the GPU paths fetch-first. `palette(null)`
+  restores the stock 3. `palettechange` detail gains `channels`.
+- `channels()` — the live channel count (member 129, api-surface enforced).
+- `create({ pigments })` takes any length ≥ 1, resolved before the state
+  arrays are sized — **fixes the crash** on fewer than 3 entries.
+- `pigment(v)` validates channel indices (RangeError naming the count) —
+  **fixes** `pigment(3)` crashing the CPU path / painting rainbow on GPU.
+  The v1 index-3 → rainbow alias now applies only at 3 channels.
+- `sample()` gains `channels: number[]` (all channels; `r/g/b` keep
+  naming slots 0–2); `density`/`coverage` normalize by the live count.
+- `pigments()` lists every channel + the named brushes; the rainbow brush
+  cycles all channels (bitwise-identical cycle at 3); preset animations
+  and washes follow the channel count.
+- **`"washes-state@3"`**: N-channel snapshots carry the channel count,
+  planar pigment/deposit planes, mask and re-wet-arm planes, and the
+  resolved palette records. `loadState` accepts `@1/@2/@3`, resizing the
+  instance as needed; 3-channel paintings keep writing `@1/@2`
+  byte-identically.
+- Worker backend and state codec speak the N-channel planar layout
+  (worker bit-exact against the in-process core at N=5, glaze included).
+- `demos/pigment-library.html`: dynamic palette slots, a "load all 12"
+  pill, per-channel brush pills.
+- Tests: `tests/n-channels.test.mjs` (10 sections: smoke N=1..12, resize
+  semantics, API shapes, rainbow, gates + fetch-before-realloc, @3
+  round-trips, worker parity, the forceGenericCh bitwise proof, perf
+  smoke), wired into `prepublishOnly` and CI; CI also gains the
+  previously-missing liftbead/beading/pigment-library steps.
+- Types: `PigmentIndex` widens to `number`, `WashesStateSnapshotN`,
+  `SampleResult.channels`, `channels()`; `pigments()` return type fixed.
+
+Named follow-up: **gpu-sim N-channel blocks** — tile channels into
+⌈CH/3⌉ RGB texture blocks so block 0 stays byte-identical at 3; glaze's
+cross-channel sums via a reduce pre-pass; per-pass texture binding.
+*Delivered in 2.6.2 — as ⌈CH/4⌉ RGBA plane groups rather than RGB
+blocks, with the CH = 3 pipeline held bit-identical through the
+restructuring.*
+
+## [2.5.0] — 2026-12-05
+
+**A named pigment library: all 12 measured formulae of Curtis et al. (1997) Figure 5.**
+The sim has always painted with the paper's Quinacridone Rose, Hansa Yellow
+and Cerulean Blue; the other nine pigments of the paper's palette — Indian
+Red, Cadmium Yellow, Hookers Green, Burnt Umber, Cadmium Red, Brilliant
+Orange, Phthalo Green, French Ultramarine, Interference Lilac — now ship
+with it, each with its measured K/S per channel plus density ρ, staining ω
+and granulation γ, loadable three at a time by name:
+`palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow'])`.
+
+Why. `palette()` could already take arbitrary `{color}` or `{K,S}` specs,
+but a hex color inverts to a guessed K/S with fixed scattering — it can
+match a hue, not a pigment. The paper's Figure 5 values are measured from
+real paints: Burnt Umber's ω=9.3/γ=0.90 granulates *and* stains, Interference
+Lilac scatters more than it absorbs in every channel (a mica paint that
+shimmers on dark paper and vanishes on white). None of that falls out of a
+hex code. The library's `cerulean-blue` carries the paper-authentic ω=1.0/
+γ=0.31; the stock default's cerulean keeps its documented deviation (ω=5.0/
+γ=0.75), so **defaults are bit-exact — no golden moved except the appended
+`library-palette-paint` render scenario.** Mixbox's sibling dataset is
+CC BY-NC and is not included; Figure 5 is the same Kubelka–Munk lineage,
+MIT-compatible.
+
+### Added
+
+- `pigmentLibrary()` — the 12 `{ slug, name, K, S, density, staining, granulation }`
+  records, deep-copied on every read.
+- `palette()` now accepts bare strings — library slugs or display names,
+  case-insensitive, mixed freely with spec objects. Resolved records carry
+  their `slug` (else `null`); unknown names throw with the full slug roster.
+- `pigmentColor(pigmentOrSlug, { thickness?, background? })` — KM-renders
+  any pigment to a flat `'#rrggbb'` (default: saturated dried layer over the
+  current paper). The swatch primitive for host UIs; reproduces the
+  documented `#A50E53` stock-rose anchor exactly.
+- `LibraryPigment` type; `PigmentRecord.slug`.
+- `demos/pigment-library.html` — the library as an interactive lab: KM-real
+  swatch cards with ρ/ω/γ meters, pick-3 palette slots, preset triads, a
+  paint stage, and a dark-paper toggle for the Interference Lilac trick.
+- Tests: `tests/pigment-library.test.mjs` (Figure 5 verbatim, copy
+  discipline, name resolution, events, `pigmentColor` anchors) wired into
+  `prepublishOnly`; the appended `library-palette-paint` render golden.
+**Lift-off bead gather (`liftBead`).**
+When a well-loaded brush lifts off real paper, the brush–paper meniscus
+snaps and surface tension contracts the freed water bead inward —
+suspended pigment rides the contraction and gathers at the centre of
+the lift point. The engine modeled nothing at brush lift
+(`pointerup`/`penUp()` only cleared flags), and its one rim mechanic,
+edge darkening, pushes pigment the opposite way (out to the coffee-ring
+edge). Opt-in: the default `liftBead(0)` is bit-exact with 2.4 (the
+equivalence and render goldens are unchanged).
+
+### Added
+- **`create({ liftBead: x })`** and **`liftBead(x?)`** (getter /
+  chainable setter, 0–1, default 0). At stroke end — pointer
+  up/cancel/leave, or `penUp()` on the API path — the lift point becomes
+  a **gravity well over the whole connected wet field**: a one-shot
+  `'liftoff'` stamp flood-fills the puddle from the final dab and gives
+  every wet cell a velocity impulse along the exact direction to the
+  lift point (continuous u/v — isotropic, no grid spokes), plus a
+  negative-pressure dimple (the sign-inverse of edge darkening's rim
+  term, decaying on the existing `×0.94`/step pressure decay) and a
+  mass-conserving wet mound under the final dab, pigment riding at half
+  concentration. The stamp gates itself on the falloff-weighted mean
+  wetness under the final dab, so a dry-brush or mostly-absorbed
+  stroke's lift is a byte-exact no-op. (Two revisions user-tested in
+  real painting: a first cut pulled only within 1.4× the final dab —
+  invisible across a stroke — and its quantized one-cell-toward-centre
+  water moves collected pigment in geometric spokes; the well plus the
+  two-receiver `_run8` split replaced both.)
+- Carried in `state()`, presets (`getPreset`/`applyPreset`), the v2
+  chain, and the typed surface (`washes.d.ts`).
+- **`create({ beading: x })`** and **`beading(x?)`** (getter / chainable
+  setter, 0–1, default 0): droplet beading — hard-sized-paper behavior.
+  Two halves, both in `diffuseWet`'s world: the flux of a diffusion pair
+  that straddles the damp-film threshold (the droplet's contact line) is
+  pinned down to 2%, and once per step every contact-line cell hands
+  `BEAD_TIGHTEN` of its water above the retreat trail to its wettest
+  8-neighbour, pigment riding at 0.85 of concentration (a retreating
+  contact line sweeps its pigment along; at the runs' 0.5 lag the
+  retreat painted tide rings and the dried mark came out LARGER than
+  with beading off). A loaded droplet gathers itself into a tight dome
+  and dries compact and concentrated; strokes painted while beading is
+  on tighten at their edges too. The retreat moves along the wet
+  gradient, split between the two bracketing 8-neighbours (`_run8`) — a
+  wettest-neighbour receiver quantized it to eight directions and the
+  pigment collected in geometric spokes (user-reported; their pile-ups
+  also inflated the single-cell peak metric). Measured (harness
+  `beading` pattern, 360×360, evaporation 4): wet footprint after 100
+  steps 507 cells vs 599 with beading off (−15%); dried pigment within
+  10 cells of the centre +53% (32.3 vs 21.1); one tighten pass
+  conserves to ~1e-6; masks block the pull. On a many-edged wet field
+  the retreating fronts meet along the field's medial axis, and the
+  pigment still riding them settled there in hard lines that dried in
+  place (user-reported). Two coupled fixes: pigment **leads** the
+  retreat (it transfers at `BEAD_PIG_LEAD` 1.6× the intended water
+  fraction, decoupled from the water's room cap, so it drains into a
+  saturated body the water can't enter), and suspended pigment
+  **diffuses within the wet body** (`BEAD_PIG_DIFF`·beading per step,
+  pairwise above the film line, conserving — the gather can't leave the
+  pinned pool but equalizes inside it). The meeting line now dries as a
+  soft mound: band cross-section peak/mean 1.86 vs 2.59 with beading
+  off (the lead alone only reached 2.25 — gathered pigment SITS in the
+  nearly-saturated pool and deposits continuously, so the line painted
+  itself before the final fold; 'diffused then dried' needs the pool
+  diffusion). The lead is its own knob, **`create({ beadingLead: x })`**
+  / **`beadingLead(x?)`** (0–5, default 1.6): 1 rides with the water,
+  below 1 it lags and the meeting lines harden (band peak/mean back up
+  at lead 0.5), above 1 it empties the fronts faster, a per-step
+  ceiling (0.95 of a cell's pigment) keeping high leads from
+  overdrawing. No effect while `beading` is 0, so it never gates the
+  GPU by itself. Design note: a
+  first cut only pinned diffusion — bit-identical to off in practice,
+  both because a brush falloff leaves no steep wet-to-dry pair for a
+  standing-water gate to fire on, and because at these rates evaporation,
+  not capillary spread, rules a droplet's life; the active tighten pass
+  is what makes the bead. CPU-only (the GPU wet-diffusion shader has no
+  pin), the same three guards as runs.
+
+Measured headless (the harness `liftbead` pattern, 360×360 sheet,
+`waterLoad(2)`, strength 0.8, 240 steps after the lift):
+
+- **Pigment within r/2 of the lift point: +905%** vs the same stroke
+  with `liftBead(0)` (27.23 vs 2.71).
+- **A left-to-right stroke's centre of mass shifts 4.7 cells toward
+  the lift point** (natural drying; x 103.71 vs 98.98, lift at x 134) —
+  the whole stroke drifts, not just its end.
+- **The lift-off stamp conserves:** Δwater −2.8e-7, Δpigment 3.1e-9 on
+  closed edges (the velocity impulse moves no mass by itself).
+- **The wet gate holds:** a `waterLoad(0.3)` blob (falloff-weighted
+  mean wet 0.21 under the stamp) lifts with no field change (hash
+  equal); edge darkening re-forms the rim as the dimple decays.
+
+CPU sim only, same rule as runs: `liftBead(x > 0)` hands a GPU sim back
+to the CPU with a warning, `gpuSim(handle)` is refused while it is on,
+and `gpu: true` is ignored at create.
+
+Also in this release: **`scrub(x)`**, **`wetStain(x)`** and the
+strength-scaled water-brush lift (glaze pigment permanence — see the
+2.4 glaze notes; they shipped on this branch after 2.4.0 was cut).
+
+## [2.4.0] — 2026-11-18
+
+**Glaze layering (`layering: 'glaze'`) and runs (`runs: true`).**
+Painting over dried paint now behaves like glazing, and on a tilted sheet
+a loaded stroke can drip. Both are opt-in: the defaults stay `'mixed'`
+and no runs, bit-exact, so every existing page, test and saved state is
+unchanged.
+
+Why. Mixed mode keeps one deposit buffer per pigment, so paint that dried
+an hour ago is indistinguishable from paint that settled a moment ago.
+Measured headless (the harness `glaze` pattern, natural drying):
+
+- **Dried paint re-dissolved.** Pick-up depends only on staining, and
+  Hansa Yellow's is 1.0. Under a new Rose wash, a dried yellow band kept
+  only 18–26% of its yellow; the rest flowed out and dried into a rim.
+- **Each pigment clipped at 1.0 when a cell dried**, counting all the
+  paint beneath it, so no number of glazes could take a cell past 1.0. A
+  saturated wash (d + g = 1.7) lost 38.8% at the fold.
+- **Colour was mixed, not layered.** Render ran one KM mixture of
+  everything, so blue over dried yellow looked like blue and yellow mixed
+  wet.
+
+### Added
+- **`create({ layering: 'glaze' })`** and **`layering(mode?)`**
+  (getter / chainable setter). In glaze mode:
+  - When a cell dries, its pigment moves into **two dried bands**: *top*
+    (the last glaze to dry) and *base* (every older glaze). Each band
+    holds up to 1.0 per pigment, the same ceiling mixed mode puts on a
+    drying wash, so two glazes stack to 2.0 where mixed mode stops at
+    1.0. Band interiors (0.1–0.5 per glaze) never reach the cap; rims do.
+    Every wash dries with a rim several times its middle, and with a 4.0
+    cap three glazes on one line stacked their rims into hard ochre
+    edges (measured below). A wash heavy enough relative to the top
+    band shifts the bands; a thin one, or a clear-water re-wet, merges
+    into the top, so the layer order survives.
+  - **Re-wetting releases `reactivation` × liftability of the top band
+    once**, as fresh paint; the rest stays put for the whole wet period.
+    The result doesn't depend on how long the new wash stays wet (a
+    per-step rate would re-dissolve 70–100% of a dried layer within one
+    glaze at default drying).
+  - **Render composites the bands as KM layers**: paper → base → top →
+    the fresh wash. Blue over yellow now differs from yellow over blue,
+    and neither matches the wet mix. A cell with one layer renders
+    byte-identically to mixed mode.
+  - **Scrubbing lifts dried paint, pass by pass, down to a faint
+    trace.** Each water-brush stamp loosens dried paint at 1.2 × the
+    fresh rate × a scrub liftability (0.7 + 0.3 × liftability, so a
+    staining pigment lifts more slowly, not never). The brush carries
+    70% of what it loosens away, and picks up some of the paint already
+    suspended under it. So repeated passes take paint off the sheet
+    instead of churning it into a rim. The last thin film clings to the
+    fibres: the rate scales by t / (t + 0.015) for a dried total t.
+    `rewet()`, `flood()`, `lift()` and the splash lift loosen dried paint
+    at half the fresh rate × liftability, without a pickup. The lift
+    brush blots it; the paper brush erases it.
+  - Switching modes folds the painting. → 'glaze' turns already-dry
+    deposit into the top band, and wet cells keep theirs as fresh paint.
+    → 'mixed' merges the bands back under the 1.0 cap, with a console
+    warning stating the amount clipped.
+- **`reactivation(x?)`** and **`create({ reactivation })`**: 0..1,
+  default 0.05.
+- **Runs: `create({ runs: true })` and `runs(v?)`.** Until now water
+  itself never moved: it only diffused and evaporated, and gravity moved
+  pigment through water that was already there. So on a dry tilted sheet
+  a wet stroke could only slide its paint to its own lower edge. With
+  runs on and gravity on (`edgeMode('gravity' | 'closed-gravity')`,
+  `gravityStrength > 0`):
+  - **Free water flows downhill.** That is water above the thin film the
+    paper keeps (0.12 per cell, varied by the paper texture). Transport
+    is donor-cell and mass-conserving, capped at 1.0 per receiving cell.
+  - **A stroke's downhill edge is pinned against dry paper.** It holds
+    until the paper below holds 85% of the edge's water. Lower, the damp
+    fringe that spreads ahead of a full edge unpins it, and the edge
+    creeps down a row every few steps. Higher, cells inside a stroke
+    whose lower neighbour is slightly drier count as edges, and their
+    water shears sideways into hard-edged slanted blocks.
+  - **Pools settle into smooth ramps.** Ordinary flow stops once the
+    cell below holds more than this cell + 0.15. Without that, water
+    filled the bottom of a stroke cell by cell into saturated slugs with
+    hard tops, and their tide lines showed in the pigment as squiggles
+    and angular shapes while the paint was wet.
+  - **Runs depend on the volume of water pushed against the edge.**
+    Every cell carries a *load*: its own free water plus all the free
+    water uphill of it that presses on it. Along the edge (the line across
+    the gravity direction), standing water drifts sideways toward the
+    point where the most load has gathered within about 8 reference-scale
+    cells. That point breaks into a drip only once its stretch of edge
+    holds a bead's volume (`RUN_BEAD_VOL`). A lightly loaded stroke's edge
+    beads but holds. A loaded one breaks in several places, and keeps
+    feeding those drips (a release lowers every window that holds the
+    peak alike, so the peak stays put) until its stretch drops below a
+    bead's volume. Drips form where the water gathered, at irregular
+    spacing; they run in pulses and leave pigment trails.
+  - **Runs flow to eight neighbours, not four.** Water splits between
+    the two of the eight neighbours either side of the gravity direction,
+    weighted so the mean step points exactly along it. With only the
+    four edge neighbours, a front at 30° advanced in coarse
+    two-across-one-down stairs and a ring's rim faceted into an octagon.
+    Flow with one wet and one dry downhill neighbour takes the wet one.
+  - **Drips stream instead of pulsing.** Inside a drip's channel, water
+    passes on half its free water each pass, with no fullness limit. A
+    cell counts as in a channel when it is narrow (counting only cells
+    holding more than half its water) and so is the cell uphill. Before,
+    each bead moved nearly all its water one cell a pass, or moved fast
+    into drier cells and slowly into wetter ones, which bunched the water
+    into beads a few rows apart. Their pigment read as light lines across
+    the run until it spread: down one channel the pigment went 0.61,
+    0.37, 0.60, 0.31, 0.50, 0.25 row by row, and now falls smoothly
+    (0.44, 0.37, 0.30, 0.25, 0.21, 0.19). The drip's tip still runs at
+    95% a pass.
+  - **Drip heads run straight at any angle.** A head (a wet patch at
+    most about 2.5 reference-scale cells wide along the edge) keeps
+    running while it has a little water to spare, and moves whole into
+    the one of its two downhill cells nearer the straight line along
+    gravity through a point six cells back up its own trail. That draws
+    a digital line step by step, correcting any drift, with no stored
+    state. A per-cell random pick made drips wander into frayed threads.
+  - **Any gravity direction**: compass, angle, vector, `'radial'`
+    (outward from the centre) and `'radial-in'`. Radial recomputes the
+    direction per cell, as `updateVelocity` does.
+  - **Suspended pigment rides along at half the water's concentration**
+    (pigment lags running water), never past 1.0 in the receiver.
+  - **Speed scales with tilt.** The pass runs 1 + gravityStrength / 0.006
+    times per step (up to 5), so a steep sheet runs fast.
+  - **Edges and masks:** closed edges pool, open edges in the flow
+    direction drain the runs off the sheet, and masks are waterproof.
+  - **No new state:** the model is derived from the wet field every pass,
+    so save/load stays exact. Runs are a setting: `state().runs` and the
+    preset field `runs`.
+- **`PigmentSpec.liftability`** (0..1, optional): how readily *dried*
+  paint re-dissolves. It defaults to `min(1, 1/staining)`. Setting it
+  decouples "flows while wet" from "stays put once dry", which was the
+  trade-off of the staining-only workaround.
+- **`"washes-state@2"`**: `saveState()` of a glaze painting adds
+  `layering: 'glaze'` and two band planes, `fixedBase` and `fixedTop`
+  (the top plane's alpha is the re-wet flag). Mixed paintings keep
+  writing `"washes-state@1"` byte-for-byte. `loadState()` accepts both
+  and restores the snapshot's mode **without folding**.
+- `sample().fixed`, `state().layering` / `.reactivation`,
+  `perfMetrics().pigmentFixed` (included in `pigmentTotal`), and the
+  preset field `reactivation`. `layering` is deliberately not a preset
+  field: the mode belongs to the painting, so applying a preset after
+  `loadState()` can never fold a glaze painting's bands.
+- **GPU sim port.** New `glazeSettleFrag` (runs after transfer/evaporate,
+  MRT deposit + both bands) and `glazeBrushFrag` (after the brush when
+  water/lift/paper stamps are present, MRT pigment + both bands).
+  `handle.setLayering(mode)` creates the band textures and programs
+  lazily, so mixed mode never compiles them. `getFixedBaseTexture()` /
+  `getFixedTopTexture()`. GPU module 0.98.0 → **0.99.0**. The lib
+  feature-detects: a glaze painting refuses a handle without
+  `setLayering` (or whose glaze programs fail to build) and stays on the
+  CPU sim.
+- **WebGL render path** composites the bands too: `uGlaze`, a `kmLayer()`
+  helper, and CPU bands uploaded per frame when the CPU sim runs.
+- **The worker backend carries glaze.** The codec gains the optional
+  band planes, and the worker allocates bands lazily when a step's live
+  update asks for 'glaze' or an upload carries them.
+- **Runs, measured** (harness `runs` pattern, 216×216 grid, gravity
+  0.02, natural drying):
+  - 22 rows under a loaded yellow stroke, runs off leave 0 paint; runs on
+    leave 0.079 mean yellow, crossing as 6 separate drips that cover 26%
+    of the row.
+  - By water load, 22 rows under the stroke: waterLoad 0.3 → 0.000
+    (0 drips), 0.45 → 0.005 (2), 2 → 0.079 (6). The brush caps each cell
+    at 1.0, so above about 0.6 extra load mostly widens the saturated
+    body behind the edge.
+  - A ring under outward gravity drips at 12 angles from 25° to 335°,
+    placed by where the water gathered, none on an axis or diagonal. Inward gravity runs toward the
+    centre.
+  - One pass conserves water (Δ −7e-6) and pigment (Δ 4e-7), compass or
+    radial. A flat sheet with runs on is byte-identical to runs off. Near
+    a closed bottom edge 40.8% of the water is left after 150 steps,
+    versus 31.7% with the edge open.
+- **`demos/glaze.html`**: two sheets, mixed and glaze, with one mirrored
+  stroke, in the lab format (every control labelled with its call). An
+  Auto demo paints three yellow glazes and then a blue stroke across,
+  with live middle/rim read-outs from `sample()`.
+  **`demos/glaze-gravity.html`** is the same pair hung upright with runs
+  on: `edgeMode('closed-gravity')`, `gravityDirection('down')`, a
+  `gravityStrength` slider and a `runs(v)` toggle. Strokes bead and drip;
+  on the mixed sheet the drips carry off the re-dissolved glazes, while
+  on the glaze sheet the dried glazes stay put.
+  **`demos/glaze-outward.html`** pulls outward from the centre
+  (`gravityDirection('radial')`, gravityStrength 0.02): the Auto demo
+  paints three yellow rings and a blue stroke across, and the read-outs
+  become inner half / outer edge / ran outward. All three pages share
+  `demos/glaze-demo.js` (`data-direction` picks the pull). Under each sheet, a
+  live **dryness heat map**: the wet field from `sample().wetness` (every
+  other grid cell, eight times a second), one sequential blue from dry
+  paper (which fades into the panel) to saturated, with a legend marking
+  the 0.12 film the paper holds, a damp-area / water / wettest read-out,
+  and the wetness under the pointer on hover.
+
+Measured (harness `glaze` pattern, 192×144 grid, natural drying):
+
+| | mixed | glaze |
+|---|---|---|
+| dried yellow band kept under a Rose glaze — 1× / 7.5× / 20× evaporation | 17.8% / 19.0% / 25.9% | 95.9% / 96.0% / 96.3% |
+| four yellow glazes, band middle per cell | 0.109 → 0.179 → 0.225 → 0.254 (×2.34) | 0.109 → 0.215 → 0.322 → 0.428 (×3.95) |
+| a d + g = 1.7 wash settles to, per cell; then a second one | 1.0; 1.0 | 1.0; 2.0 |
+| loss when a wash under the cap settles | ~3e-8 | ~3e-8 (float32 rounding) |
+| one water-brush pass over dried yellow | — | loosens 10.2% |
+| kept after that scrub + re-dry | 50.6% | 89.0% |
+| left under the brush after 1 / 10 / 20 water passes, yellow | — | 89% / 27% / 12% |
+| the same, Quinacridone Rose (staining 5.5) | — | 92% / 39% / 19% |
+
+The demo page's Auto run, after three glazes: middle 0.252 → 0.363 →
+0.421 with the rim growing 0.029 → 0.185 in mixed mode, versus
+0.252 → 0.497 → 0.742 with the rim at 0.092 in glaze mode.
+
+The band cap, measured on the demo's three yellow glazes (216×216 grid,
+evaporation 12), at the darkest row of the rim against the middle:
+mixed 1.0 / 0.057, glaze 2.0 / 0.149. With a 4.0 cap the glaze rim
+reached 3.38. The release rule plays no part: with no release at all the
+rim was 3.41, and with a per-step release of 0.0005 it was 3.38.
+
+### Fixed
+- **`dry()` never redrew.** `dryPaper()` emptied the active rect and
+  then called `render()`, which returns early on an empty rect, so stale
+  "damp paper" pixels lingered until something forced a full redraw.
+  `dryRegion()` only redrew the active rect. Both now mark a render-dirty
+  box (`_markRenderDirty`), which `render()` draws with the active rect;
+  regional dries stay local.
+- **Fade plus rescale produced NaN.** `rebuildScale` reallocated every
+  field except the fade spring's velocities, so after refining the grid,
+  pigmented cells past the old N read undefined velocity. The velocities
+  now follow the grid.
+- **`saveState()` on the GPU sim** packed stale CPU arrays; it now
+  fetches GPU state first.
+- **`lift()`, `flood()`, `blot()` and `stir()`** pushed CPU state to the
+  GPU without fetching it first, wiping GPU-sim paint. They now fetch
+  first.
+- The worker backend's `downloadState()` with no target resolved
+  `undefined`; it now resolves the filled state.
+- CI: `opaque-canvas.test.mjs` (2.3.0) was never wired in, and the tsc
+  step failed under tsc's ES5 default on the existing async examples. It
+  now runs with `--target es2020`.
+
+### Notes
+- **GPU glaze is unvalidated in a real browser** (none in the dev
+  container). What is in place:
+  - `tests/glaze-gpu-parity.test.mjs` (in CI) proves the GLSL math —
+    transliterated, with shader anchor lines so an edit to the shader
+    math fails until the transliteration is updated — equals the CPU
+    core on 400 settles, 60 releases and 6,912 brush cells.
+  - Every shader parses with a GLSL ES 3.0 parser.
+  - `tests/browser/glaze-gpu.spec.mjs` is the first run that compiles
+    and executes the glaze shaders (advisory, SwiftShader).
+- The GPU sim inherits the pre-existing status of its render path: with
+  `{ gpu: true }`, `_tryAutoGpu` creates its own GL context, separate
+  from `initWebGL`'s, so the composite path's texture binding has never
+  been validated (CHANGELOG 1.0.1).
+- The GPU releases one step later than the CPU (in the settle pass,
+  after evaporation, rather than before the exchange). Its scrub of the
+  bands follows the CPU's fractional semantics, while the GPU brush's
+  existing absolute g/d lift is unchanged.
+- In glaze mode, fade decays the bands with the legacy exponential
+  (`fadeFactor`) rather than the spring.
+- A glaze thinner than the shift ratio (about 8% of the top band at the
+  default reactivation) merges into the top band, so its colour can
+  shift slightly when it dries from layered to mixed.
+- **Runs cost about 3.8 ms per sim step** on the 216×216 grid with a
+  loaded band running, and about 5.2 ms under radial gravity (2.1 ms for
+  the first, fixed-column version of this release), on top of about
+  1.2 ms for the rest of the step; nothing when runs are off. Most of it is the per-cell scan, which runs once per
+  substep (4 at gravityStrength 0.02).
+- **An edge at an angle to gravity drains along itself.** A horizontal
+  band under gravity 30° off vertical runs its water to the low end and
+  drips there, rather than along its length. The paint piling at that end
+  meets the pre-existing advection clip noted below and loses pigment.
+- **Runs are CPU-only for now.** `runs(true)` hands an active GPU sim
+  back to the CPU, and `gpuSim(handle)` / `gpu: true` are refused while
+  runs are on. The worker backend runs them, bit-exact against the
+  in-process core.
+- **Runs treat the outermost ring of cells as the sheet's edge**: closed
+  edges pool one cell in. Found en route, pre-existing: wet diffusion
+  reads that ring but never updates it, so any water parked there acts
+  as a bottomless reservoir feeding the interior. A run pooled against
+  the bottom edge kept the sheet wet forever before this guard (now a
+  harness check). The same ring is behind the known boundary-pressure
+  leak (CHANGELOG 1.13.0 → Known).
+- **With runs on, damp paper runs too.** A fresh sheet starts at 0.62
+  water, so painting into a wet, tilted sheet drips (realistic), and the
+  untouched fresh sheet drains toward its lower edge. Pages that want dry
+  paper should `dry()` first, as the gravity demo does. How far drips run
+  depends on how fast the sheet dries (`evaporation()`): drips carry a
+  slow-drying stroke's suspended paint further, and a weakly staining
+  pigment can drain much of a very wet stroke into its drips.
+- **Without runs, gravity on dry paper still pools.** Paint slides to the
+  stroke's lower edge, and there, pre-existing behaviour in both modes,
+  suspended pigment piling into the edge cells is clipped at 1.0 by the
+  advection copy-back, so paint is lost. At gravityStrength 0.025, three
+  yellow glazes end with 610 units of pigment on the sheet vs 2,608 for
+  the same strokes laid flat (mixed), and 1,337 vs 3,421 (glaze). Not
+  changed here: it alters mixed-mode output, so it needs its own
+  golden-regenerating fix and browser QA.
+- **Wet edges still step by a cell on slants, with or without runs.**
+  A wet edge packs its pigment into the last cell or two of the wet area,
+  so on a slanted or curved edge the boundary steps one cell at a time
+  until the pigment spreads. That is the engine's own edge (runs off
+  shows the same) and is not changed here. Softening it would change
+  mixed-mode output and its goldens.
+- **Rims are unchanged; the band cap trims them.** How strongly a wash
+  pulls its paint to its edge is shared with mixed mode and untouched
+  here. Measured uncapped (4.0) on the three demo glazes: the rim was 23×
+  the middle at evaporation 12 (3.38 against 0.149), still 16× with
+  `edgeDarkening(false)` (2.87 against 0.18), and softer and wider at
+  evaporation 3 (9×, 1.98 against 0.21). The cap discards a rim's excess
+  the way mixed mode's fold does.
+- At realistic glaze thickness (about 0.1–0.2 per cell), order shows as
+  a subtle shift; with body it is strong (synthetic cells: blue over
+  yellow rgb(84,172,74), yellow over blue rgb(101,175,57), wet mix
+  rgb(90,173,63)).
 
 ## [2.3.0] — 2026-07-14
 

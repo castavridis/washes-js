@@ -5,7 +5,7 @@
 // advection so strong comb sweeps don't tear. Then you rake it with stirLine()
 // (v2.4) and dry() to develop the granulation + edge rims.
 //
-// Requires washes >= 2.4.0 (stirLine).
+// Requires a washes build with stirLine (unreleased, post-2.6.2).
 
 export const MARBLING = {
   // three marbling inks — a cool/warm/earth spread that stays legible when combed

@@ -1,783 +1,1861 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Washes — an interactive watercolor simulation for the browser</title>
-<meta name="description" content="Washes: a three-layer fluid, pigment, and paper watercolor simulation with Kubelka–Munk compositing, after Curtis et al. 1997. Playground, demos, showcase, and the engine.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&display=swap" rel="stylesheet">
-<style>
-  :root {
-    --paper: #faf5ec;
-    --paper-deep: #f3ecdf;
-    --ink: #2b2620;
-    --ink-soft: #6b6156;
-    --blue: #2f6fb0;
-    --red: #b0353b;
-    --amber: #d68a2e;
-    --hairline: rgba(43, 38, 32, 0.14);
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    background: var(--paper);
-    color: var(--ink);
-    font-family: 'Crimson Pro', Georgia, 'Times New Roman', serif;
-    line-height: 1.55;
-  }
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Washes — an interactive watercolor simulation for the browser</title>
+    <meta
+      name="description"
+      content="Washes: a three-layer fluid, pigment, and paper watercolor simulation with Kubelka–Munk compositing, after Curtis et al. 1997. Playground, demos, showcase, and the engine."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #faf5ec;
+        --paper-deep: #f3ecdf;
+        --ink: #2b2620;
+        --ink-soft: #6b6156;
+        --blue: #2f6fb0;
+        --red: #b0353b;
+        --amber: #d68a2e;
+        --hairline: rgba(43, 38, 32, 0.14);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Crimson Pro", Georgia, "Times New Roman", serif;
+        line-height: 1.55;
+      }
 
-  /* ---------- hero ---------- */
-  /* v2.3 layout: the library info sits in normal flow ABOVE a framed,
+      /* ---------- hero ---------- */
+      /* v2.3 layout: the library info sits in normal flow ABOVE a framed,
      width-capped 16:9 stage. The cap is the grid cap — the engine sizes
      its sim grid from the host's CSS rect, so a ≤60rem stage keeps the
      cell count fixed on any monitor (the old full-width × 64vh hero
      scaled its grid with the viewport). */
-  .hero {
-    border-bottom: 1px solid var(--hairline);
-    padding-top: 3rem;
-  }
-  .hero-info {
-    text-align: center;
-    padding: 0 1.4rem;
-  }
-  .hero-stage {
-    position: relative;
-    width: min(100% - 2.8rem, 60rem);
-    aspect-ratio: 16 / 9;
-    margin: 1.8rem auto 2.4rem;
-    border: 1px solid var(--hairline);
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--paper-deep);
-  }
-  /* CSS wash fallback — covered by the live (opaque) canvas when the
+      .hero {
+        border-bottom: 1px solid var(--hairline);
+        padding-top: 3rem;
+      }
+      .hero-info {
+        text-align: center;
+        padding: 0 1.4rem;
+      }
+      .hero-stage {
+        position: relative;
+        width: min(100% - 2.8rem, 60rem);
+        aspect-ratio: 16 / 9;
+        margin: 1.8rem auto 2.4rem;
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        overflow: hidden;
+        background: var(--paper-deep);
+      }
+      /* CSS wash fallback — covered by the live (opaque) canvas when the
      engine loads */
-  .hero-fallback {
-    position: absolute; inset: 0;
-    background:
-      radial-gradient(38% 52% at 24% 40%, rgba(47, 111, 176, 0.28), transparent 70%),
-      radial-gradient(30% 44% at 55% 62%, rgba(176, 53, 59, 0.20), transparent 70%),
-      radial-gradient(34% 46% at 78% 38%, rgba(214, 138, 46, 0.22), transparent 70%);
-    filter: blur(6px);
-  }
-  #wash-hero { position: absolute; inset: 0; }
-  /* The engine sets inline touch-action:none, which would trap page
+      .hero-fallback {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(
+            38% 52% at 24% 40%,
+            rgba(47, 111, 176, 0.28),
+            transparent 70%
+          ),
+          radial-gradient(
+            30% 44% at 55% 62%,
+            rgba(176, 53, 59, 0.2),
+            transparent 70%
+          ),
+          radial-gradient(
+            34% 46% at 78% 38%,
+            rgba(214, 138, 46, 0.22),
+            transparent 70%
+          );
+        filter: blur(6px);
+      }
+      #wash-hero {
+        position: absolute;
+        inset: 0;
+      }
+      /* The engine sets inline touch-action:none, which would trap page
      scrolling over the stage on touch devices. pan-y keeps vertical
      swipes scrolling; horizontal strokes still paint, taps still splash. */
-  #wash-hero canvas { touch-action: pan-y !important; }
-  .hero-info h1 {
-    margin: 0;
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: clamp(3.4rem, 10vw, 6.5rem);
-    font-weight: 300;
-    font-style: italic;
-    letter-spacing: 0.01em;
-  }
-  .hero-info p.tag {
-    margin: 0.4rem auto 1.5rem;
-    max-width: 34em;
-    font-size: clamp(1rem, 2.2vw, 1.2rem);
-    color: var(--ink-soft);
-  }
-  .hero-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
-  .btn {
-    display: inline-block;
-    padding: 0.6rem 1.4rem;
-    border: 1px solid var(--ink);
-    border-radius: 999px;
-    color: var(--ink);
-    text-decoration: none;
-    font-size: 1rem;
-    background: rgba(250, 245, 236, 0.75);
-    transition: background 0.15s ease, transform 0.15s ease;
-  }
-  .btn:hover { background: var(--paper-deep); transform: translateY(-1px); }
-  .btn.primary { background: var(--ink); color: var(--paper); }
-  .btn.primary:hover { background: #453c31; }
-  .hero-hint {
-    position: absolute; bottom: 0.95rem; left: 1.1rem; z-index: 2;
-    font-size: 0.9rem; font-style: italic;
-    color: var(--ink-soft); pointer-events: none;
-  }
-  .hero-controls {
-    position: absolute; right: 0.9rem; bottom: 0.8rem; z-index: 3;
-    display: flex; align-items: center; gap: 0.45rem;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--hairline); border-radius: 999px;
-    /* no backdrop-filter: a blur over a per-frame-changing canvas forces
+      #wash-hero canvas {
+        touch-action: pan-y !important;
+      }
+      .hero-info h1 {
+        margin: 0;
+        font-family: "Cormorant Garamond", Georgia, serif;
+        font-size: clamp(3.4rem, 10vw, 6.5rem);
+        font-weight: 300;
+        font-style: italic;
+        letter-spacing: 0.01em;
+      }
+      .hero-info p.tag {
+        margin: 0.4rem auto 1.5rem;
+        max-width: 34em;
+        font-size: clamp(1rem, 2.2vw, 1.2rem);
+        color: var(--ink-soft);
+      }
+      .hero-actions {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .btn {
+        display: inline-block;
+        padding: 0.6rem 1.4rem;
+        border: 1px solid var(--ink);
+        border-radius: 999px;
+        color: var(--ink);
+        text-decoration: none;
+        font-size: 1rem;
+        background: rgba(250, 245, 236, 0.75);
+        transition:
+          background 0.15s ease,
+          transform 0.15s ease;
+      }
+      .btn:hover {
+        background: var(--paper-deep);
+        transform: translateY(-1px);
+      }
+      .btn.primary {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .btn.primary:hover {
+        background: #453c31;
+      }
+      .hero-hint {
+        position: absolute;
+        bottom: 0.95rem;
+        left: 1.1rem;
+        z-index: 2;
+        font-size: 0.9rem;
+        font-style: italic;
+        color: var(--ink-soft);
+        pointer-events: none;
+      }
+      .hero-controls {
+        position: absolute;
+        right: 0.9rem;
+        bottom: 0.8rem;
+        z-index: 3;
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.35rem 0.6rem;
+        border: 1px solid var(--hairline);
+        border-radius: 999px;
+        /* no backdrop-filter: a blur over a per-frame-changing canvas forces
        the compositor to re-blur the backdrop every frame */
-    background: rgba(250, 245, 236, 0.92);
-  }
-  .hc-dot {
-    width: 20px; height: 20px; border-radius: 50%;
-    border: 1px solid var(--hairline); padding: 0; cursor: pointer;
-  }
-  .hc-dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--ink); }
-  .hc-sep { width: 1px; height: 18px; background: var(--hairline); }
-  .hc-btn {
-    display: grid; place-items: center; width: 26px; height: 26px;
-    border: none; background: none; color: var(--ink);
-    border-radius: 50%; cursor: pointer; padding: 0;
-  }
-  .hc-btn:hover { background: var(--paper-deep); }
-  .hc-ink {
-    width: 14px; height: 14px; border-radius: 50%;
-    border: 1px solid var(--hairline); padding: 0; cursor: pointer;
-  }
-  .hc-ink[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--ink); }
-  /* resolution presets — labelled with the API they call (quality('high') …) */
-  .hc-q {
-    border: none; background: none; color: var(--ink);
-    font: inherit; font-size: 0.78rem; font-style: italic; line-height: 1;
-    padding: 0.22rem 0.45rem; border-radius: 999px; cursor: pointer;
-  }
-  .hc-q:hover { background: var(--paper-deep); }
-  .hc-q[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
-  /* styled hover tooltips for the control strip */
-  .hero-controls [data-tip] { position: relative; }
-  .hero-controls [data-tip]::after {
-    content: attr(data-tip);
-    position: absolute; bottom: calc(100% + 10px); left: 50%;
-    transform: translateX(-50%) translateY(2px);
-    padding: 0.22rem 0.6rem; border-radius: 6px;
-    background: var(--ink); color: var(--paper);
-    font-size: 0.78rem; font-style: italic; white-space: nowrap;
-    opacity: 0; pointer-events: none;
-    transition: opacity 0.12s ease, transform 0.12s ease;
-  }
-  .hero-controls [data-tip]:hover::after,
-  .hero-controls [data-tip]:focus-visible::after { opacity: 1; transform: translateX(-50%) translateY(0); }
-  /* keep the right-edge tooltips on screen */
-  .hero-controls [data-tip]:nth-last-child(-n+2)::after { left: auto; right: -0.3rem; transform: translateY(2px); }
-  .hero-controls [data-tip]:nth-last-child(-n+2):hover::after,
-  .hero-controls [data-tip]:nth-last-child(-n+2):focus-visible::after { transform: translateY(0); }
-  .hero-badge {
-    position: absolute; top: 0.9rem; right: 1.1rem; z-index: 2;
-    font-size: 0.85rem; color: var(--ink-soft); pointer-events: none;
-  }
+        background: rgba(250, 245, 236, 0.92);
+      }
+      .hc-dot {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 1px solid var(--hairline);
+        padding: 0;
+        cursor: pointer;
+      }
+      .hc-dot[aria-pressed="true"] {
+        box-shadow:
+          0 0 0 2px var(--paper),
+          0 0 0 3.5px var(--ink);
+      }
+      .hc-sep {
+        width: 1px;
+        height: 18px;
+        background: var(--hairline);
+      }
+      .hc-btn {
+        display: grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border: none;
+        background: none;
+        color: var(--ink);
+        border-radius: 50%;
+        cursor: pointer;
+        padding: 0;
+      }
+      .hc-btn:hover {
+        background: var(--paper-deep);
+      }
+      .hc-ink {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 1px solid var(--hairline);
+        padding: 0;
+        cursor: pointer;
+      }
+      .hc-ink[aria-pressed="true"] {
+        box-shadow:
+          0 0 0 2px var(--paper),
+          0 0 0 3px var(--ink);
+      }
+      /* resolution presets — labelled with the API they call (quality('high') …) */
+      .hc-q {
+        border: none;
+        background: none;
+        color: var(--ink);
+        font: inherit;
+        font-size: 0.78rem;
+        font-style: italic;
+        line-height: 1;
+        padding: 0.22rem 0.45rem;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      .hc-q:hover {
+        background: var(--paper-deep);
+      }
+      .hc-q[aria-pressed="true"] {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      /* styled hover tooltips for the control strip */
+      .hero-controls [data-tip] {
+        position: relative;
+      }
+      .hero-controls [data-tip]::after {
+        content: attr(data-tip);
+        position: absolute;
+        bottom: calc(100% + 10px);
+        left: 50%;
+        transform: translateX(-50%) translateY(2px);
+        padding: 0.22rem 0.6rem;
+        border-radius: 6px;
+        background: var(--ink);
+        color: var(--paper);
+        font-size: 0.78rem;
+        font-style: italic;
+        white-space: nowrap;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 0.12s ease,
+          transform 0.12s ease;
+      }
+      .hero-controls [data-tip]:hover::after,
+      .hero-controls [data-tip]:focus-visible::after {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+      /* keep the right-edge tooltips on screen */
+      .hero-controls [data-tip]:nth-last-child(-n + 2)::after {
+        left: auto;
+        right: -0.3rem;
+        transform: translateY(2px);
+      }
+      .hero-controls [data-tip]:nth-last-child(-n + 2):hover::after,
+      .hero-controls [data-tip]:nth-last-child(-n + 2):focus-visible::after {
+        transform: translateY(0);
+      }
+      .hero-badge {
+        position: absolute;
+        top: 0.9rem;
+        right: 1.1rem;
+        z-index: 2;
+        font-size: 0.85rem;
+        color: var(--ink-soft);
+        pointer-events: none;
+      }
 
-  /* ---------- body sections ---------- */
-  main { max-width: 62rem; margin: 0 auto; padding: 1rem 1.4rem 3rem; }
-  section { margin-top: 3rem; }
-  h2 {
-    font-size: 0.85rem; font-weight: 500;
-    letter-spacing: 0.22em; text-transform: uppercase;
-    color: var(--ink-soft);
-    border-bottom: 1px solid var(--hairline);
-    padding-bottom: 0.5rem;
-  }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr)); gap: 1rem; }
-  .card {
-    display: block;
-    border: 1px solid var(--hairline);
-    border-radius: 10px;
-    padding: 1.1rem 1.2rem 1.2rem;
-    color: inherit; text-decoration: none;
-    background: rgba(255, 255, 255, 0.35);
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-  }
-  .card:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(43, 38, 32, 0.08); }
-  .card h3 {
-    margin: 0 0 0.3rem;
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 1.45rem; font-weight: 500;
-  }
-  .card p { margin: 0; font-size: 0.95rem; color: var(--ink-soft); }
-  .swatch { display: inline-block; width: 0.6em; height: 0.6em; border-radius: 50%; margin-right: 0.4em; }
-  .swatch.b { background: var(--blue); } .swatch.r { background: var(--red); } .swatch.a { background: var(--amber); }
+      /* ---------- body sections ---------- */
+      main {
+        max-width: 62rem;
+        margin: 0 auto;
+        padding: 1rem 1.4rem 3rem;
+      }
+      section {
+        margin-top: 3rem;
+      }
+      h2 {
+        font-size: 0.85rem;
+        font-weight: 500;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--ink-soft);
+        border-bottom: 1px solid var(--hairline);
+        padding-bottom: 0.5rem;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr));
+        gap: 1rem;
+      }
+      .card {
+        display: block;
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        padding: 1.1rem 1.2rem 1.2rem;
+        color: inherit;
+        text-decoration: none;
+        background: rgba(255, 255, 255, 0.35);
+        transition:
+          transform 0.15s ease,
+          box-shadow 0.15s ease;
+      }
+      .card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 18px rgba(43, 38, 32, 0.08);
+      }
+      .card h3 {
+        margin: 0 0 0.3rem;
+        font-family: "Cormorant Garamond", Georgia, serif;
+        font-size: 1.45rem;
+        font-weight: 500;
+      }
+      .card p {
+        margin: 0;
+        font-size: 0.95rem;
+        color: var(--ink-soft);
+      }
+      .swatch {
+        display: inline-block;
+        width: 0.6em;
+        height: 0.6em;
+        border-radius: 50%;
+        margin-right: 0.4em;
+      }
+      .swatch.b {
+        background: var(--blue);
+      }
+      .swatch.r {
+        background: var(--red);
+      }
+      .swatch.a {
+        background: var(--amber);
+      }
 
-  .linkrow { margin: 0.9rem 0 0; }
-  .linkrow dt { font-style: italic; color: var(--ink-soft); margin-top: 1rem; }
-  .linkrow dd { margin: 0.4rem 0 0; }
-  .pill {
-    display: inline-block; margin: 0.2rem 0.3rem 0.2rem 0;
-    padding: 0.22rem 0.8rem;
-    border: 1px solid var(--hairline); border-radius: 999px;
-    font-size: 0.92rem; color: var(--ink); text-decoration: none;
-    background: rgba(255, 255, 255, 0.35);
-  }
-  .pill:hover { background: var(--paper-deep); }
+      .linkrow {
+        margin: 0.9rem 0 0;
+      }
+      .linkrow dt {
+        font-style: italic;
+        color: var(--ink-soft);
+        margin-top: 1rem;
+      }
+      .linkrow dd {
+        margin: 0.4rem 0 0;
+      }
+      .pill {
+        display: inline-block;
+        margin: 0.2rem 0.3rem 0.2rem 0;
+        padding: 0.22rem 0.8rem;
+        border: 1px solid var(--hairline);
+        border-radius: 999px;
+        font-size: 0.92rem;
+        color: var(--ink);
+        text-decoration: none;
+        background: rgba(255, 255, 255, 0.35);
+      }
+      .pill:hover {
+        background: var(--paper-deep);
+      }
 
-  pre {
-    background: #2b2620; color: #efe7d8;
-    border-radius: 10px; padding: 1rem 1.2rem;
-    font-size: 0.85rem; line-height: 1.5;
-    overflow-x: auto;
-  }
-  pre .c { color: #9a8f80; }
-  code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
-  p code, li code { background: var(--paper-deep); padding: 0.05em 0.35em; border-radius: 4px; font-size: 0.88em; }
-  a { color: var(--blue); }
-  footer {
-    border-top: 1px solid var(--hairline);
-    margin-top: 3rem; padding: 1.4rem;
-    text-align: center; font-size: 0.9rem; color: var(--ink-soft);
-  }
-</style>
-</head>
-<body>
+      pre {
+        background: #2b2620;
+        color: #efe7d8;
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        font-size: 0.85rem;
+        line-height: 1.5;
+        overflow-x: auto;
+      }
+      pre .c {
+        color: #9a8f80;
+      }
+      code {
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      }
+      p code,
+      li code {
+        background: var(--paper-deep);
+        padding: 0.05em 0.35em;
+        border-radius: 4px;
+        font-size: 0.88em;
+      }
+      a {
+        color: var(--blue);
+      }
+      footer {
+        border-top: 1px solid var(--hairline);
+        margin-top: 3rem;
+        padding: 1.4rem;
+        text-align: center;
+        font-size: 0.9rem;
+        color: var(--ink-soft);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="hero" id="hero">
+      <div class="hero-info">
+        <h1>Washes</h1>
+        <p class="tag">
+          An interactive watercolor simulation for the browser — a three-layer
+          fluid, pigment, and paper model with Kubelka–Munk compositing, after
+          Curtis&nbsp;et&nbsp;al.&nbsp;1997.
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="demos/playground.html"
+            >Open the documentation and playground</a
+          >
+          <a class="btn" href="https://github.com/castavridis/washes-js"
+            >GitHub</a
+          >
+        </div>
+      </div>
+      <div class="hero-stage">
+        <div class="hero-fallback" aria-hidden="true"></div>
+        <div
+          id="wash-hero"
+          aria-label="Live watercolor canvas — draw on it, or tap to splash"
+        ></div>
+        <div class="hero-badge">demo v1.0.25 · engine 2.6.2</div>
+        <div class="hero-hint" id="hero-hint" hidden>
+          it's wet — draw on it, or tap to splash
+        </div>
+        <div class="hero-controls" id="hero-controls" hidden>
+          <button
+            class="hc-ink"
+            type="button"
+            data-ink="0"
+            aria-pressed="true"
+            aria-label="Paint with the first ink"
+            data-tip="brush ink"
+          ></button>
+          <button
+            class="hc-ink"
+            type="button"
+            data-ink="1"
+            aria-pressed="false"
+            aria-label="Paint with the second ink"
+            data-tip="brush ink"
+          ></button>
+          <button
+            class="hc-ink"
+            type="button"
+            data-ink="2"
+            aria-pressed="false"
+            aria-label="Paint with the third ink"
+            data-tip="brush ink"
+          ></button>
+          <span class="hc-sep" aria-hidden="true"></span>
+          <button
+            class="hc-dot"
+            type="button"
+            data-pal="dawn"
+            aria-pressed="false"
+            aria-label="Dawn inks"
+            data-tip="dawn — first rose · dawn gold · grey blue"
+          ></button>
+          <button
+            class="hc-dot"
+            type="button"
+            data-pal="day"
+            aria-pressed="false"
+            aria-label="Day inks"
+            data-tip="day — sky · sun · leaf"
+          ></button>
+          <button
+            class="hc-dot"
+            type="button"
+            data-pal="dusk"
+            aria-pressed="false"
+            aria-label="Dusk inks"
+            data-tip="dusk — ember · violet shimmer · old gold"
+          ></button>
+          <button
+            class="hc-dot"
+            type="button"
+            data-pal="night"
+            aria-pressed="false"
+            aria-label="Night inks"
+            data-tip="night — indigo · sea teal · stone"
+          ></button>
+          <span class="hc-sep" aria-hidden="true"></span>
+          <button
+            class="hc-q"
+            type="button"
+            data-q="high"
+            aria-pressed="false"
+            aria-label="High resolution"
+            data-tip="quality('high')"
+          >
+            high
+          </button>
+          <button
+            class="hc-q"
+            type="button"
+            data-q="medium"
+            aria-pressed="false"
+            aria-label="Medium resolution"
+            data-tip="quality('medium')"
+          >
+            med
+          </button>
+          <button
+            class="hc-q"
+            type="button"
+            data-q="low"
+            aria-pressed="false"
+            aria-label="Low resolution"
+            data-tip="quality('low')"
+          >
+            low
+          </button>
+          <button
+            class="hc-q"
+            type="button"
+            data-q="minimum"
+            aria-pressed="false"
+            aria-label="Minimum resolution"
+            data-tip="quality('minimum')"
+          >
+            min
+          </button>
+          <span class="hc-sep" aria-hidden="true"></span>
+          <button
+            class="hc-btn"
+            type="button"
+            id="hc-pause"
+            aria-pressed="false"
+            aria-label="Pause the painting"
+            data-tip="pause"
+          >
+            <svg
+              class="i-pause"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z" />
+            </svg>
+            <svg
+              class="i-play"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+              style="display: none"
+            >
+              <path d="M7 4l13 8-13 8z" />
+            </svg>
+          </button>
+          <button
+            class="hc-btn"
+            type="button"
+            id="hc-reset"
+            aria-label="Reset the canvas"
+            data-tip="reset"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M1 4v6h6" />
+              <path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10" />
+            </svg>
+          </button>
+          <button
+            class="hc-btn"
+            type="button"
+            id="hc-save"
+            aria-label="Download as PNG"
+            data-tip="download"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <path d="M7 10l5 5 5-5" />
+              <path d="M12 15V3" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
 
-<header class="hero" id="hero">
-  <div class="hero-info">
-    <h1>Washes</h1>
-    <p class="tag">An interactive watercolor simulation for the browser — a three-layer
-    fluid, pigment, and paper model with Kubelka–Munk compositing, after
-    Curtis&nbsp;et&nbsp;al.&nbsp;1997.</p>
-    <div class="hero-actions">
-      <a class="btn primary" href="demos/playground.html">Open the playground</a>
-      <a class="btn" href="https://github.com/castavridis/washes-js">GitHub</a>
-    </div>
-  </div>
-  <div class="hero-stage">
-    <div class="hero-fallback" aria-hidden="true"></div>
-    <div id="wash-hero" aria-label="Live watercolor canvas — draw on it, or tap to splash"></div>
-    <div class="hero-badge">demo v1.0.22 · engine 2.4.0</div>
-    <div class="hero-hint" id="hero-hint" hidden>it's wet — draw on it, or tap to splash</div>
-    <div class="hero-controls" id="hero-controls" hidden>
-      <button class="hc-ink" type="button" data-ink="0" aria-pressed="true"  aria-label="Paint with the first ink"  data-tip="brush ink"></button>
-      <button class="hc-ink" type="button" data-ink="1" aria-pressed="false" aria-label="Paint with the second ink" data-tip="brush ink"></button>
-      <button class="hc-ink" type="button" data-ink="2" aria-pressed="false" aria-label="Paint with the third ink"  data-tip="brush ink"></button>
-      <span class="hc-sep" aria-hidden="true"></span>
-      <button class="hc-dot" type="button" data-pal="dawn"  aria-pressed="false" aria-label="Dawn inks"  data-tip="dawn — rose · amber · grey-blue"></button>
-      <button class="hc-dot" type="button" data-pal="day"   aria-pressed="false" aria-label="Day inks"   data-tip="day — cerulean · red · amber"></button>
-      <button class="hc-dot" type="button" data-pal="dusk"  aria-pressed="false" aria-label="Dusk inks"  data-tip="dusk — vermilion · violet · gold"></button>
-      <button class="hc-dot" type="button" data-pal="night" aria-pressed="false" aria-label="Night inks" data-tip="night — indigo · teal · warm grey"></button>
-      <span class="hc-sep" aria-hidden="true"></span>
-      <button class="hc-q" type="button" data-q="high"    aria-pressed="false" aria-label="High resolution"    data-tip="quality('high')">high</button>
-      <button class="hc-q" type="button" data-q="medium"  aria-pressed="false" aria-label="Medium resolution"  data-tip="quality('medium')">med</button>
-      <button class="hc-q" type="button" data-q="low"     aria-pressed="false" aria-label="Low resolution"     data-tip="quality('low')">low</button>
-      <button class="hc-q" type="button" data-q="minimum" aria-pressed="false" aria-label="Minimum resolution" data-tip="quality('minimum')">min</button>
-      <span class="hc-sep" aria-hidden="true"></span>
-      <button class="hc-btn" type="button" id="hc-pause" aria-pressed="false" aria-label="Pause the painting" data-tip="pause">
-        <svg class="i-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg>
-        <svg class="i-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="display:none"><path d="M7 4l13 8-13 8z"/></svg>
-      </button>
-      <button class="hc-btn" type="button" id="hc-reset" aria-label="Reset the canvas" data-tip="reset">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 4v6h6"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10"/></svg>
-      </button>
-      <button class="hc-btn" type="button" id="hc-save" aria-label="Download as PNG" data-tip="download">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
-      </button>
-    </div>
-  </div>
-</header>
+    <main>
+      <section>
+        <h2>Demos</h2>
+        <div class="cards">
+          <a class="card" href="demos/playground.html">
+            <h3><span class="swatch b"></span>Playground</h3>
+            <p>
+              The full instrument: every brush, pigment palettes, masks,
+              transparency, the timeline flourish — with built-in docs and the
+              complete changelog (v0.1&nbsp;→&nbsp;v1.0.25).
+            </p>
+          </a>
+          <a class="card" href="demos/snake.html">
+            <h3><span class="swatch r"></span>Serpentine</h3>
+            <p>
+              A watercolor snake — continuous strokes and fading trails, painted
+              live by the engine.
+            </p>
+          </a>
+          <a class="card" href="demos/mask-reveal.html">
+            <h3><span class="swatch a"></span>Develop</h3>
+            <p>
+              Paint to reveal an image — the wash acts as an alpha or luminance
+              mask over what lies beneath.
+            </p>
+          </a>
+          <a class="card" href="demos/washes-lab.html">
+            <h3><span class="swatch b"></span>Washes Lab</h3>
+            <p>
+              The sim as a live texture on a 3D sheet of paper — two independent
+              canvases, one per face, and wet faces fold the sheet their own
+              way. Orbit, zoom, paint on it in space.
+            </p>
+          </a>
+          <a class="card" href="demos/washes-physics.html">
+            <h3><span class="swatch r"></span>Washes Physics</h3>
+            <p>
+              Rigid bodies painting wet paper (matter.js) — drag a body to throw
+              it, click the sheet to drop another; the sheet hangs upright, so
+              fresh paint drips and impacts splash.
+            </p>
+          </a>
+          <a class="card" href="demos/glaze.html">
+            <h3><span class="swatch a"></span>Glazing</h3>
+            <p>
+              One stroke, two sheets — the default mix beside
+              <code>layering: 'glaze'</code>, where paint that has dried stays
+              put, glazes build up, and blue over yellow is not yellow over
+              blue.
+            </p>
+          </a>
+          <a class="card" href="demos/pigment-library.html">
+            <h3><span class="swatch r"></span>Pigment Library</h3>
+            <p>
+              All 12 measured watercolor formulae of Curtis et al. Figure 5 —
+              KM-real swatch cards with ρ/ω/γ meters, palette slots whose
+              length <em>is</em> the channel count (new in 2.6), preset
+              triads, and a dark-paper toggle for the Interference Lilac
+              trick.
+            </p>
+          </a>
+          <a class="card" href="demos/paintbench.html">
+            <h3><span class="swatch b"></span>Painting Bench</h3>
+            <p>
+              A real watercolor setup on a 3D bench (react-three-fiber) — dip
+              the brush in a glass (depth sets the load, and it's finite),
+              swirl pigment from the cakes, paint until the strokes drag dry,
+              rinse and watch the water dirty.
+            </p>
+          </a>
+          <a class="card" href="demos/peony-bloom.html">
+            <h3><span class="swatch r"></span>Bloom Study</h3>
+            <p>
+              A procedural peony — and a ranunculus — unfurling in a colored
+              world: morph-target petals, whorl by whorl, scrub or play the
+              bloom. The 3D scene study the painting demos are built on.
+            </p>
+          </a>
+          <a class="card" href="demos/peony-washes.html">
+            <h3><span class="swatch a"></span>The Bloom Paints Itself</h3>
+            <p>
+              The 3D bloom is the rig, the engine is the renderer — each petal
+              strokes itself onto a portrait sheet as it opens, four library
+              pigments per species, per-species painter cameras, and a
+              <em>drip</em> toggle that tilts the sheet so loaded heels run.
+            </p>
+          </a>
+          <a class="card" href="demos/peony-anim.html">
+            <h3><span class="swatch b"></span>Bloom at 12fps</h3>
+            <p>
+              Hand-painted animation, automated: every frame is a fresh
+              watercolor of the rig at that pose — painted, dried, shot,
+              washed, painted again — flipped in-page at 12fps. Paint from
+              your own view, or record an orbit-and-bloom performance and
+              watch it get painted.
+            </p>
+          </a>
+          <a class="card" href="demos/cube-washes.html">
+            <h3><span class="swatch r"></span>Cube Mirror</h3>
+            <p>
+              A lit six-pigment cube over a sharp horizon, repainted live from
+              your view several times a second — eight simultaneous channels,
+              six style presets from ink&nbsp;&amp;&nbsp;wash to drippy, and
+              wet-physics toggles (gravity, runs, beads, lift).
+            </p>
+          </a>
+        </div>
+      </section>
 
-<main>
-  <section>
-    <h2>Demos</h2>
-    <div class="cards">
-      <a class="card" href="demos/playground.html">
-        <h3><span class="swatch b"></span>Playground</h3>
-        <p>The full instrument: every brush, pigment palettes, masks, transparency,
-        the timeline flourish — with built-in docs and the complete changelog
-        (v0.1&nbsp;→&nbsp;v1.0.22).</p>
-      </a>
-      <a class="card" href="demos/snake.html">
-        <h3><span class="swatch r"></span>Serpentine</h3>
-        <p>A watercolor snake — continuous strokes and fading trails, painted live
-        by the engine.</p>
-      </a>
-      <a class="card" href="demos/mask-reveal.html">
-        <h3><span class="swatch a"></span>Develop</h3>
-        <p>Paint to reveal an image — the wash acts as an alpha or luminance
-        mask over what lies beneath.</p>
-      </a>
-      <a class="card" href="demos/washes-lab.html">
-        <h3><span class="swatch b"></span>Washes Lab</h3>
-        <p>The sim as a live texture on a 3D sheet of paper — two independent
-        canvases, one per face, and wet faces fold the sheet their own way.
-        Orbit, zoom, paint on it in space.</p>
-      </a>
-      <a class="card" href="demos/washes-physics.html">
-        <h3><span class="swatch r"></span>Washes Physics</h3>
-        <p>Rigid bodies painting wet paper (matter.js) — drag a body to throw
-        it, click the sheet to drop another; the sheet hangs upright, so fresh
-        paint drips and impacts splash.</p>
-      </a>
-    </div>
-  </section>
+      <section>
+        <h2>Templates</h2>
+        <p>
+          UI you could actually ship, painted live by the engine — design-system
+          template pages where every surface is watercolor paper.
+        </p>
+        <div class="cards">
+          <a class="card" href="demos/templates/wash-button/index.html">
+            <h3><span class="swatch b"></span>Wash Button</h3>
+            <p>
+              A button whose face is watercolor paper. A ghost cursor wanders
+              it in its own pigment; hovering paints under your pointer,
+              pressing pours a deluge that re-suspends the pigment — plus the
+              default / hover / active / disabled state sheet.
+            </p>
+          </a>
+          <a class="card" href="demos/templates/login-form/index.html">
+            <h3><span class="swatch r"></span>Login Form</h3>
+            <p>
+              A sign-in card on a painted sheet — a grainy cerulean wash pours
+              around the card on load, banks along its edges and the sheet's
+              rims, and lifts in the middle. The sign-in button is the wash
+              button.
+            </p>
+          </a>
+          <a class="card" href="demos/templates/dot-wells/index.html">
+            <h3><span class="swatch a"></span>Dot Wells</h3>
+            <p>
+              The sheet is masked everywhere except a grid of dots, so ink can
+              only move inside the discs — a drop fills a hundred tiny wells
+              that pool, granulate and dry with their own rims; then the sheet
+              is wiped and all 1,500 fill with dye.
+            </p>
+          </a>
+          <a class="card" href="demos/templates/service-blueprint/index.html">
+            <h3><span class="swatch b"></span>Service Blueprint</h3>
+            <p>
+              A swimlane service blueprint — phases × evidence / customer /
+              frontstage / backstage / support — where focusing a phase washes
+              its column, drops blot the pain-point flags, and ripples cross
+              the lines of interaction and visibility.
+            </p>
+          </a>
+        </div>
+      </section>
 
-  <section>
-    <h2>Showcase</h2>
-    <dl class="linkrow">
-      <dt>Pages — product &amp; story pieces</dt>
-      <dd>
-        <a class="pill" href="showcase/pages/brand.html">GRAIN</a>
-        <a class="pill" href="showcase/pages/dolphin.html">Surfacing</a>
-        <a class="pill" href="showcase/pages/vantage.html">VANTAGE</a>
-      </dd>
-      <dt>Studio — brand studies</dt>
-      <dd>
-        <a class="pill" href="showcase/studio/ramp-burn.html">BURN</a>
-        <a class="pill" href="showcase/studio/rippling-current.html">CURRENT</a>
-        <a class="pill" href="showcase/studio/runway-fields.html">FIELDS</a>
-        <a class="pill" href="showcase/studio/shopify-handmade.html">HANDMADE</a>
-        <a class="pill" href="showcase/studio/stripe-meridian.html">Meridian</a>
-        <a class="pill" href="showcase/studio/vercel-prerender.html">prerender</a>
-      </dd>
-      <dt>Personality — ten temperament studies</dt>
-      <dd>
-        <a class="pill" href="showcase/personality/v1-three-studies.html">three studies</a>
-        <a class="pill" href="showcase/personality/v2-live-studies.html">live studies</a>
-        <a class="pill" href="showcase/personality/v3-one-interfering-field.html">interfering field</a>
-        <a class="pill" href="showcase/personality/v4-five-studies.html">five studies</a>
-        <a class="pill" href="showcase/personality/v5-five-studies-continuous.html">continuous</a>
-        <a class="pill" href="showcase/personality/v6-organism.html">organism</a>
-        <a class="pill" href="showcase/personality/v7-words-dissolving.html">words dissolving</a>
-        <a class="pill" href="showcase/personality/v8-temperament-you-touch.html">temperament you touch</a>
-        <a class="pill" href="showcase/personality/v9-light-from-dark.html">light from dark</a>
-        <a class="pill" href="showcase/personality/v10-five-channel-recording.html">five-channel recording</a>
-      </dd>
-      <dt>Labs — physics &amp; experiments</dt>
-      <dd>
-        <a class="pill" href="showcase/labs/washes-marbling.html">Marbling</a>
-        <a class="pill" href="showcase/labs/washes-lab-1.html">Lab I — physics</a>
-        <a class="pill" href="showcase/labs/washes-lab-2.html">Lab II — experimental</a>
-        <a class="pill" href="showcase/labs/washes-gallery.html">demo gallery</a>
-        <a class="pill" href="showcase/labs/washes-two-layer.html">two-layer</a>
-        <a class="pill" href="showcase/labs/washes-v1.1-features.html">v1.1 features</a>
-        <a class="pill" href="showcase/labs/washes-v2-features.html">2.x features</a>
-      </dd>
-    </dl>
-  </section>
+      <section>
+        <h2>Showcase</h2>
+        <dl class="linkrow">
+          <dt>Pages — product &amp; story pieces</dt>
+          <dd>
+            <a class="pill" href="showcase/pages/brand.html">GRAIN</a>
+            <a class="pill" href="showcase/pages/dolphin.html">Surfacing</a>
+            <a class="pill" href="showcase/pages/vantage.html">VANTAGE</a>
+          </dd>
+          <dt>Studio — brand studies</dt>
+          <dd>
+            <a class="pill" href="showcase/studio/ramp-burn.html">BURN</a>
+            <a class="pill" href="showcase/studio/rippling-current.html"
+              >CURRENT</a
+            >
+            <a class="pill" href="showcase/studio/runway-fields.html">FIELDS</a>
+            <a class="pill" href="showcase/studio/shopify-handmade.html"
+              >HANDMADE</a
+            >
+            <a class="pill" href="showcase/studio/stripe-meridian.html"
+              >Meridian</a
+            >
+            <a class="pill" href="showcase/studio/vercel-prerender.html"
+              >prerender</a
+            >
+          </dd>
+          <dt>Personality — ten temperament studies</dt>
+          <dd>
+            <a class="pill" href="showcase/personality/v1-three-studies.html"
+              >three studies</a
+            >
+            <a class="pill" href="showcase/personality/v2-live-studies.html"
+              >live studies</a
+            >
+            <a
+              class="pill"
+              href="showcase/personality/v3-one-interfering-field.html"
+              >interfering field</a
+            >
+            <a class="pill" href="showcase/personality/v4-five-studies.html"
+              >five studies</a
+            >
+            <a
+              class="pill"
+              href="showcase/personality/v5-five-studies-continuous.html"
+              >continuous</a
+            >
+            <a class="pill" href="showcase/personality/v6-organism.html"
+              >organism</a
+            >
+            <a class="pill" href="showcase/personality/v7-words-dissolving.html"
+              >words dissolving</a
+            >
+            <a
+              class="pill"
+              href="showcase/personality/v8-temperament-you-touch.html"
+              >temperament you touch</a
+            >
+            <a class="pill" href="showcase/personality/v9-light-from-dark.html"
+              >light from dark</a
+            >
+            <a
+              class="pill"
+              href="showcase/personality/v10-five-channel-recording.html"
+              >five-channel recording</a
+            >
+          </dd>
+          <dt>Labs — physics &amp; experiments</dt>
+          <dd>
+            <a class="pill" href="showcase/labs/washes-marbling.html"
+              >Marbling</a
+            >
+            <a class="pill" href="showcase/labs/washes-lab-1.html"
+              >Lab I — physics</a
+            >
+            <a class="pill" href="showcase/labs/washes-lab-2.html"
+              >Lab II — experimental</a
+            >
+            <a class="pill" href="showcase/labs/washes-gallery.html"
+              >demo gallery</a
+            >
+            <a class="pill" href="showcase/labs/washes-two-layer.html"
+              >two-layer</a
+            >
+            <a class="pill" href="showcase/labs/washes-v1.1-features.html"
+              >v1.1 features</a
+            >
+            <a class="pill" href="showcase/labs/washes-v2-features.html"
+              >2.x features</a
+            >
+            <a class="pill" href="showcase/labs/washes-liftoff-bead.html"
+              >lift-off bead</a
+            >
+            <a class="pill" href="showcase/labs/washes-coffee-ring.html"
+              >coffee ring</a
+            >
+            <a class="pill" href="showcase/labs/washes-droplet-bead.html"
+              >droplet beading</a
+            >
+            <a class="pill" href="showcase/labs/washes-run-front.html"
+              >rounded run fronts</a
+            >
+          </dd>
+        </dl>
+      </section>
 
-  <section>
-    <h2>The engine</h2>
-    <p><code>washes</code> is a dependency-free npm-shaped package
-    (<a href="https://github.com/castavridis/washes-js/blob/main/engine/README.md">README</a> ·
-    <a href="https://github.com/castavridis/washes-js/blob/main/engine/CHANGELOG.md">changelog 0.98&nbsp;→&nbsp;2.4.0</a>)
-    living in <code>engine/</code>. The stage above is the engine painting for
-    itself — inks mixed for the local hour, strokes choreographed by the
-    timeline sidecar, an opaque canvas (<code>{ opaque: true }</code>, new in
-    2.3.0) in a width-capped frame that fixes the grid cost on any monitor,
-    resolution handed to you as the <code>quality()</code> presets in the
-    corner strip, and it reads its own <code>coverage()</code> before deciding
-    what to paint next.
-    The corner controls re-ink, pause (it still accepts pigment while frozen —
-    deposits bloom on resume), reset, or save the sheet as a PNG.
-    View source — the whole painter is a couple hundred lines.</p>
-<pre><code><span class="c">// ESM / bundlers</span>
+      <section>
+        <h2>The engine</h2>
+        <p>
+          <code>washes</code> is a dependency-free npm-shaped package (<a
+            href="https://github.com/castavridis/washes-js/blob/main/engine/README.md"
+            >README</a
+          >
+          ·
+          <a
+            href="https://github.com/castavridis/washes-js/blob/main/engine/CHANGELOG.md"
+            >changelog 0.98&nbsp;→&nbsp;2.6.2</a
+          >) living in <code>engine/</code>. The stage above is the engine
+          painting for itself — all twelve measured pigments of Curtis et al.
+          Figure&nbsp;5 loaded as simultaneous channels
+          (<code>pigmentLibrary()</code>, new in 2.5; the palette's length
+          <em>is</em> the channel count, new in 2.6), inks mixed for the
+          local hour from real-pigment recipes, the whole engine living in a
+          Web Worker painting through a transferred
+          <code>OffscreenCanvas</code> (<code>createWorkerWashes()</code>, new
+          in 2.6.1 — the page thread only posts verbs), wet paper reading
+          darker until it dries
+          (<code>wetDarken()</code>, new in 2.6), an opaque canvas (<code
+            >{ opaque: true }</code
+          >, new in 2.3.0) in a width-capped frame that fixes the grid cost on
+          any monitor, resolution handed to you as the
+          <code>quality()</code> presets in the corner strip, and it reads its
+          own <code>fadeStats()</code> (a free byproduct of the fade pass, new
+          in 2.6.2) before deciding what to paint next. The
+          corner controls re-ink, pause (it still accepts pigment while frozen —
+          deposits bloom on resume), reset, or save the sheet as a PNG. View
+          source — the whole painter is a couple hundred lines.
+        </p>
+        <pre><code><span class="c">// ESM / bundlers — library slugs resolve to measured K/S (2.5),</span>
+<span class="c">// and the list's length sets the channel count (2.6)</span>
 import { Washes } from './engine/src/index.js';
-const wc = Washes.create(host, { pigments: [{ color: '#2f6fb0' }] });
-wc.paint(0.5, 0.5, 0.06, 'blue', 0.8);
+const wc = Washes.create(host, {
+  pigments: ['french-ultramarine', 'burnt-umber', 'hansa-yellow'],
+});
+wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramarine</span>
 
 <span class="c">&lt;!-- classic script tag --&gt;</span>
 &lt;script src="engine/dist/washes.standalone.js"&gt;&lt;/script&gt;
 &lt;script&gt; const wc = Washes.create(host); &lt;/script&gt;</code></pre>
-    <p>Optional entry points: <code>washes/gpu-sim</code> (WebGL2 backend) and
-    <code>washes/timeline</code> (declarative stroke choreography). Saved brushes
-    live in <a href="https://github.com/castavridis/washes-js/tree/main/presets">presets/</a>.</p>
-  </section>
+        <p>
+          Optional entry points: <code>washes/gpu-sim</code> (WebGL2 backend)
+          and <code>washes/timeline</code> (declarative stroke choreography).
+          Saved brushes live in
+          <a href="https://github.com/castavridis/washes-js/tree/main/presets"
+            >presets/</a
+          >.
+        </p>
+      </section>
 
-  <section>
-    <h2>Paper references</h2>
-    <p>Interactive explainers of the literature the simulation is built on:</p>
-    <div>
-      <a class="pill" href="reference/papers/curtis-watercolor-demo.html">Curtis et al. 1997 — Computer-Generated Watercolor</a>
-      <a class="pill" href="reference/papers/kubelka-munk-glazing-demo.html">Kubelka–Munk glazing</a>
-      <a class="pill" href="reference/papers/mixbox-pigment-mixing-demo.html">Mixbox pigment mixing</a>
-      <a class="pill" href="reference/papers/stam-stable-fluids-demo.html">Stam — Stable Fluids</a>
-      <a class="pill" href="reference/papers/foster-metaxas-mac-grid-demo.html">Foster–Metaxas MAC grid</a>
-      <a class="pill" href="reference/papers/bridson-advection-bench-demo.html">Bridson — advection</a>
-      <a class="pill" href="reference/papers/cfl-condition-demo.html">The CFL condition</a>
-    </div>
-  </section>
+      <section>
+        <h2>Paper references</h2>
+        <p>
+          Interactive explainers of the literature the simulation is built on:
+        </p>
+        <div>
+          <a class="pill" href="reference/papers/curtis-watercolor-demo.html"
+            >Curtis et al. 1997 — Computer-Generated Watercolor</a
+          >
+          <a class="pill" href="reference/papers/kubelka-munk-glazing-demo.html"
+            >Kubelka–Munk glazing</a
+          >
+          <a
+            class="pill"
+            href="reference/papers/mixbox-pigment-mixing-demo.html"
+            >Mixbox pigment mixing</a
+          >
+          <a class="pill" href="reference/papers/stam-stable-fluids-demo.html"
+            >Stam — Stable Fluids</a
+          >
+          <a
+            class="pill"
+            href="reference/papers/foster-metaxas-mac-grid-demo.html"
+            >Foster–Metaxas MAC grid</a
+          >
+          <a
+            class="pill"
+            href="reference/papers/bridson-advection-bench-demo.html"
+            >Bridson — advection</a
+          >
+          <a class="pill" href="reference/papers/cfl-condition-demo.html"
+            >The CFL condition</a
+          >
+        </div>
+      </section>
 
-  <section>
-    <h2>History</h2>
-    <p>The project's full lineage — watercolor v0.1&nbsp;→&nbsp;v1.0 and washes
-    v0.61&nbsp;→&nbsp;v0.98 — is preserved as runnable snapshots in
-    <a href="https://github.com/castavridis/washes-js/tree/main/archive/versions">archive/versions/</a>,
-    alongside the original bundles and build-session transcripts in
-    <a href="https://github.com/castavridis/washes-js/tree/main/archive">archive/</a>.</p>
-  </section>
-</main>
+      <section>
+        <h2>History</h2>
+        <p>
+          The project's full lineage — watercolor v0.1&nbsp;→&nbsp;v1.0 and
+          washes v0.61&nbsp;→&nbsp;v0.98 — is preserved as runnable snapshots in
+          <a
+            href="https://github.com/castavridis/washes-js/tree/main/archive/versions"
+            >archive/versions/</a
+          >, alongside the original bundles and build-session transcripts in
+          <a href="https://github.com/castavridis/washes-js/tree/main/archive"
+            >archive/</a
+          >.
+        </p>
+      </section>
+    </main>
 
-<footer>
-  Washes · MIT · Stephanie · demo v1.0.22 · engine 2.4.0 ·
-  after <a href="https://doi.org/10.1145/258734.258896">Curtis et al., SIGGRAPH 1997</a>
-</footer>
+    <footer>
+      Washes · MIT · Stephanie · demo v1.0.25 · engine 2.6.2 · after
+      <a href="https://doi.org/10.1145/258734.258896"
+        >Curtis et al., SIGGRAPH 1997</a
+      >
+    </footer>
 
-<script type="module">
-  // The header is an organism, in a frame.
-  //
-  // The stage runs the growth system from showcase/personality/v6-organism:
-  // wandering, branching tips that finger forward through the wet sheet
-  // (grow), settle (resolve), recede (dissolve), and regrow — never the
-  // same twice. Where the organism demo premixes ONE compound ink by
-  // stacking weighted dabs of the three stock pigments, the hero premixes
-  // a palette of three per local hour. Everything paints from the same
-  // three physical pigments — Quinacridone Rose, Hansa Yellow, Cerulean
-  // Blue (Curtis et al. Fig. 5) — and Kubelka–Munk does the mixing on the
-  // paper, exactly like a real palette well.
-  //
-  // Performance posture (the v6-organism lesson — its capped square stage
-  // is why it outran the old full-bleed hero): the stage is width-capped
-  // at 60rem, 16:9, which caps the sim grid on any monitor; the canvas is
-  // opaque ({ opaque: true } — no per-frame alpha blending against the
-  // page); and resolution is a viewer control (the quality presets in the
-  // corner strip) instead of the autoPerf governor, so there are no
-  // mid-painting downshift/upshift rebuild hitches. It yields while a
-  // human is painting, sleeps when offscreen, and under
-  // prefers-reduced-motion grows one still organism instead of animating.
-  // Falls back to the static CSS wash if module loading fails (e.g. file://).
-  (async () => {
-    try {
-      const [{ Washes }, { WashesTimeline }] = await Promise.all([
-        import('./engine/src/index.js'),
-        import('./engine/src/washes-timeline.js'),
-      ]);
+    <script type="module">
+      // The header is an organism, in a frame.
+      //
+      // The stage runs the growth system from showcase/personality/v6-organism:
+      // wandering, branching tips that finger forward through the wet sheet
+      // (grow), settle (resolve), recede (dissolve), and regrow — never the
+      // same twice. Where the organism demo premixes ONE compound ink by
+      // stacking weighted dabs of the three stock pigments, the hero premixes
+      // a palette of three per local hour from the real thing: measured
+      // pigments of Curtis et al. Figure 5 (pigmentLibrary(), new in 2.5)
+      // riding as simultaneous channels (the palette's length IS the channel
+      // count, new in 2.6), and Kubelka–Munk does the mixing on the paper,
+      // exactly like a real palette well. v2.6.1: only the CURRENT hour's
+      // pigments board at launch (5–7 channels); swapping hours grows the
+      // palette. v2.6.2: the engine sheds fully-faded channels at each
+      // dissolve's end, so only pigments actually on the sheet are
+      // simulated — new ones join the working set when painted.
+      //
+      // Performance posture (the v6-organism lesson — its capped square stage
+      // is why it outran the old full-bleed hero): the stage is width-capped
+      // at 60rem, 16:9, which caps the sim grid on any monitor; the canvas is
+      // opaque ({ opaque: true } — no per-frame alpha blending against the
+      // page); resolution is a viewer control (the quality presets in the
+      // corner strip) instead of the autoPerf governor, so there are no
+      // mid-painting downshift/upshift rebuild hitches — but the 2.6.1
+      // adaptiveSteps governor IS on: over budget it halves the sim's step
+      // rate (water slows, nothing rebuilds, the painting is untouched).
+      // v2.6.2: the engine itself runs in a Web Worker (createWorkerWashes —
+      // sim, KM render, and paper generation all leave the main thread,
+      // painting through a transferred OffscreenCanvas), with the classic
+      // main-thread engine as a feature-detected fallback; the dissolve
+      // phase polls fadeStats(), a free byproduct of the fade pass, instead
+      // of coverage()'s full-grid scan.
+      // It yields while a human is painting, sleeps when offscreen, and under
+      // prefers-reduced-motion grows one still organism instead of animating.
+      // Falls back to the static CSS wash if module loading fails (e.g. file://).
+      (async () => {
+        try {
 
-      // ---- premixed inks for the hour ----
-      // Each ink is a weight stack over the stock trio [rose, yellow, blue]
-      // — the organism demo's ink() generalized (its body ink stacks
-      // yellow·1.75, rose·1, blue·1). Deposits are physically mixed, so
-      // switching palettes changes what future strokes carry; paint
-      // already on the sheet keeps its color, like real watercolor.
-      const MIXES = {
-        dawn:  [{ n: 'rose light', r: 1.0,  y: 0.5,  b: 0.15 },
-                { n: 'first gold', r: 0.35, y: 1.2,  b: 0 },
-                { n: 'grey blue',  r: 0.3,  y: 0.25, b: 0.95 }],
-        day:   [{ n: 'sky',        r: 0.1,  y: 0.2,  b: 1.15 },
-                { n: 'sun',        r: 0.2,  y: 1.25, b: 0 },
-                { n: 'leaf',       r: 0,    y: 1.0,  b: 0.7 }],
-        dusk:  [{ n: 'ember',      r: 1.0,  y: 0.85, b: 0.1 },
-                { n: 'violet',     r: 0.85, y: 0.25, b: 0.85 },
-                { n: 'old gold',   r: 0.35, y: 1.1,  b: 0.2 }],
-        night: [{ n: 'indigo',     r: 0.6,  y: 0.15, b: 1.25 },
-                { n: 'sea teal',   r: 0.15, y: 0.55, b: 1.0 },
-                { n: 'stone',      r: 0.55, y: 0.6,  b: 0.65 }],
-      };
-      const h = new Date().getHours();
-      const hour = h < 5 ? 'night' : h < 10 ? 'dawn' : h < 17 ? 'day' : h < 21 ? 'dusk' : 'night';
+          // ---- the measured palette: every channel a real pigment ----
+          // v2.6: the palette's length IS the simultaneous channel count, and
+          // v2.5's library resolves slugs to the measured K/S of Curtis et
+          // al. Figure 5. The CPU carries the sim at CH≠3 (the GPU paths
+          // decline, by design) and per-cell cost is linear in the channel
+          // count, so (v2.6.1) only the current hour's pigments ride as
+          // channels at launch — LIB is the full roster, used for the ink
+          // color table and the hour palettes below; the quality strip in
+          // the corner stays the big dial if a machine still struggles.
+          const LIB = [
+            "quinacridone-rose",
+            "indian-red",
+            "cadmium-yellow",
+            "hookers-green",
+            "cerulean-blue",
+            "burnt-umber",
+            "cadmium-red",
+            "brilliant-orange",
+            "hansa-yellow",
+            "phthalo-green",
+            "french-ultramarine",
+            "interference-lilac",
+          ];
+          // v2.6.1 — the hero carries only the pigments the CURRENT hour's
+          // inks actually touch (5–7 of the 12), not the whole library:
+          // per-cell sim and KM-render cost is linear in the channel count,
+          // so the full-library poetry cost ~2x before anyone drew a
+          // stroke. Swapping palettes GROWS the channel set (growing
+          // preserves existing paint exactly — v2.6 resize semantics), and
+          // v2.6.2 closes the loop: the engine re-censuses the sheet when
+          // a dissolve's fadePainting(0) lands, so pigments whose paint
+          // has fully faded leave the active set again. A long session
+          // pays for the pigments still on the paper — typically one
+          // generation's premix — not the union of every hour visited.
+          const hourPigs = (name) => {
+            const list = [];
+            for (const m of MIXES[name])
+              for (const s in m.w) if (!list.includes(s)) list.push(s);
+            return list;
+          };
+          let IDX = {};
 
-      const host = document.getElementById('wash-hero');
-      // v2.2 createAsync: paper generation is time-sliced, so the page no
-      // longer freezes ~1s during boot. loader:false — the CSS
-      // .hero-fallback behind the canvas is already this hero's veil.
-      // pointer:false — the premix brush paints through mixLine below
-      // (engine-native pointer strokes carry a single pigment).
-      // opaque:true (v2.3) — { alpha:false } display context; the engine
-      // paints its own paper backdrop, and the compositor stops alpha-
-      // blending the layer against the page every frame.
-      const wc = await Washes.createAsync(host, { loader: false, pointer: false, opaque: true });
-      wc.paperColor('#faf5ec');                      // seamless with the page
-      wc.evaporation(7.5);                           // slower dry — washes linger and bloom longer
-      // resolution is a viewer control (the quality presets in the corner
-      // strip) — the autoPerf governor is off; the capped stage keeps the
-      // default grid affordable everywhere
-      wc.run('until-dry');
-      // Deposit weight is a compromise between the old hero's feather
-      // strokes (0.075/2) and the organism's dense trails (1.3/1.2) — the
-      // premix stacks up to 3 passes per mark, so this is the first dial
-      // to turn in browser QA if strokes read too heavy or too pale.
-      wc.paintLoad(0.35).waterLoad(1.6);
-      wc.edgeMode('closed-gravity');                 // sheet keeps its mass, but feels the tilt
-      wc.gravityDirection('down');
-      wc.gravityStrength(2);                         // double pull — washes race down the page
-      wc.edgeDarkening(true);                        // dark rims as blooms dry (Curtis §4.3.3) — explicit, not default-dependent
-      const fitBrush = () => wc.brushSize((host.clientHeight / 5) / 2 / Math.min(host.clientWidth, host.clientHeight));  // brush ⌀ = hero height / 5, as a v2 radius fraction
-      fitBrush();
+          // ---- premixed inks for the hour ----
+          // Each ink is a weight stack over NAMED library pigments — real
+          // watercolor recipes (cerulean greyed with burnt umber, ultramarine
+          // knocked to indigo with umber, a red-green neutral for stone)
+          // instead of the old eyeballed weights over the stock trio.
+          // Deposits are physically mixed, so switching palettes changes what
+          // future strokes carry; paint already on the sheet keeps its color,
+          // like real watercolor. Across the four hours the inks touch all
+          // twelve pigments — dusk's violet carries Interference Lilac, the
+          // mica paint that scatters more than it absorbs.
+          const MIXES = {
+            dawn: [
+              {
+                n: "first rose",
+                w: { "quinacridone-rose": 1.0, "brilliant-orange": 0.2 },
+              },
+              {
+                n: "dawn gold",
+                w: { "brilliant-orange": 0.85, "hansa-yellow": 0.5 },
+              },
+              {
+                n: "grey blue",
+                w: { "cerulean-blue": 1.0, "burnt-umber": 0.25 },
+              },
+            ],
+            day: [
+              {
+                n: "sky",
+                w: { "french-ultramarine": 0.9, "cerulean-blue": 0.35 },
+              },
+              { n: "sun", w: { "cadmium-yellow": 1.15 } },
+              {
+                n: "leaf",
+                w: { "hookers-green": 0.95, "hansa-yellow": 0.35 },
+              },
+            ],
+            dusk: [
+              {
+                n: "ember",
+                w: { "cadmium-red": 1.0, "brilliant-orange": 0.35 },
+              },
+              {
+                n: "violet shimmer",
+                w: {
+                  "quinacridone-rose": 0.6,
+                  "french-ultramarine": 0.75,
+                  "interference-lilac": 0.6,
+                },
+              },
+              {
+                n: "old gold",
+                w: { "hansa-yellow": 1.0, "burnt-umber": 0.35 },
+              },
+            ],
+            night: [
+              {
+                n: "indigo",
+                w: { "french-ultramarine": 1.05, "burnt-umber": 0.45 },
+              },
+              {
+                n: "sea teal",
+                w: { "phthalo-green": 0.85, "cerulean-blue": 0.5 },
+              },
+              {
+                n: "stone",
+                w: {
+                  "indian-red": 0.6,
+                  "hookers-green": 0.4,
+                  "cadmium-yellow": 0.2,
+                },
+              },
+            ],
+          };
+          const h = new Date().getHours();
+          const hour =
+            h < 5
+              ? "night"
+              : h < 10
+                ? "dawn"
+                : h < 17
+                  ? "day"
+                  : h < 21
+                    ? "dusk"
+                    : "night";
 
-      const hint = document.getElementById('hero-hint');
-      const hintFor = (name) => { hint.textContent = `inks premixed for ${name} — draw on it, or tap to splash`; };
-      hintFor(hour);
-      hint.hidden = false;
-
-      const rand = (a, b) => a + Math.random() * (b - a);
-
-      // ---- the mix: stacked stock-pigment dabs (organism ink(), generalized) ----
-      let palName = hour, paused = false;
-      let inkIdx = 0;
-      const ink = () => MIXES[palName][inkIdx];
-      const mixDab = (m, x, y, nr, a) => {
-        if (m.r) wc.paint(x, y, nr, 0, a * m.r);
-        if (m.y) wc.paint(x, y, nr, 1, a * m.y);
-        if (m.b) wc.paint(x, y, nr, 2, a * m.b);
-      };
-      const mixLine = (m, x0, y0, x1, y1, nr, a) => {
-        if (m.r) wc.line(x0, y0, x1, y1, { pigment: 0, nradius: nr, strength: a * m.r });
-        if (m.y) wc.line(x0, y0, x1, y1, { pigment: 1, nradius: nr, strength: a * m.y });
-        if (m.b) wc.line(x0, y0, x1, y1, { pigment: 2, nradius: nr, strength: a * m.b });
-      };
-      const mixComponent = (m) => {                  // weighted-random single pigment from a mix
-        const t = Math.random() * (m.r + m.y + m.b);
-        return t < m.r ? 0 : t < m.r + m.y ? 1 : 2;
-      };
-      // Approximate display color of a mix — multiplicative (subtractive)
-      // filtering of eyeballed stock hexes. UI dots only; the paper is truth.
-      const STOCK_T = [[0.76, 0.23, 0.44], [0.93, 0.77, 0.17], [0.18, 0.44, 0.62]];
-      const mixHex = (m) => {
-        const w = [m.r, m.y, m.b];
-        const ch = [0, 1, 2].map((c) => {
-          let t = 1;
-          for (let p = 0; p < 3; p++) t *= Math.pow(STOCK_T[p][c], w[p] * 0.8);
-          return Math.round(Math.pow(t, 1 / 1.8) * 255);
-        });
-        return `rgb(${ch[0]},${ch[1]},${ch[2]})`;
-      };
-
-      // ---- awareness: only paint when someone could be watching ----
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let inView = true;
-      new IntersectionObserver(([e]) => { inView = e.isIntersecting; }, { threshold: 0.15 }).observe(host);
-      let quietUntil = 0;                            // the painter yields to a human
-      const noteHuman = (e) => { if (e.type === 'pointerdown' || e.buttons) quietUntil = performance.now() + 9000; };
-      host.addEventListener('pointerdown', noteHuman, { passive: true });
-      host.addEventListener('pointermove', noteHuman, { passive: true });
-      const humanActive = () => performance.now() < quietUntil;
-
-      // ---- the organism (ported from v6-organism, normalized space) ----
-      // Genome, hero-tuned: excitement drives step + branching, sincerity
-      // the wander, ruggedness the sag + trail girth. No lattice masks here
-      // — mask lines would also reject the visitor's own strokes.
-      const EXCITE = 0.85, SINCERE = 0.7, RUGGED = 0.5;
-      let tips = [], phase = 'grow', phaseMs = 0, gen = 0, bodyMix = MIXES[hour][0];
-
-      const spawnGen = () => {
-        gen++;
-        bodyMix = MIXES[palName][gen % 3];           // each generation grows in the next premix
-        tips = [];
-        const k = 1 + Math.floor(Math.random() * 2);
-        for (let i = 0; i < k; i++) {
-          const a = Math.random() * 6.28318;
-          tips.push({ x: rand(0.3, 0.7), y: rand(0.3, 0.62), hx: Math.cos(a), hy: Math.sin(a), life: rand(90, 200) });
-        }
-        phase = 'grow'; phaseMs = 0;
-      };
-
-      const grow = () => {
-        const step = 0.011 * (0.7 + EXCITE * 0.6);
-        const vmag = 0.5 + EXCITE * 0.45;
-        const jit = 0.14 + SINCERE * 0.45;
-        const branchP = 0.014 + EXCITE * 0.05;
-        const newTips = [];
-        for (const tp of tips) {
-          const ja = (Math.random() * 2 - 1) * jit, c = Math.cos(ja), s = Math.sin(ja);
-          let hx = tp.hx * c - tp.hy * s, hy = tp.hx * s + tp.hy * c;
-          hy += RUGGED * 0.045;                      // sediment sag, with the gravity story
-          const mag = Math.hypot(hx, hy) || 1; hx /= mag; hy /= mag; tp.hx = hx; tp.hy = hy;
-          tp.x += hx * step; tp.y += hy * step; tp.life--;
-          const nr = 0.013 + RUGGED * 0.012;
-          mixDab(bodyMix, tp.x, tp.y, nr, 0.5);
-          wc.stir(tp.x, tp.y, hx * vmag, hy * vmag, nr * 1.4);   // viscous fingering forward
-          if (Math.random() < branchP && tips.length + newTips.length < 28) {
-            const ba = (Math.random() < 0.5 ? 1 : -1) * (0.6 + Math.random() * 0.55);
-            const bc = Math.cos(ba), bs = Math.sin(ba);
-            newTips.push({ x: tp.x, y: tp.y, hx: hx * bc - hy * bs, hy: hx * bs + hy * bc, life: rand(50, 130) });
+          const host = document.getElementById("wash-hero");
+          // v2.6.2 — worker mode first: the WHOLE engine (sim, KM render,
+          // paper generation) runs in a module worker and paints through a
+          // transferred OffscreenCanvas, so every millisecond of watercolor
+          // work leaves the main thread — scrolling and typing stay at full
+          // rate however hard the 5–12-channel sheet works. The proxy posts
+          // verbs fire-and-forget in order (same call shapes as the direct
+          // instance); reads go through ask() below. Where module workers
+          // or transferControlToOffscreen are missing, fall back to the
+          // classic main-thread createAsync (v2.2: time-sliced paper, so
+          // boot never freezes). Options either way: pointer:false — the
+          // premix brush paints through mixLine below; opaque:true (v2.3) —
+          // { alpha:false } display context, engine paints its own paper
+          // backdrop; pigments (v2.6.1) — only this hour's 5–7 channels
+          // board at launch; adaptiveSteps (v2.6.1) — under load, one
+          // simStep per frame instead of two.
+          // v2.6.2 — phones boot at the low preset's resolution with a
+          // capped display raster. Decided PAGE-side (the engine's own
+          // qualityHint uses matchMedia, which a worker doesn't have):
+          // pointer:coarse → the low preset's scale (explicit scale wins,
+          // so the FIRST build is already cheap — no rebuild) and
+          // canvasScale ≤ 1.5 (a dpr-3 phone otherwise paints 9× the
+          // display pixels for no visible gain at arm's length). The
+          // quality strip still hands the viewer the dial.
+          const coarse = matchMedia("(pointer: coarse)").matches;
+          const bootOpts = {
+            pointer: false,
+            opaque: true,
+            pigments: hourPigs(hour),
+            adaptiveSteps: true,
+            ...(coarse
+              ? {
+                  scale: 2.75, // = quality('low')
+                  canvasScale: Math.min(window.devicePixelRatio || 1, 1.5),
+                }
+              : {}),
+          };
+          let wc = null,
+            isWorker = false;
+          try {
+            const { createWorkerWashes } = await import(
+              "./engine/src/washes-worker-host.js"
+            );
+            wc = createWorkerWashes(host, bootOpts);
+            await wc.ready;
+            isWorker = true;
+          } catch (err) {
+            try {
+              if (wc) wc.destroy();
+            } catch (_) {}
+            console.info("washes hero: worker mode unavailable —", err);
+            // v2.6.2 — a THIRD rung: under file:// (double-clicked page)
+            // BOTH dynamic import()s above are CORS-blocked, which used
+            // to kill the hero outright. Classic scripts are exempt, so
+            // fall through to the standalone bundle's global.
+            let Washes;
+            try {
+              ({ Washes } = await import("./engine/src/index.js"));
+            } catch (err2) {
+              console.info("washes hero: ESM unavailable —", err2);
+              Washes = await new Promise((resolve, reject) => {
+                if (window.Washes) return resolve(window.Washes);
+                const s = document.createElement("script");
+                s.src = "./engine/dist/washes.standalone.js";
+                s.onload = () =>
+                  window.Washes
+                    ? resolve(window.Washes)
+                    : reject(new Error("standalone loaded, no global"));
+                s.onerror = () =>
+                  reject(new Error("standalone bundle failed to load"));
+                document.head.appendChild(s);
+              });
+            }
+            wc = await Washes.createAsync(host, {
+              loader: false, // the CSS .hero-fallback is already the veil
+              ...bootOpts,
+            });
           }
-        }
-        tips = tips.concat(newTips).filter((tp) => tp.life > 0 && tp.x > 0.02 && tp.x < 0.98 && tp.y > 0.03 && tp.y < 0.97);
-      };
-
-      // grow → resolve → dissolve → regrow, on a painter-clock that only
-      // advances while the painter is allowed to work (visible, unpaused,
-      // human not mid-stroke). Dissolve fades EVERYTHING — visitor marks
-      // recede with the organism, then the sheet regrows clean.
-      let frameParity = 0;
-      wc.onFrame((dt) => {
-        if (document.hidden || !inView || humanActive() || paused || reduced) return;
-        phaseMs += Math.min(dt, 100);
-        if (phase === 'grow') {
-          if ((frameParity ^= 1)) grow();            // every other frame — hero-size economy
-          if (tips.length === 0 || phaseMs > 14000) { wc.dry(); phase = 'resolve'; phaseMs = 0; }
-        } else if (phase === 'resolve') {
-          if (phaseMs > 2800) { wc.fadePainting(1400); phase = 'dissolve'; phaseMs = 0; }
-        } else if (phase === 'dissolve') {
-          // coverage() is a full-grid scan — sample it sparsely
-          if ((frameParity = (frameParity + 1) % 24) === 0 || phaseMs > 9000) {
-            if (wc.coverage(0.04) < 0.02 || phaseMs > 9000) { wc.fadePainting(0); spawnGen(); }
-          }
-        }
-      });
-
-      // ---- opening: sign the page in the hour's first premix, then grow ----
-      const bezier = (a, c, b, n = 24) => {
-        const pts = [];
-        for (let i = 0; i <= n; i++) {
-          const t = i / n, u = 1 - t;
-          pts.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0],
-                    u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]);
-        }
-        return pts;
-      };
-      const flourish = () => {
-        // the title lives above the frame now, so the signature is a loose
-        // horizontal stroke across the sheet's upper reach instead of an
-        // underline beneath the glyphs
-        const y = 0.14 + rand(-0.02, 0.02);
-        return bezier([0.08, y + rand(-0.012, 0.012)],
-                      [0.5,  y + 0.05],
-                      [0.92, y - 0.012]);
-      };
-      const opening = async () => {
-        // three concurrent timeline passes, one per stock pigment — the
-        // stroke premixes live, on the paper
-        const pts = flourish(), m = MIXES[palName][0];
-        const passes = [];
-        const pass = (pigment, w) => new WashesTimeline(wc).once(pts, {
-          duration: 1400, easing: 'easeOutCubic', pigment, nradius: 0.011, strength: 0.55 * w,
-        });
-        if (m.r) passes.push(pass(0, m.r));
-        if (m.y) passes.push(pass(1, m.y));
-        if (m.b) passes.push(pass(2, m.b));
-        await Promise.all(passes);
-      };
-
-      // ---- interaction: drag paints the premix; a clean tap splashes ----
-      const toNorm = (e) => {
-        const r = host.getBoundingClientRect();
-        return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
-      };
-      let drawing = false, lx = 0, ly = 0, downAt = 0, downX = 0, downY = 0;
-      host.addEventListener('pointerdown', (e) => {
-        downAt = performance.now(); downX = e.clientX; downY = e.clientY;
-        drawing = true; [lx, ly] = toNorm(e);
-      }, { passive: true });
-      host.addEventListener('pointermove', (e) => {
-        if (!drawing || !(e.buttons & 1 || e.pointerType !== 'mouse')) return;
-        const [x, y] = toNorm(e);
-        if (Math.hypot(x - lx, y - ly) < 0.004) return;
-        mixLine(ink(), lx, ly, x, y, wc.brushSize(), 0.55);
-        lx = x; ly = y;
-      }, { passive: true });
-      const penOff = () => { drawing = false; };
-      host.addEventListener('pointerup', penOff, { passive: true });
-      host.addEventListener('pointercancel', penOff, { passive: true });
-      host.addEventListener('pointerleave', penOff, { passive: true });
-
-      host.addEventListener('pointerup', (e) => {
-        if (performance.now() - downAt > 260 || Math.hypot(e.clientX - downX, e.clientY - downY) > 9) return;
-        const [x, y] = toNorm(e);
-        const R = wc.brushSize();  // v2 brushSize() IS the normalized radius fraction
-        const m = ink();
-        // impact blob — the full premix stacked at a random size, up to
-        // half the brush; overlapping off-center dabs read as one splat
-        const C = R * rand(0.3, 0.5);
-        mixDab(m, x, y, C, 0.85);
-        for (let i = 0; i < 3; i++)
-          mixDab(m, x + rand(-C, C) * 0.4, y + rand(-C, C) * 0.4, C * rand(0.55, 0.85), 0.6);
-        // ejecta — droplets each carry ONE weighted-random component of the
-        // premix (a splash separates a mix back into its pigments); many
-        // near, few far (u² bias); far droplets streak; gravity favors the
-        // downward throw and the fluid gets an outward shove
-        for (let i = 0, n = 12; i < n; i++) {
-          const a = (i / n) * Math.PI * 2 + rand(-0.25, 0.25);
-          const u = Math.random(), d = R * (0.9 + 2.1 * u * u);
-          const dy = Math.sin(a) * (Math.sin(a) > 0 ? 1.15 : 0.85);
-          const px = x + Math.cos(a) * d, py = y + dy * d;
-          const size = Math.max(0.004, R * (0.16 - 0.11 * u)), s = 0.55 - 0.25 * u;
-          const p = mixComponent(m);                 // droplet + its streak share a pigment
-          wc.paint(px, py, size, p, s);
-          if (d > R * 1.5) wc.paint(px + Math.cos(a) * size * 2, py + dy * size * 2, size * 0.6, p, s * 0.7);
-          if (i % 3 === 0) wc.stir(x + Math.cos(a) * R * 0.5, y + dy * R * 0.5, Math.cos(a) * 3, dy * 3, R * 0.5);
-        }
-      }, { passive: true });
-
-      // ---- viewer controls: inks · pause · reset · save ----
-      const controls = document.getElementById('hero-controls');
-      const dots = controls.querySelectorAll('.hc-dot');
-      const inkDots = controls.querySelectorAll('.hc-ink');
-      const paintInkDots = () => inkDots.forEach((d, i) => {
-        d.style.background = mixHex(MIXES[palName][i]);
-        d.dataset.tip = MIXES[palName][i].n;
-      });
-      dots.forEach((dot) => {
-        const name = dot.dataset.pal;
-        const [a, b, c] = MIXES[name].map(mixHex);
-        dot.style.background = `conic-gradient(${a} 0 33.4%, ${b} 0 66.7%, ${c} 0)`;
-        dot.setAttribute('aria-pressed', String(name === palName));
-        dot.addEventListener('click', () => {
-          // premixes are physical — new strokes (and the next generation)
-          // carry the new palette; paint already on the sheet keeps its
-          // color, exactly like a real palette swap mid-painting
-          palName = name;
-          bodyMix = MIXES[palName][gen % 3];
-          hintFor(name);
-          paintInkDots();
-          dots.forEach((d) => d.setAttribute('aria-pressed', String(d === dot)));
-        });
-      });
-      paintInkDots();
-      inkDots.forEach((dot, i) => dot.addEventListener('click', () => {
-        inkIdx = i;
-        inkDots.forEach((d, j) => d.setAttribute('aria-pressed', String(j === i)));
-      }));
-      // resolution presets — the governor is off; the viewer holds the dial.
-      // quality() rescales art-preservingly (v1.6.1), so the painting
-      // survives the switch; the hint line echoes the call and the new grid.
-      const qBtns = controls.querySelectorAll('.hc-q');
-      qBtns.forEach((btn) => btn.addEventListener('click', () => {
-        const name = btn.dataset.q;
-        wc.quality(name);
-        qBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-        const s = wc.state();
-        hint.textContent = `quality('${name}') — grid ${s.gridWidth}×${s.gridHeight}`;
-        hint.hidden = false;
-      }));
-      const pauseBtn = document.getElementById('hc-pause');
-      const setPauseUI = () => {
-        pauseBtn.setAttribute('aria-pressed', String(paused));
-        pauseBtn.setAttribute('aria-label', paused ? 'Resume the painting' : 'Pause the painting');
-        pauseBtn.dataset.tip = paused ? 'resume' : 'pause';
-        pauseBtn.querySelector('.i-pause').style.display = paused ? 'none' : '';
-        pauseBtn.querySelector('.i-play').style.display  = paused ? '' : 'none';
-      };
-      pauseBtn.addEventListener('click', () => {
-        paused = !paused;
-        // frozen but still accepting pigment — deposits sit inert and bloom on resume
-        if (paused) wc.pause({ acceptInput: true }); else wc.resume();
-        setPauseUI();
-      });
-      document.getElementById('hc-reset').addEventListener('click', () => {
-        if (paused) { paused = false; wc.resume(); setPauseUI(); }
-        wc.clearPaint();                             // keeps every setting; wipes the sheet
-        wc.fadePainting(0);
-        spawnGen();                                  // a fresh organism takes the clean sheet
-        quietUntil = performance.now() + 9000;       // ...after the human's first marks
-      });
-      document.getElementById('hc-save').addEventListener('click', async () => {
-        const blob = await wc.exportImage({ asBlob: true });
-        const url = URL.createObjectURL(blob);
-        const a = Object.assign(document.createElement('a'),
-          { href: url, download: `washes-${palName}-${Date.now()}.png` });
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
-      });
-      controls.hidden = false;
-
-      // ---- resize: rebuild the grid (preserving), re-sign the sheet ----
-      // tips live in normalized coords, so the organism survives rescale
-      let lastW = host.clientWidth, lastH = host.clientHeight, rzTimer = 0;
-      new ResizeObserver(() => {
-        if (Math.abs(host.clientWidth - lastW) < 90 && Math.abs(host.clientHeight - lastH) < 90) return;
-        clearTimeout(rzTimer);
-        rzTimer = setTimeout(() => {
-          lastW = host.clientWidth; lastH = host.clientHeight;
-          wc.remeasure();
+          host.dataset.engineMode = isWorker ? "worker" : "main";
+          // ask(verb, …args) — an awaited read on either engine home.
+          const ask = isWorker
+            ? (m, ...a) => wc.call(m, ...a)
+            : (m, ...a) => Promise.resolve(wc[m](...a));
+          // The palette is page-authored (library slugs only), so the
+          // slug → channel map needs no engine read: growth appends, and
+          // v2.6 growing preserves channel order.
+          let curSlugs = hourPigs(hour).slice();
+          const reindex = () =>
+            (IDX = Object.fromEntries(curSlugs.map((s, i) => [s, i])));
+          reindex();
+          wc.paperColor("#faf5ec"); // seamless with the page
+          wc.wetDarken(0.35); // v2.6 — the wet sheet reads darker until it dries
+          wc.evaporation(7.5); // slower dry — washes linger and bloom longer
+          // resolution is a viewer control (the quality presets in the corner
+          // strip) — the autoPerf governor is off; the capped stage keeps the
+          // default grid affordable everywhere
+          wc.run("until-dry");
+          // Deposit weight is a compromise between the old hero's feather
+          // strokes (0.075/2) and the organism's dense trails (1.3/1.2) — the
+          // premix stacks up to 3 passes per mark, so this is the first dial
+          // to turn in browser QA if strokes read too heavy or too pale.
+          wc.paintLoad(0.35).waterLoad(1.6);
+          wc.edgeMode("closed-gravity"); // sheet keeps its mass, but feels the tilt
+          wc.gravityDirection("down");
+          wc.gravityStrength(2); // double pull — washes race down the page
+          wc.edgeDarkening(true); // dark rims as blooms dry (Curtis §4.3.3) — explicit, not default-dependent
+          // brush ⌀ = hero height / 5, as a v2 radius fraction. The page
+          // keeps its own copy (brushR) so pointer handlers never read
+          // back across the worker boundary.
+          let brushR = 0;
+          const fitBrush = () => {
+            brushR =
+              host.clientHeight /
+              5 /
+              2 /
+              Math.min(host.clientWidth, host.clientHeight);
+            wc.brushSize(brushR);
+          };
           fitBrush();
-          opening();
-        }, 350);
-      }).observe(host);
 
-      await opening();
-      // no texture mode — the default 'wet' brush everywhere (the organism
-      // page runs salt grain; the hero reads cleaner without it)
-      if (reduced) {
-        // one still organism: grow synchronously, settle, done
-        spawnGen();
-        for (let i = 0; i < 130 && tips.length; i++) grow();
-        wc.dry();
-      } else {
-        spawnGen();
-      }
-    } catch (err) {
-      console.warn('Washes hero unavailable, using static fallback:', err);
-    }
-  })();
-</script>
+          const hint = document.getElementById("hero-hint");
+          const hintFor = (name) => {
+            hint.textContent = `inks premixed for ${name} — draw on it, or tap to splash`;
+          };
+          hintFor(hour);
+          hint.hidden = false;
 
-</body>
+          const rand = (a, b) => a + Math.random() * (b - a);
+
+          // ---- the mix: stacked library-pigment dabs (organism ink(), generalized) ----
+          let palName = hour,
+            paused = false;
+          let inkIdx = 0;
+          const ink = () => MIXES[palName][inkIdx];
+          const mixDab = (m, x, y, nr, a) => {
+            for (const s in m.w) wc.paint(x, y, nr, IDX[s], a * m.w[s]);
+          };
+          const mixLine = (m, x0, y0, x1, y1, nr, a) => {
+            for (const s in m.w)
+              wc.line(x0, y0, x1, y1, {
+                pigment: IDX[s],
+                nradius: nr,
+                strength: a * m.w[s],
+              });
+          };
+          const mixComponent = (m) => {
+            // weighted-random single pigment channel from a mix
+            const es = Object.entries(m.w);
+            let t = Math.random() * es.reduce((sum, [, w]) => sum + w, 0);
+            for (const [s, w] of es) if ((t -= w) < 0) return IDX[s];
+            return IDX[es[0][0]];
+          };
+          // Approximate display color of a mix — multiplicative (subtractive)
+          // filtering of each pigment's own KM-rendered swatch
+          // (pigmentColor(), new in 2.5), so the UI dots derive from the
+          // measured K/S instead of eyeballed hexes. UI only; the paper is
+          // truth.
+          const T = {};
+          await Promise.all(
+            LIB.map(async (s) => {
+              const hex = await ask("pigmentColor", s);
+              T[s] = [1, 3, 5].map((i) =>
+                Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 1.8),
+              );
+            }),
+          );
+          const mixHex = (m) => {
+            const ch = [0, 1, 2].map((c) => {
+              let t = 1;
+              for (const s in m.w) t *= Math.pow(T[s][c], m.w[s] * 0.8);
+              return Math.round(Math.pow(t, 1 / 1.8) * 255);
+            });
+            return `rgb(${ch[0]},${ch[1]},${ch[2]})`;
+          };
+
+          // ---- awareness: only paint when someone could be watching ----
+          const reduced = matchMedia(
+            "(prefers-reduced-motion: reduce)",
+          ).matches;
+          let inView = true;
+          new IntersectionObserver(
+            ([e]) => {
+              inView = e.isIntersecting;
+            },
+            { threshold: 0.15 },
+          ).observe(host);
+          let quietUntil = 0; // the painter yields to a human
+          const noteHuman = (e) => {
+            if (e.type === "pointerdown" || e.buttons)
+              quietUntil = performance.now() + 9000;
+          };
+          host.addEventListener("pointerdown", noteHuman, { passive: true });
+          host.addEventListener("pointermove", noteHuman, { passive: true });
+          const humanActive = () => performance.now() < quietUntil;
+
+          // ---- the organism (ported from v6-organism, normalized space) ----
+          // Genome, hero-tuned: excitement drives step + branching, sincerity
+          // the wander, ruggedness the sag + trail girth. No lattice masks here
+          // — mask lines would also reject the visitor's own strokes.
+          const EXCITE = 0.85,
+            SINCERE = 0.7,
+            RUGGED = 0.5;
+          let tips = [],
+            phase = "grow",
+            phaseMs = 0,
+            gen = 0,
+            bodyMix = MIXES[hour][0];
+
+          const spawnGen = () => {
+            gen++;
+            bodyMix = MIXES[palName][gen % 3]; // each generation grows in the next premix
+            tips = [];
+            const k = 1 + Math.floor(Math.random() * 2);
+            for (let i = 0; i < k; i++) {
+              const a = Math.random() * 6.28318;
+              tips.push({
+                x: rand(0.3, 0.7),
+                y: rand(0.3, 0.62),
+                hx: Math.cos(a),
+                hy: Math.sin(a),
+                life: rand(90, 200),
+              });
+            }
+            phase = "grow";
+            phaseMs = 0;
+          };
+
+          const grow = () => {
+            const step = 0.011 * (0.7 + EXCITE * 0.6);
+            const vmag = 0.5 + EXCITE * 0.45;
+            const jit = 0.14 + SINCERE * 0.45;
+            const branchP = 0.014 + EXCITE * 0.05;
+            const newTips = [];
+            for (const tp of tips) {
+              const ja = (Math.random() * 2 - 1) * jit,
+                c = Math.cos(ja),
+                s = Math.sin(ja);
+              let hx = tp.hx * c - tp.hy * s,
+                hy = tp.hx * s + tp.hy * c;
+              hy += RUGGED * 0.045; // sediment sag, with the gravity story
+              const mag = Math.hypot(hx, hy) || 1;
+              hx /= mag;
+              hy /= mag;
+              tp.hx = hx;
+              tp.hy = hy;
+              tp.x += hx * step;
+              tp.y += hy * step;
+              tp.life--;
+              const nr = 0.013 + RUGGED * 0.012;
+              mixDab(bodyMix, tp.x, tp.y, nr, 0.5);
+              wc.stir(tp.x, tp.y, hx * vmag, hy * vmag, nr * 1.4); // viscous fingering forward
+              if (
+                Math.random() < branchP &&
+                tips.length + newTips.length < 28
+              ) {
+                const ba =
+                  (Math.random() < 0.5 ? 1 : -1) * (0.6 + Math.random() * 0.55);
+                const bc = Math.cos(ba),
+                  bs = Math.sin(ba);
+                newTips.push({
+                  x: tp.x,
+                  y: tp.y,
+                  hx: hx * bc - hy * bs,
+                  hy: hx * bs + hy * bc,
+                  life: rand(50, 130),
+                });
+              }
+            }
+            tips = tips
+              .concat(newTips)
+              .filter(
+                (tp) =>
+                  tp.life > 0 &&
+                  tp.x > 0.02 &&
+                  tp.x < 0.98 &&
+                  tp.y > 0.03 &&
+                  tp.y < 0.97,
+              );
+          };
+
+          // grow → resolve → dissolve → regrow, on a painter-clock that only
+          // advances while the painter is allowed to work (visible, unpaused,
+          // human not mid-stroke). Dissolve fades EVERYTHING — visitor marks
+          // recede with the organism, then the sheet regrows clean.
+          // v2.6.2 — the painter runs on the page's own rAF clock instead of
+          // wc.onFrame: in worker mode engine frames happen off-thread, and
+          // the page only posts verbs. Same cadence (onFrame fired once per
+          // engine frame ≈ once per rAF).
+          let frameParity = 0;
+          let covPending = false;
+          let lastPainterT = performance.now();
+          const painterTick = () => {
+            requestAnimationFrame(painterTick);
+            const now = performance.now();
+            const dt = now - lastPainterT;
+            lastPainterT = now;
+            if (
+              document.hidden ||
+              !inView ||
+              humanActive() ||
+              paused ||
+              reduced
+            )
+              return;
+            phaseMs += Math.min(dt, 100);
+            if (phase === "grow") {
+              if ((frameParity ^= 1)) grow(); // every other frame — hero-size economy
+              if (tips.length === 0 || phaseMs > 14000) {
+                wc.dry();
+                phase = "resolve";
+                phaseMs = 0;
+              }
+            } else if (phase === "resolve") {
+              if (phaseMs > 2800) {
+                wc.fadePainting(1400);
+                phase = "dissolve";
+                phaseMs = 0;
+              }
+            } else if (phase === "dissolve") {
+              // v2.6.2 — fadeStats() is a byproduct of the fade pass itself
+              // (no scan at all; coverage() walks the whole grid). It reads
+              // null until the first fade tick — that just means "keep
+              // dissolving". Sampled sparsely anyway: it's a worker
+              // round-trip in worker mode.
+              if (
+                (frameParity = (frameParity + 1) % 24) === 0 ||
+                phaseMs > 9000
+              ) {
+                if (phaseMs > 9000) {
+                  wc.fadePainting(0);
+                  spawnGen();
+                } else if (!covPending) {
+                  covPending = true;
+                  ask("fadeStats")
+                    .then((st) => {
+                      covPending = false;
+                      if (phase === "dissolve" && st && st.coverage < 0.02) {
+                        wc.fadePainting(0);
+                        spawnGen();
+                      }
+                    })
+                    .catch(() => (covPending = false));
+                }
+              }
+            }
+          };
+          requestAnimationFrame(painterTick);
+
+          // ---- opening: sign the page in the hour's first premix, then grow ----
+          const bezier = (a, c, b, n = 24) => {
+            const pts = [];
+            for (let i = 0; i <= n; i++) {
+              const t = i / n,
+                u = 1 - t;
+              pts.push([
+                u * u * a[0] + 2 * u * t * c[0] + t * t * b[0],
+                u * u * a[1] + 2 * u * t * c[1] + t * t * b[1],
+              ]);
+            }
+            return pts;
+          };
+          const flourish = () => {
+            // the title lives above the frame now, so the signature is a loose
+            // horizontal stroke across the sheet's upper reach instead of an
+            // underline beneath the glyphs
+            const y = 0.14 + rand(-0.02, 0.02);
+            return bezier(
+              [0.08, y + rand(-0.012, 0.012)],
+              [0.5, y + 0.05],
+              [0.92, y - 0.012],
+            );
+          };
+          // v2.6.2 — the flourish is driven page-side (WashesTimeline needs
+          // the instance in-thread): a rAF loop walks the path by eased arc
+          // length and posts stroke() marks for every pigment in the premix,
+          // identical on both engine homes. The pigments share the one
+          // engine pen at the same point each tick, so the stroke premixes
+          // live on the paper, exactly as the concurrent timelines did.
+          const opening = () =>
+            new Promise((done) => {
+              const pts = flourish(),
+                m = MIXES[palName][0];
+              const entries = Object.entries(m.w);
+              const segs = [];
+              let total = 0;
+              for (let i = 1; i < pts.length; i++) {
+                const L = Math.hypot(
+                  pts[i][0] - pts[i - 1][0],
+                  pts[i][1] - pts[i - 1][1],
+                );
+                segs.push(L);
+                total += L;
+              }
+              const at = (u) => {
+                let dist = u * total;
+                for (let i = 0; i < segs.length; i++) {
+                  if (dist <= segs[i] || i === segs.length - 1) {
+                    const t = segs[i] > 0 ? dist / segs[i] : 0;
+                    return [
+                      pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+                      pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+                    ];
+                  }
+                  dist -= segs[i];
+                }
+                return pts[pts.length - 1];
+              };
+              const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+              const mark = (u) => {
+                const [nx, ny] = at(u);
+                for (const [s, w] of entries)
+                  wc.stroke(nx, ny, {
+                    pigment: IDX[s],
+                    nradius: 0.011,
+                    strength: 0.55 * w,
+                  });
+              };
+              if (reduced) {
+                // no animation — stamp the whole signature in one pass
+                for (let i = 0; i <= 24; i++) mark(i / 24);
+                wc.penUp();
+                done();
+                return;
+              }
+              const t0 = performance.now();
+              const step = () => {
+                const t = Math.min(1, (performance.now() - t0) / 1400);
+                mark(easeOutCubic(t));
+                if (t < 1) requestAnimationFrame(step);
+                else {
+                  wc.penUp();
+                  done();
+                }
+              };
+              step();
+            });
+
+          // ---- interaction: drag paints the premix; a clean tap splashes ----
+          const toNorm = (e) => {
+            const r = host.getBoundingClientRect();
+            return [
+              (e.clientX - r.left) / r.width,
+              (e.clientY - r.top) / r.height,
+            ];
+          };
+          let drawing = false,
+            lx = 0,
+            ly = 0,
+            downAt = 0,
+            downX = 0,
+            downY = 0;
+          host.addEventListener(
+            "pointerdown",
+            (e) => {
+              downAt = performance.now();
+              downX = e.clientX;
+              downY = e.clientY;
+              drawing = true;
+              [lx, ly] = toNorm(e);
+            },
+            { passive: true },
+          );
+          host.addEventListener(
+            "pointermove",
+            (e) => {
+              if (!drawing || !(e.buttons & 1 || e.pointerType !== "mouse"))
+                return;
+              const [x, y] = toNorm(e);
+              if (Math.hypot(x - lx, y - ly) < 0.004) return;
+              mixLine(ink(), lx, ly, x, y, brushR, 0.55);
+              lx = x;
+              ly = y;
+            },
+            { passive: true },
+          );
+          const penOff = () => {
+            drawing = false;
+          };
+          host.addEventListener("pointerup", penOff, { passive: true });
+          host.addEventListener("pointercancel", penOff, { passive: true });
+          host.addEventListener("pointerleave", penOff, { passive: true });
+
+          host.addEventListener(
+            "pointerup",
+            (e) => {
+              if (
+                performance.now() - downAt > 260 ||
+                Math.hypot(e.clientX - downX, e.clientY - downY) > 9
+              )
+                return;
+              const [x, y] = toNorm(e);
+              const R = brushR; // v2 brushSize() IS the normalized radius fraction
+              const m = ink();
+              // impact blob — the full premix stacked at a random size, up to
+              // half the brush; overlapping off-center dabs read as one splat
+              const C = R * rand(0.3, 0.5);
+              mixDab(m, x, y, C, 0.85);
+              for (let i = 0; i < 3; i++)
+                mixDab(
+                  m,
+                  x + rand(-C, C) * 0.4,
+                  y + rand(-C, C) * 0.4,
+                  C * rand(0.55, 0.85),
+                  0.6,
+                );
+              // ejecta — droplets each carry ONE weighted-random component of the
+              // premix (a splash separates a mix back into its pigments); many
+              // near, few far (u² bias); far droplets streak; gravity favors the
+              // downward throw and the fluid gets an outward shove
+              for (let i = 0, n = 12; i < n; i++) {
+                const a = (i / n) * Math.PI * 2 + rand(-0.25, 0.25);
+                const u = Math.random(),
+                  d = R * (0.9 + 2.1 * u * u);
+                const dy = Math.sin(a) * (Math.sin(a) > 0 ? 1.15 : 0.85);
+                const px = x + Math.cos(a) * d,
+                  py = y + dy * d;
+                const size = Math.max(0.004, R * (0.16 - 0.11 * u)),
+                  s = 0.55 - 0.25 * u;
+                const p = mixComponent(m); // droplet + its streak share a pigment
+                wc.paint(px, py, size, p, s);
+                if (d > R * 1.5)
+                  wc.paint(
+                    px + Math.cos(a) * size * 2,
+                    py + dy * size * 2,
+                    size * 0.6,
+                    p,
+                    s * 0.7,
+                  );
+                if (i % 3 === 0)
+                  wc.stir(
+                    x + Math.cos(a) * R * 0.5,
+                    y + dy * R * 0.5,
+                    Math.cos(a) * 3,
+                    dy * 3,
+                    R * 0.5,
+                  );
+              }
+            },
+            { passive: true },
+          );
+
+          // ---- viewer controls: inks · pause · reset · save ----
+          const controls = document.getElementById("hero-controls");
+          const dots = controls.querySelectorAll(".hc-dot");
+          const inkDots = controls.querySelectorAll(".hc-ink");
+          const paintInkDots = () =>
+            inkDots.forEach((d, i) => {
+              d.style.background = mixHex(MIXES[palName][i]);
+              d.dataset.tip = MIXES[palName][i].n;
+            });
+          dots.forEach((dot) => {
+            const name = dot.dataset.pal;
+            const [a, b, c] = MIXES[name].map(mixHex);
+            dot.style.background = `conic-gradient(${a} 0 33.4%, ${b} 0 66.7%, ${c} 0)`;
+            dot.setAttribute("aria-pressed", String(name === palName));
+            dot.addEventListener("click", () => {
+              // premixes are physical — new strokes (and the next generation)
+              // carry the new palette; paint already on the sheet keeps its
+              // color, exactly like a real palette swap mid-painting.
+              // v2.6.1 — GROW the channel set with any pigments this hour
+              // brings that aren't aboard yet (growing preserves existing
+              // paint exactly), then remap slug → channel.
+              // curSlugs mirrors the engine palette (all library slugs, so
+              // the grow call is one fire-and-forget post — no read-back).
+              const missing = hourPigs(name).filter(
+                (s) => !curSlugs.includes(s),
+              );
+              if (missing.length) {
+                wc.palette([...curSlugs, ...missing]);
+                curSlugs = [...curSlugs, ...missing];
+                reindex();
+              }
+              palName = name;
+              bodyMix = MIXES[palName][gen % 3];
+              hintFor(name);
+              paintInkDots();
+              dots.forEach((d) =>
+                d.setAttribute("aria-pressed", String(d === dot)),
+              );
+            });
+          });
+          paintInkDots();
+          inkDots.forEach((dot, i) =>
+            dot.addEventListener("click", () => {
+              inkIdx = i;
+              inkDots.forEach((d, j) =>
+                d.setAttribute("aria-pressed", String(j === i)),
+              );
+            }),
+          );
+          // resolution presets — the governor is off; the viewer holds the dial.
+          // quality() rescales art-preservingly (v1.6.1), so the painting
+          // survives the switch; the hint line echoes the call and the new grid.
+          const qBtns = controls.querySelectorAll(".hc-q");
+          if (coarse)
+            // the mobile boot above started at the low preset's scale —
+            // keep the strip truthful
+            qBtns.forEach((b) =>
+              b.setAttribute("aria-pressed", String(b.dataset.q === "low")),
+            );
+          qBtns.forEach((btn) =>
+            btn.addEventListener("click", async () => {
+              const name = btn.dataset.q;
+              wc.quality(name);
+              qBtns.forEach((b) =>
+                b.setAttribute("aria-pressed", String(b === btn)),
+              );
+              const s = await ask("state"); // posts after quality() — ordered
+              hint.textContent = `quality('${name}') — grid ${s.gridWidth}×${s.gridHeight}`;
+              hint.hidden = false;
+            }),
+          );
+          const pauseBtn = document.getElementById("hc-pause");
+          const setPauseUI = () => {
+            pauseBtn.setAttribute("aria-pressed", String(paused));
+            pauseBtn.setAttribute(
+              "aria-label",
+              paused ? "Resume the painting" : "Pause the painting",
+            );
+            pauseBtn.dataset.tip = paused ? "resume" : "pause";
+            pauseBtn.querySelector(".i-pause").style.display = paused
+              ? "none"
+              : "";
+            pauseBtn.querySelector(".i-play").style.display = paused
+              ? ""
+              : "none";
+          };
+          pauseBtn.addEventListener("click", () => {
+            paused = !paused;
+            // frozen but still accepting pigment — deposits sit inert and bloom on resume
+            if (paused) wc.pause({ acceptInput: true });
+            else wc.resume();
+            setPauseUI();
+          });
+          document.getElementById("hc-reset").addEventListener("click", () => {
+            if (paused) {
+              paused = false;
+              wc.resume();
+              setPauseUI();
+            }
+            wc.clearPaint(); // keeps every setting; wipes the sheet
+            wc.fadePainting(0);
+            spawnGen(); // a fresh organism takes the clean sheet
+            quietUntil = performance.now() + 9000; // ...after the human's first marks
+          });
+          document
+            .getElementById("hc-save")
+            .addEventListener("click", async () => {
+              // worker mode: the dedicated export RPC renders the PNG
+              // worker-side via convertToBlob (no toDataURL off-thread)
+              const blob = isWorker
+                ? await wc.exportImage({ type: "image/png" })
+                : await wc.exportImage({ asBlob: true });
+              const url = URL.createObjectURL(blob);
+              const a = Object.assign(document.createElement("a"), {
+                href: url,
+                download: `washes-${palName}-${Date.now()}.png`,
+              });
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 4000);
+            });
+          controls.hidden = false;
+
+          // ---- resize: rebuild the grid (preserving), re-sign the sheet ----
+          // tips live in normalized coords, so the organism survives rescale
+          let lastW = host.clientWidth,
+            lastH = host.clientHeight,
+            rzTimer = 0;
+          new ResizeObserver(() => {
+            if (
+              Math.abs(host.clientWidth - lastW) < 90 &&
+              Math.abs(host.clientHeight - lastH) < 90
+            )
+              return;
+            clearTimeout(rzTimer);
+            rzTimer = setTimeout(() => {
+              lastW = host.clientWidth;
+              lastH = host.clientHeight;
+              // worker mode: the engine can't measure the page's host —
+              // forward the new size (art-preserving on both paths)
+              if (isWorker) wc.resize(lastW, lastH);
+              else wc.remeasure();
+              fitBrush();
+              opening();
+            }, 350);
+          }).observe(host);
+
+          await opening();
+          // no texture mode — the default 'wet' brush everywhere (the organism
+          // page runs salt grain; the hero reads cleaner without it)
+          if (reduced) {
+            // one still organism: grow synchronously, settle, done
+            spawnGen();
+            for (let i = 0; i < 130 && tips.length; i++) grow();
+            wc.dry();
+          } else {
+            spawnGen();
+          }
+        } catch (err) {
+          console.warn("Washes hero unavailable, using static fallback:", err);
+        }
+      })();
+    </script>
+  </body>
 </html>

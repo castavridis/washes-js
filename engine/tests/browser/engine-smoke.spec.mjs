@@ -51,8 +51,11 @@ test('CPU path renders pigment onto the canvas', async ({ page }) => {
 
 test('WebGL render path activates (or falls back) without breaking paint', async ({ page }) => {
   await bootPage(page);
+  // v2.6.2 — the expression must INVOKE the async function: a bare
+  // function expression string serializes to undefined (this test
+  // silently failed with "reading 'pngBytes' of undefined" forever).
   const res = await page.evaluate(`
-    async () => {
+    (async () => {
       const wc = Washes.compat1(Washes.create(document.getElementById('host')));
       const available = wc.webglAvailable();
       wc.webgl(true); // silently falls back to CPU when unsupported
@@ -61,7 +64,7 @@ test('WebGL render path activates (or falls back) without breaking paint', async
       await new Promise((r) => setTimeout(r, 1500));
       const blob = await wc.exportPNG({ asBlob: true });
       return { available, webglOn: wc.webgl(), pngBytes: blob.size };
-    }
+    })()
   `);
   // exportPNG composites whatever path rendered; a paper-only PNG of this
   // size compresses far smaller than one with a pigment bloom in it.

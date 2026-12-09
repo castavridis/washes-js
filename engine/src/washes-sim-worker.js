@@ -46,14 +46,33 @@ let live = null;
 // splatter), uploaded via 'brushField' messages.
 const brushFields = Object.create(null);
 
-function makeFields(N) {
+// v2.6 — CH pigment channels (default 3; from init.channels or the
+// initial live.PIGMENTS length).
+function makeFields(N, CH) {
   const F = () => new Float32Array(N);
+  const planes = () => Array.from({ length: CH }, F);
   return {
     wet: F(), wet_tmp: F(), u: F(), v: F(), u_new: F(), v_new: F(),
     pressure: F(), paperH: F(), mask: F(),
     wetBlur: F(), wetBlurTmp: F(), wetBinary: F(), wetBlurLarge: F(),
-    g: [F(), F(), F()], d: [F(), F(), F()], g_tmp: [F(), F(), F()],
+    g: planes(), d: planes(), g_tmp: planes(),
   };
+}
+
+// v2.4 — glaze layering: the dried bands are allocated the first time the
+// live state asks for 'glaze' or an uploaded state carries them. Live
+// updates arrive with 'step' (and 'live'/'init'), so check at each. The
+// core treats absent bands as mixed mode.
+function ensureGlazeFields(force) {
+  if (!fields || fields.fb) return;
+  if (!force && !(live && live.layering === 'glaze')) return;
+  const N = dims.N;
+  const CH = fields.g.length;
+  const F = () => new Float32Array(N);
+  fields.fb = Array.from({ length: CH }, F);
+  fields.ft = Array.from({ length: CH }, F);
+  fields.fArm = new Uint8Array(N);
+  if (core) core.refreshBindings();
 }
 
 port.on((msg) => {
@@ -62,7 +81,10 @@ port.on((msg) => {
       dims = { GW: msg.GW, GH: msg.GH, N: msg.GW * msg.GH };
       bindConsts = msg.bindings;
       live = msg.live;
-      fields = makeFields(dims.N);
+      const ch = msg.channels !== undefined
+        ? msg.channels
+        : live && live.PIGMENTS ? live.PIGMENTS.length : 3;
+      fields = makeFields(dims.N, ch);
       core = createSimCore({
         bindings: () => ({ ...dims, ...bindConsts, ...fields }),
         live: () => live,
@@ -77,16 +99,24 @@ port.on((msg) => {
           if (rMaxY > live.maskRectMaxY) live.maskRectMaxY = rMaxY;
         },
       });
+      ensureGlazeFields();
       if (msg.generatePaper) core.generatePaper();
       port.post({ t: 'ready' });
       break;
     }
     case 'live': {
       Object.assign(live, msg.live);
+      if (live.PIGMENTS && fields && live.PIGMENTS.length !== fields.g.length) {
+        port.post({ t: 'error', error: 'live PIGMENTS length ' + live.PIGMENTS.length +
+          ' does not match the worker\u2019s ' + fields.g.length +
+          ' channels \u2014 recreate the worker to change the channel count' });
+        break;
+      }
+      ensureGlazeFields();
       break;
     }
     case 'step': {
-      if (msg.live) Object.assign(live, msg.live);
+      if (msg.live) { Object.assign(live, msg.live); ensureGlazeFields(); }
       const n = msg.n == null ? 1 : msg.n;
       for (let i = 0; i < n; i++) core.simStep(msg.params);
       if (msg.id != null) port.post({ t: 'stepped', id: msg.id, n });
@@ -122,15 +152,19 @@ port.on((msg) => {
       break;
     }
     case 'upload': {
+      ensureGlazeFields(!!(msg.state && msg.state.fixedBase));
       unpackState(msg.state, fields);
       // restored content is unknown to the rect tracker — start full and
       // let the next shrink scan tighten (same policy as the CPU adapter)
       core.setActiveRectFull();
+      // v2.6.1 — and unknown to the channel-activity list: re-scan
+      // (same policy as the host's _unpackSimState)
+      core.recomputeChannelActivity();
       if (msg.id != null) port.post({ t: 'uploaded', id: msg.id });
       break;
     }
     case 'download': {
-      const s = packState(fields, allocState(dims.N));
+      const s = packState(fields, allocState(dims.N, { glaze: !!fields.fb, channels: fields.g.length }));
       port.post({ t: 'state', id: msg.id, state: s }, stateTransferList(s));
       break;
     }

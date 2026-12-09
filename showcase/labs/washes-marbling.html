@@ -48,7 +48,7 @@
         <button class="pill" data-tool="stylus">Stylus</button>
         <button class="pill" data-tool="comb">Comb</button>
       </div>
-      <div class="mini">Drop = tap → <code class="api">paint()</code> + radial <code class="api">stir()</code>. Stylus &amp; Comb = drag → <code class="api">stirLine()</code> (v2.4).</div>
+      <div class="mini">Drop = tap → <code class="api">paint()</code> + radial <code class="api">stir()</code>. Stylus &amp; Comb = drag → <code class="api">stirLine()</code>.</div>
     </div>
 
     <div class="grp">
@@ -192,7 +192,7 @@ function dropAt(nx, ny){
   status('drop → paint('+nx.toFixed(2)+', '+ny.toFixed(2)+', '+R.toFixed(2)+', '+pig+') + '+N+'× outward stir()');
 }
 
-// --- Stylus: one stirLine along the drag (v2.4 — was a single stir dab). ---
+// --- Stylus: one stirLine along the drag (was a single stir dab). ---
 function stylusMove(p){
   const vx = clamp((p.gx-last.gx)*P.strength, -0.9, 0.9);
   const vy = clamp((p.gy-last.gy)*P.strength, -0.9, 0.9);

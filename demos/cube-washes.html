@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — cube mirror</title>
+<style>
+  :root{ --bg:#0c0e11; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32;
+    --accent:#5fa8d3; --chip:rgba(22,24,30,0.88); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial;
+    overflow:hidden; overscroll-behavior:none; }
+
+  #shell{ position:fixed; inset:0; display:flex; }
+  #stage{ position:relative; flex:1 1 55%; min-width:0; touch-action:none; }
+  #stage canvas{ display:block; width:100%; height:100%; }
+  #easel{ flex:0 0 auto; display:flex; align-items:center; justify-content:center;
+    padding:56px 28px 96px; background:linear-gradient(175deg,#17191e,#101217); }
+  #paper{ position:relative; width:min(40vw, 520px); aspect-ratio:1/1;
+    box-shadow:0 18px 50px rgba(0,0,0,0.55), 0 2px 10px rgba(0,0,0,0.5);
+    border-radius:2px; background:#f7f0e6; overflow:hidden; }
+  #paper canvas{ display:block; width:100%; height:100%; }
+  /* the mirror shows the LAST COMPLETED painting; the live sheet works
+     underneath it, so the per-cycle clearPaint wipe is never seen.
+     z-index is load-bearing: the engine appends its absolutely-positioned
+     canvas after this one, and DOM order would otherwise cover it. */
+  #mirror{ position:absolute; inset:0; width:100%; height:100%; z-index:3; }
+
+  .hud{ position:absolute; display:flex; gap:10px; pointer-events:none; z-index:9; }
+  .hud > *{ pointer-events:auto; }
+  #status, #hint{ pointer-events:none; }
+
+  #hudTop{ top:0; left:0; right:0; padding:14px 16px; align-items:flex-start;
+    justify-content:space-between; }
+  #brand{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:9px 14px; backdrop-filter:blur(6px); }
+  #brand h1{ font-size:14px; margin:0; letter-spacing:.2px; }
+  #brand .subline{ font-size:11px; color:var(--dim); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+
+  button.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer;
+    backdrop-filter:blur(6px); }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+
+  #hudBottom{ left:0; right:0; bottom:0; padding:12px 16px 14px; align-items:flex-end;
+    justify-content:space-between; flex-wrap:wrap; }
+  .panel{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:10px 13px; backdrop-filter:blur(6px); display:flex; flex-direction:column; gap:7px; }
+  .row{ display:flex; align-items:center; gap:9px; }
+  .gtag{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; }
+  #status{ background:var(--chip); border:1px solid var(--line); border-radius:9px;
+    padding:7px 11px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--accent);
+    max-width:380px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #hint{ font-size:11px; color:var(--dim); padding:4px 2px; }
+
+  @media (max-width: 860px){
+    #shell{ flex-direction:column; }
+    #easel{ padding:10px 10px 130px; }
+    #paper{ width:min(72vw, 360px); }
+  }
+</style>
+</head>
+<body>
+<div id="shell">
+  <div id="stage"></div>
+  <div id="easel">
+    <div id="paper"><canvas id="mirror"></canvas></div>
+  </div>
+
+  <div class="hud" id="hudTop">
+    <div id="brand">
+      <h1>Washes — cube mirror</h1>
+      <div class="subline">the sheet repaints your view as fast as the sim allows — eight pigments, one wet painting, always catching up</div>
+    </div>
+  </div>
+
+  <div class="hud" id="hudBottom">
+    <div class="panel">
+      <span class="gtag">mirror · <code class="api">palette(8 slugs)</code> · <code class="api">paint(nx,ny,r,ch,s)</code></span>
+      <div class="row">
+        <button class="pill on" id="live" title="repaint continuously from your view">live</button>
+        <button class="pill on" id="spin" title="the cube turns on its own">spin</button>
+        <button class="pill" id="crisp" title="dry() after every painting — crisper edges, slower mirror">crisp</button>
+      </div>
+      <div class="row" style="flex-wrap:wrap">
+        <span class="gtag" style="letter-spacing:.2px">preset:</span>
+        <button class="pill on" data-preset="studio" title="the balanced default">studio</button>
+        <button class="pill" data-preset="ink" title="hard loaded outlines, pale fills, sumi horizon, dried each pass">ink &amp; wash</button>
+        <button class="pill" data-preset="wet" title="soaked sheet, slow drying, no outlines, big boil">loose &amp; wet</button>
+        <button class="pill" data-preset="dry" title="ribbed scumbled fills, thirsty paper, steady hand">dry brush</button>
+        <button class="pill" data-preset="poster" title="telephoto, big cube, flat solid planes, stark lighting">poster</button>
+        <button class="pill" data-preset="drippy" title="loaded strokes, tilted wet sheet, long settle — each painting visibly runs before it's shown">drippy</button>
+      </div>
+      <div class="row" style="flex-wrap:wrap">
+        <span class="gtag" style="letter-spacing:.2px">physics:</span>
+        <button class="pill" data-phys="gravity" title="gravityStrength(0.2), pulling down — tilts the sheet">gravity</button>
+        <button class="pill" data-phys="runs" title="runs(true) + runFront(0.7): free water flows downhill carrying pigment (turns gravity on)">runs</button>
+        <button class="pill" data-phys="beads" title="beading(0.6) + beadingLead(2.2): wet strokes pin and dry concentrated">beads</button>
+        <button class="pill" data-phys="lift" title="liftBead(0.5): meniscus snap-back rims where the brush lifts">lift</button>
+      </div>
+      <span id="hint">drag to orbit — every painting is washed off and redone; pause live to let one sit wet</span>
+    </div>
+    <div class="panel">
+      <span class="gtag">sheet</span>
+      <div id="status">booting…</div>
+    </div>
+  </div>
+</div>
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="cube-washes.bundle.js"></script>
+</body>
+</html>

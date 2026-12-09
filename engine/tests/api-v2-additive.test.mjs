@@ -137,6 +137,40 @@ assert.equal(wc.stirLineNorm, undefined, 'no stirLineNorm leak on v2');
 assert.ok(!Object.keys(wc).some((k) => k.includes('v1internal')), 'symbol bridge not enumerable');
 assert.throws(() => Washes.compat1({}), /2\.x instance/, 'compat1 of a foreign object throws');
 
+// --- v2.6.2: line() is an atomic segment — the pen comes back up ---
+// line() used to pen-up only at its START, leaving the shared stroke
+// chain sitting at (nx1,ny1). Any other stroke driver mid-flight (a
+// WashesTimeline, the landing hero's opening flourish) then interpolated
+// a spurious connecting stroke from the line's end to its own position.
+{
+  const wl = Washes.createHeadless({ width: 320, height: 240, seed: 9 });
+  wl.dry();
+  // a stroke chain in flight (a timeline's pen), along the top
+  wl.stroke(0.2, 0.2, { pigment: 0, nradius: 0.02, strength: 0.7 });
+  wl.stroke(0.3, 0.2, { pigment: 0, nradius: 0.02, strength: 0.7 });
+  // a user line() lands at the bottom mid-flight
+  wl.line(0.5, 0.9, 0.55, 0.9, { pigment: 1, nradius: 0.02, strength: 0.7 });
+  // the first driver continues: it must dab fresh at its own position,
+  // not draw a stroke up from the line's end
+  wl.stroke(0.4, 0.2, { pigment: 0, nradius: 0.02, strength: 0.7 });
+  const gw = wl.grid.width, gh = wl.grid.height;
+  // the line itself painted...
+  const mid = wl.grid.sample(Math.round(0.525 * gw), Math.round(0.9 * gh));
+  assert.ok(mid.channels[1] > 0, 'the line() segment itself painted');
+  // ...and the corridor between its end (0.55,0.9) and the resumed
+  // chain's point (0.4,0.2) holds no pigment at all
+  let corridor = 0;
+  for (let t = 0.2; t <= 0.8; t += 0.05) {
+    const s = wl.grid.sample(
+      Math.round((0.55 - 0.15 * t) * gw),
+      Math.round((0.9 - 0.7 * t) * gh),
+    );
+    corridor += s.channels.reduce((a, b) => a + b, 0);
+  }
+  assert.equal(corridor, 0, 'no spurious stroke between line() end and the next strokeTo');
+  wl.destroy();
+}
+
 wc.destroy();
 console.log('api-v2-additive: OK — v2 primaries normalized + chaining, retired names gone, ' +
   'paint ≡ paintNorm and splash ≡ grid-splash bit-exact through compat1, ' +
