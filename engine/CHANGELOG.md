@@ -148,7 +148,11 @@ polls `fadeStats()` (null = keep dissolving) instead of scanning
 through `wc.resize()`. New `tests/browser/landing-hero.spec.mjs` proves it
 in a real browser: worker boot + painted pixels, the main-thread fallback,
 a drag + worker-rendered PNG download, and a quality switch that keeps the
-painting.
+painting. The boot ladder has a third rung: under `file://` (a
+double-clicked index.html) BOTH dynamic `import()`s are CORS-blocked —
+the worker host AND the ESM fallback — which killed the hero outright,
+so that path now injects the classic standalone `<script>` (exempt from
+CORS) and boots main-thread off its global; covered by a `file://` spec.
 
 **Fixed: a quality/scale rescale blanked an N-channel painting until the
 next stamp.** The rescale rebuild re-censuses channel activity inside

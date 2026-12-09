@@ -1120,7 +1120,28 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
               if (wc) wc.destroy();
             } catch (_) {}
             console.info("washes hero: worker mode unavailable —", err);
-            const { Washes } = await import("./engine/src/index.js");
+            // v2.6.2 — a THIRD rung: under file:// (double-clicked page)
+            // BOTH dynamic import()s above are CORS-blocked, which used
+            // to kill the hero outright. Classic scripts are exempt, so
+            // fall through to the standalone bundle's global.
+            let Washes;
+            try {
+              ({ Washes } = await import("./engine/src/index.js"));
+            } catch (err2) {
+              console.info("washes hero: ESM unavailable —", err2);
+              Washes = await new Promise((resolve, reject) => {
+                if (window.Washes) return resolve(window.Washes);
+                const s = document.createElement("script");
+                s.src = "./engine/dist/washes.standalone.js";
+                s.onload = () =>
+                  window.Washes
+                    ? resolve(window.Washes)
+                    : reject(new Error("standalone loaded, no global"));
+                s.onerror = () =>
+                  reject(new Error("standalone bundle failed to load"));
+                document.head.appendChild(s);
+              });
+            }
             wc = await Washes.createAsync(host, {
               loader: false, // the CSS .hero-fallback is already the veil
               ...bootOpts,

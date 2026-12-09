@@ -181,3 +181,23 @@ test('quality switch keeps the painting (worker-side rescale re-census)', async 
     before * 0.25,
   );
 });
+
+test('file:// boot survives on the classic bundle (CORS kills both imports)', async ({ page }) => {
+  // v2.6.2 regression ("the hero doesn't run"): a double-clicked
+  // index.html serves from file://, where BOTH dynamic import()s — the
+  // worker host and the ESM fallback — are CORS-blocked. The third boot
+  // rung injects the classic standalone <script>, exempt from CORS.
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(url.pathToFileURL(path.join(ROOT, 'index.html')).href);
+
+  await expect
+    .poll(() => page.evaluate(() => document.getElementById('wash-hero')?.dataset.engineMode), {
+      timeout: 30_000,
+    })
+    .toBe('main');
+  await expect
+    .poll(() => page.evaluate(countPainted), { timeout: 30_000 })
+    .toBeGreaterThan(400);
+  expect(errors, errors.join('\n')).toHaveLength(0);
+});
