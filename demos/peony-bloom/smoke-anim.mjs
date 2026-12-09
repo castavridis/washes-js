@@ -56,6 +56,26 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
   if (new Set([s0, sMid, sEnd]).size < 3) fails.push(`three sampled frames should be pairwise distinct (${s0}, ${sMid}, ${sEnd})`);
 }
 
+// the loop is VISIBLY playing: the film canvas sits above the live sheet and
+// the paper region's rendered pixels change between two moments
+{
+  const vis = await page.evaluate(() => {
+    const f = document.getElementById('film');
+    const cs = getComputedStyle(f);
+    return { connected: f.isConnected, opacity: cs.opacity, z: cs.zIndex };
+  });
+  console.log('film canvas:', JSON.stringify(vis));
+  if (!vis.connected) fails.push('film canvas should stay in the DOM after engine mount');
+  if (vis.opacity !== '1') fails.push(`film should be visible while playing, opacity=${vis.opacity}`);
+  if (vis.z === 'auto') fails.push('film needs an explicit z-index or the engine canvas covers it');
+  const clip = await page.locator('#paper').boundingBox();
+  const shotA = await page.screenshot({ clip });
+  await page.waitForTimeout(700);
+  const shotB = await page.screenshot({ clip });
+  if (shotA.equals(shotB)) fails.push('paper region pixels should change while the loop plays');
+  else console.log('paper pixels change while playing — loop is visible');
+}
+
 // playback advances roughly at the set fps, and fps changes take
 {
   const f0 = await api('window.__peony.frame()');
