@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — peony bloom</title>
+<style>
+  :root{ --bg:#0c0e11; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32;
+    --accent:#e2679a; --chip:rgba(22,24,30,0.88); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial;
+    overflow:hidden; overscroll-behavior:none; }
+
+  #shell{ position:fixed; inset:0; }
+  #stage{ position:absolute; inset:0; touch-action:none; }
+  #stage canvas{ display:block; width:100%; height:100%; }
+
+  .hud{ position:absolute; display:flex; gap:10px; pointer-events:none; z-index:9; }
+  .hud > *{ pointer-events:auto; }
+  #status, #hint{ pointer-events:none; }
+
+  #hudTop{ top:0; left:0; right:0; padding:14px 16px; align-items:flex-start;
+    justify-content:space-between; }
+  #brand{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:9px 14px; backdrop-filter:blur(6px); }
+  #brand h1{ font-size:14px; margin:0; letter-spacing:.2px; }
+  #brand .subline{ font-size:11px; color:var(--dim); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer;
+    backdrop-filter:blur(6px); }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  select.pill{ appearance:none; }
+
+  #hudBottom{ left:0; right:0; bottom:0; padding:12px 16px 14px; align-items:flex-end;
+    justify-content:space-between; flex-wrap:wrap; }
+  .panel{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:10px 13px; backdrop-filter:blur(6px); display:flex; flex-direction:column; gap:7px; }
+  .row{ display:flex; align-items:center; gap:9px; }
+  .gtag{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; }
+  input[type=range]{ width:210px; accent-color:var(--accent); }
+  #bloomReadout{ font:11px ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-width:34px; text-align:right; }
+  #palbar{ display:flex; gap:6px; }
+  #status{ background:var(--chip); border:1px solid var(--line); border-radius:9px;
+    padding:7px 11px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--accent); }
+  #hint{ font-size:11px; color:var(--dim); padding:4px 2px; }
+</style>
+</head>
+<body>
+<div id="shell">
+  <div id="stage"></div>
+
+  <div class="hud" id="hudTop">
+    <div id="brand">
+      <h1>Washes — peony bloom</h1>
+      <div class="subline">scene study · one flower, tinted lights, a colored world — the bones of a future Washes demo</div>
+    </div>
+    <div class="row">
+      <button class="pill on" id="spin" title="view.autoRotate(bool)">orbit</button>
+      <button class="pill" id="model" title="scene.showModel('peony'|'kenney') — Kenney Nature Pack flower, CC0 1.0">swap in the OSS flower</button>
+    </div>
+  </div>
+
+  <div class="hud" id="hudBottom">
+    <div class="panel">
+      <span class="gtag">bloom · <code class="api">peony.setBloom(t)</code></span>
+      <div class="row">
+        <input type="range" id="bloom" min="0" max="1000" value="0">
+        <span id="bloomReadout">0.00</span>
+        <button class="pill" id="play" title="peony.play() / peony.pause()">pause</button>
+        <select class="pill" id="speed" title="peony.setSpeed(x)">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </div>
+      <span id="hint">drag to orbit · wheel to dolly · the bud opens on its own</span>
+    </div>
+    <div class="panel">
+      <span class="gtag">environment · <code class="api">env.setPalette(name)</code></span>
+      <div id="palbar">
+        <button class="pill on" data-pal="dawn">dawn</button>
+        <button class="pill" data-pal="noon">noon</button>
+        <button class="pill" data-pal="dusk">dusk</button>
+        <button class="pill" data-pal="moon">moon</button>
+      </div>
+      <div id="status">booting…</div>
+    </div>
+  </div>
+</div>
+<script src="peony-bloom.bundle.js"></script>
+</body>
+</html>

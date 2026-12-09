@@ -5,3 +5,5 @@ engine/node_modules/
 engine/package-lock.json
 engine/test-results/
 engine/playwright-report/
+demos/peony-bloom/node_modules/
+demos/peony-bloom/peony-*.png
