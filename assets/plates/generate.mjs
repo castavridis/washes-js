@@ -232,6 +232,25 @@ const RECIPES = {
       D(0.68, 0.76, 0.1, 1, 0.45);
     },
   },
+  distillery: {
+    // the chromatography story on one sheet: mud above, the warm and
+    // cool fractions below it, twelve pure pigments along the foot
+    pigments: ["cy", "hansa", "or", "cr", "ind", "umb",
+      "rose", "lilac", "ultra", "cer", "phth", "hook"],
+    paint(wc, D, L, ar) {
+      for (let i = 0; i < 26; i++) {
+        const x = 0.14 + Math.random() * 0.72, y = 0.1 + Math.random() * 0.1;
+        for (let k = 0; k < 12; k++)
+          if (Math.random() < 0.6) D(x, y, 0.028, k, 0.1);
+      }
+      for (let k = 0; k < 6; k++) {
+        D(0.28 + (Math.random() - 0.5) * 0.1, 0.46 + (Math.random() - 0.5) * 0.1, 0.05, k, 0.5);
+        D(0.72 + (Math.random() - 0.5) * 0.1, 0.46 + (Math.random() - 0.5) * 0.1, 0.05, k + 6, 0.5);
+      }
+      for (let k = 0; k < 12; k++)
+        D((k + 0.5) / 12, 0.82, 0.032, k, 0.9);
+    },
+  },
   "dot-wells": {
     pigments: ["ultra", "rose"],
     verbs: (wc) => {
