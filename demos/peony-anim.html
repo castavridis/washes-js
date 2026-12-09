@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — bloom at 12fps</title>
+<style>
+  :root{ --bg:#0c0e11; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32;
+    --accent:#e2679a; --chip:rgba(22,24,30,0.88); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial;
+    overflow:hidden; overscroll-behavior:none; }
+
+  #shell{ position:fixed; inset:0; display:flex; }
+  #stage{ position:relative; flex:1 1 55%; min-width:0; touch-action:none; }
+  #stage canvas{ display:block; width:100%; height:100%; }
+  #easel{ flex:0 0 auto; display:flex; align-items:center; justify-content:center;
+    padding:56px 28px 96px; background:linear-gradient(175deg,#17191e,#101217); }
+  #paper{ position:relative; width:min(38vw, 520px); aspect-ratio:4/5;
+    box-shadow:0 18px 50px rgba(0,0,0,0.55), 0 2px 10px rgba(0,0,0,0.5);
+    border-radius:2px; background:#f7f0e6; overflow:hidden; }
+  #paper canvas{ display:block; width:100%; height:100%; }
+  /* the film plays OVER the working sheet; during generation it fades away
+     so the live painting underneath shows each frame being made */
+  #film{ position:absolute; inset:0; width:100%; height:100%; opacity:0;
+    transition:opacity .25s; }
+
+  .hud{ position:absolute; display:flex; gap:10px; pointer-events:none; z-index:9; }
+  .hud > *{ pointer-events:auto; }
+  #status, #hint{ pointer-events:none; }
+
+  #hudTop{ top:0; left:0; right:0; padding:14px 16px; align-items:flex-start;
+    justify-content:space-between; }
+  #brand{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:9px 14px; backdrop-filter:blur(6px); }
+  #brand h1{ font-size:14px; margin:0; letter-spacing:.2px; }
+  #brand .subline{ font-size:11px; color:var(--dim); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer;
+    backdrop-filter:blur(6px); }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  select.pill{ appearance:none; }
+
+  #hudBottom{ left:0; right:0; bottom:0; padding:12px 16px 14px; align-items:flex-end;
+    justify-content:space-between; flex-wrap:wrap; }
+  .panel{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:10px 13px; backdrop-filter:blur(6px); display:flex; flex-direction:column; gap:7px; }
+  .row{ display:flex; align-items:center; gap:9px; }
+  .gtag{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; }
+  #frameReadout{ font:11px ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-width:48px; text-align:center; }
+  #status{ background:var(--chip); border:1px solid var(--line); border-radius:9px;
+    padding:7px 11px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--accent);
+    max-width:380px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #hint{ font-size:11px; color:var(--dim); padding:4px 2px; }
+
+  @media (max-width: 860px){
+    #shell{ flex-direction:column; }
+    #easel{ padding:10px 10px 130px; }
+    #paper{ width:min(72vw, 360px); }
+  }
+</style>
+</head>
+<body>
+<div id="shell">
+  <div id="stage"></div>
+  <div id="easel">
+    <div id="paper"><canvas id="film"></canvas></div>
+  </div>
+
+  <div class="hud" id="hudTop">
+    <div id="brand">
+      <h1>Washes — bloom at 12fps</h1>
+      <div class="subline">every frame is a fresh watercolor of the rig at that pose — painted, dried, shot, washed, painted again</div>
+    </div>
+    <div class="row">
+      <button class="pill on" data-species="peony" title="repaints the whole stack as the peony">peony</button>
+      <button class="pill" data-species="ranunculus" title="repaints the whole stack as the ranunculus">ranunculus</button>
+    </div>
+  </div>
+
+  <div class="hud" id="hudBottom">
+    <div class="panel">
+      <span class="gtag">film · <code class="api">generate({frames})</code> · <code class="api">setFps(x)</code></span>
+      <div class="row">
+        <button class="pill" id="generate" title="paint the whole stack again">repaint stack</button>
+        <select class="pill" id="frames" title="frames in the stack">
+          <option value="24">24 frames</option>
+          <option value="36" selected>36 frames</option>
+          <option value="48">48 frames</option>
+        </select>
+        <select class="pill" id="fps" title="playback rate">
+          <option value="6">6 fps</option>
+          <option value="8">8 fps</option>
+          <option value="12" selected>12 fps</option>
+          <option value="24">24 fps</option>
+        </select>
+        <button class="pill" id="play">play</button>
+        <span id="frameReadout">—</span>
+      </div>
+      <span id="hint">watch the sheet while it generates — each frame is painted live, then joins the loop</span>
+    </div>
+    <div class="panel">
+      <span class="gtag">sheet &amp; set</span>
+      <div class="row">
+        <button class="pill" id="savewebm" title="record one loop of the film canvas">save .webm</button>
+        <span class="gtag" style="letter-spacing:.2px">env:</span>
+        <button class="pill on" data-pal="dawn">dawn</button>
+        <button class="pill" data-pal="dusk">dusk</button>
+        <button class="pill" data-pal="moon">moon</button>
+      </div>
+      <div id="status">booting…</div>
+    </div>
+  </div>
+</div>
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="peony-anim.bundle.js"></script>
+</body>
+</html>
