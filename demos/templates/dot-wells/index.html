@@ -3,6 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+// Clean-URL servers (npx serve & co) deliver this page at .../<name> with no
+// trailing slash, where every relative URL (../support.js, ./fx-*.js,
+// ../tokens.css) would resolve one folder too high. Hop to the slash form
+// before anything loads; the page then resolves its files natively, with no
+// speculative-fetch 404 noise. file:// and slash-terminated URLs skip this.
+if (!/\/(index(\.html?)?)?$/.test(location.pathname))
+  location.replace(location.pathname + '/' + location.search + location.hash);
+</script>
 <title>Dot Wells · Washes templates</title>
 <script>
 // Redirect the dc-runtime's CDN dependencies to the local vendor/ copies so

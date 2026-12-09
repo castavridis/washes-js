@@ -27,7 +27,11 @@ test.beforeAll(async () => {
   server = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]);
     if (p === '/') p = '/index.html';
-    const file = path.join(ROOT, p);
+    let file = path.join(ROOT, p);
+    // serve a directory's index.html at the bare URL, slash or not, WITHOUT
+    // redirecting — mimics clean-URL servers (npx serve) so the pages' own
+    // slash-hop is what's under test
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       res.writeHead(404); res.end('not found'); return;
     }
@@ -104,6 +108,19 @@ test('login-form: invalid submit draws ink around the fields', async ({ page }) 
       return n > 500; // a real stroke, not a stray dab
     });
   }, null, { timeout: 30_000 });
+});
+
+// Clean-URL servers (npx serve) deliver the page at .../wash-button with no
+// trailing slash, where every relative URL would resolve a folder too high —
+// the post-merge "no styling" bug. Each page's head now hops to the slash
+// form before anything loads; the final document must boot fully styled.
+test('clean URL: a slashless directory URL hops to the slash form and boots', async ({ page }) => {
+  await page.goto(`${origin}/demos/templates/wash-button`);
+  await page.waitForFunction(() => !!window.__dcRegistry && !!window.React, null, { timeout: 20_000 });
+  expect(new URL(page.url()).pathname).toBe('/demos/templates/wash-button/');
+  await page.waitForFunction(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--color-confetti-black').trim() !== ''
+    && document.querySelectorAll('canvas').length > 0, null, { timeout: 30_000 });
 });
 
 // file:// is a first-class citizen for the demos (the hero taught us that):
