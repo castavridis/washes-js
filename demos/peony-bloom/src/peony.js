@@ -48,11 +48,22 @@ function petalPoint(u, v, P, out) {
   // papery ranunculus petal)
   let wp = Math.pow(Math.sin(Math.PI * (0.10 + 0.80 * v)), P.profileExp ?? 0.45);
   wp *= 1 - (P.tipTrim ?? 0.45) * smooth((v - 0.92) / 0.08);
+  // tipRound closes the tip in a circular arc instead of a truncated edge —
+  // a chopped-off tip seen from above reads as a triangular spike
+  if (P.tipRound) {
+    const v0 = 1 - P.tipRound * 0.35;
+    if (v > v0) {
+      const s = (v - v0) / (1 - v0);
+      wp *= Math.sqrt(Math.max(0.02, 1 - s * s));
+    }
+  }
   const x = (u - 0.5) * P.width * wp;
 
-  // cup across the width (edges rise toward the flower's center)
+  // cup across the width (edges rise toward the flower's center); cupFade
+  // flattens it toward the rim — a crease running to the rim splits the lit
+  // petal into bright/dark halves under a side light
   const e = (u - 0.5) * 2;
-  let lift = P.cup * e * e * wp;
+  let lift = P.cup * e * e * wp * (1 - (P.cupFade || 0) * v);
   // ruffle: peony edges crinkle, mostly near the tip
   lift += P.ruffle * wp * Math.pow(v, 2.2) * Math.sin(u * Math.PI * P.ruffleFreq + P.rufflePhase);
   // tip pinch folds the very end inward a touch
@@ -108,6 +119,7 @@ function normalsFor(pos, index) {
 
 // petal geometry with bud pose as base and open pose as morph target 0
 function petalGeometry(closedP, openP, colors, segU = 10, segV = 14) {
+  segU = colors.segU ?? segU; segV = colors.segV ?? segV;
   const index = gridIndex(segU, segV);
   const basePos = buildGrid(closedP, segU, segV);
   const openPos = buildGrid(openP, segU, segV);
@@ -189,33 +201,43 @@ export const SPECIES = {
     // many near-circular papery petals nested into a tight concentric bowl;
     // even at full bloom the cup stays — only the outer rows lay back.
     // Coral-orange ombré: soft peach outside, deep coral at the heart.
+    // broad overlapped petals (wider than long, per the reference photo) whose
+    // rims read as continuous circles; pale cream-peach outside, hot coral
+    // heart — and heels stay ORANGE: blackened-red heels put dark wedges
+    // between petals that no real ranunculus has
     whorls: [
-      { n: 12, len: 0.34, wid: 0.34, openElev: 0.88, closedElev: 0.15, heel: 0xb23410, rim: 0xffa368, delay: 0.00 },
-      { n: 12, len: 0.32, wid: 0.33, openElev: 0.78, closedElev: 0.13, heel: 0xb02f0d, rim: 0xff9b5c, delay: 0.08 },
-      { n: 11, len: 0.30, wid: 0.31, openElev: 0.68, closedElev: 0.11, heel: 0xad2a0b, rim: 0xff9350, delay: 0.16 },
-      { n: 11, len: 0.27, wid: 0.28, openElev: 0.58, closedElev: 0.09, heel: 0xa92508, rim: 0xff8a45, delay: 0.24 },
-      { n: 10, len: 0.24, wid: 0.25, openElev: 0.48, closedElev: 0.07, heel: 0xa42106, rim: 0xff813b, delay: 0.32 },
-      { n: 9,  len: 0.21, wid: 0.22, openElev: 0.38, closedElev: 0.06, heel: 0x9e1d05, rim: 0xff7832, delay: 0.40 },
-      { n: 8,  len: 0.18, wid: 0.19, openElev: 0.29, closedElev: 0.04, heel: 0x971904, rim: 0xff6e29, delay: 0.48 },
-      { n: 7,  len: 0.14, wid: 0.15, openElev: 0.20, closedElev: 0.03, heel: 0x8f1503, rim: 0xff6421, delay: 0.56 },
-      { n: 6,  len: 0.10, wid: 0.11, openElev: 0.11, closedElev: 0.02, heel: 0x861203, rim: 0xff5a1a, delay: 0.62 },
+      { n: 14, len: 0.34, wid: 0.38, openElev: 0.72, closedElev: 0.15, heel: 0xd4591f, rim: 0xffd9c2, delay: 0.00 },
+      { n: 13, len: 0.32, wid: 0.36, openElev: 0.64, closedElev: 0.13, heel: 0xd2521a, rim: 0xffcfae, delay: 0.08 },
+      { n: 12, len: 0.30, wid: 0.34, openElev: 0.56, closedElev: 0.11, heel: 0xcf4a16, rim: 0xffc49a, delay: 0.16 },
+      { n: 11, len: 0.27, wid: 0.30, openElev: 0.48, closedElev: 0.09, heel: 0xcb4211, rim: 0xffb887, delay: 0.24 },
+      { n: 10, len: 0.24, wid: 0.27, openElev: 0.41, closedElev: 0.07, heel: 0xc63a0d, rim: 0xffab74, delay: 0.32 },
+      { n: 9,  len: 0.21, wid: 0.24, openElev: 0.33, closedElev: 0.06, heel: 0xc13309, rim: 0xff9d62, delay: 0.40 },
+      { n: 8,  len: 0.18, wid: 0.21, openElev: 0.26, closedElev: 0.04, heel: 0xbb2b06, rim: 0xff8f50, delay: 0.48 },
+      { n: 7,  len: 0.14, wid: 0.16, openElev: 0.18, closedElev: 0.03, heel: 0xb42404, rim: 0xff8140, delay: 0.56 },
+      { n: 6,  len: 0.10, wid: 0.12, openElev: 0.10, closedElev: 0.02, heel: 0xad1e03, rim: 0xff7331, delay: 0.62 },
     ],
-    rampV: 0.5, rampE: 0.14, // stay saturated into the petal body
+    rampV: 0.55, rampE: 0.12, // stay saturated into the petal body
+    segU: 12, segV: 18,       // finer grid: smooth arcs, not facet spikes
     petalClosed: (w, wi, i, rand, jl, jw, phase) => ({
       length: w.len * jl * 0.90, width: w.wid * jw * 0.86,
       baseTilt: 0.05, curl: 1.25 + rand() * 0.20, curlPow: 1.7,
-      cup: 0.13 + rand() * 0.02, ruffle: 0.006, ruffleFreq: 4, rufflePhase: phase,
-      tipPinch: -0.008, profileExp: 0.34, tipTrim: 0.2,
+      cup: 0.13 + rand() * 0.02, ruffle: 0.004, ruffleFreq: 3, rufflePhase: phase,
+      tipPinch: -0.008, profileExp: 0.34, tipTrim: 0, tipRound: 0.8,
     }),
     petalOpen: (w, wi, i, rand, jl, jw, phase) => ({
       length: w.len * jl, width: w.wid * jw,
-      baseTilt: 0.03, curl: -(0.05 + rand() * 0.15) - wi * 0.02, curlPow: 2.0,
-      cup: 0.24 + rand() * 0.04, ruffle: 0.012 + rand() * 0.006, ruffleFreq: 5 + ((wi + i) % 2), rufflePhase: phase,
-      tipPinch: 0.004, profileExp: 0.34, tipTrim: 0.2,
+      // spoon curl: the tip rises with the side edges so the whole rim arcs
+      // up — flat blades read as spiky fingers from above. Short petals can
+      // carry this much inward curl without arcing across the center.
+      baseTilt: 0.03, curl: -(0.30 + rand() * 0.14) * (w.openElev / 0.72) - wi * 0.015, curlPow: 1.8,
+      cup: 0.16 + rand() * 0.03, cupFade: 0.65, ruffle: 0.008 + rand() * 0.004, ruffleFreq: 4, rufflePhase: phase,
+      tipPinch: 0.003, profileExp: 0.34, tipTrim: 0, tipRound: 0.8,
     }),
     socketY: (wi) => 0.022 + wi * 0.008,
     jitterLen: 0.08, jitterWid: 0.08, // crepe-paper regularity, not peony shag
-    twist: 0.10, shingle: 0.032, elevJitter: 0.025, heelR: 0.012,
+    twist: 0.05, shingle: 0.02, elevJitter: 0.016, heelR: 0.012,
+    roughness: 0.88, // crepe paper, not satin — specular banding on the cup
+                     // walls is what makes the interior read as spikes
     sepals: { n: 5, len: 0.18, wid: 0.13, openCurl: -1.1, peelBy: 0.16, openElev: 1.9 },
     heart: 'button',
     budScale: 0.52,
@@ -233,13 +255,18 @@ export function makeFlower(speciesName = 'peony', { seed = 19, material } = {}) 
 
   const mat = material || new THREE.MeshStandardMaterial({
     vertexColors: true, side: THREE.DoubleSide,
-    roughness: 0.62, metalness: 0.0,
+    roughness: sp.roughness ?? 0.62, metalness: 0.0,
   });
 
   // whorls, outermost first. Elevation is the hinge angle from the vertical
   // axis: a bud holds everything near 0, full bloom lays outer petals back.
+  // brick-stagger: each whorl's petals sit over the GAPS of the whorl before
+  // (random azimuths let gaps line up across rows into radiating notches)
+  let azPrev = rand() * Math.PI * 2;
+  let nPrev = 0;
   sp.whorls.forEach((w, wi) => {
-    const azimuth0 = rand() * Math.PI * 2;
+    const azimuth0 = wi === 0 ? azPrev : azPrev + Math.PI / nPrev + (rand() - 0.5) * 0.06;
+    azPrev = azimuth0; nPrev = w.n;
     for (let i = 0; i < w.n; i++) {
       const jl = 1 + (rand() - 0.5) * sp.jitterLen;
       const jw = 1 + (rand() - 0.5) * sp.jitterWid;
@@ -252,7 +279,7 @@ export function makeFlower(speciesName = 'peony', { seed = 19, material } = {}) 
       openP.twist = sp.twist;
       const geo = petalGeometry(closedP, openP, {
         heel: new THREE.Color(w.heel), rim: new THREE.Color(w.rim),
-        rampV: sp.rampV, rampE: sp.rampE,
+        rampV: sp.rampV, rampE: sp.rampE, segU: sp.segU, segV: sp.segV,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.morphTargetInfluences = [0];
@@ -322,17 +349,18 @@ export function makeFlower(speciesName = 'peony', { seed = 19, material } = {}) 
   } else {
     const button = new THREE.Mesh(
       new THREE.SphereGeometry(0.045, 12, 8),
-      new THREE.MeshStandardMaterial({ color: 0x55631f, roughness: 0.65 }),
+      new THREE.MeshStandardMaterial({ color: 0x6a7a28, roughness: 0.65 }),
     );
     button.scale.y = 0.55;
     button.position.y = 0.045;
     heart.add(button);
-    const dotMat = new THREE.MeshStandardMaterial({ color: 0x3a2410, roughness: 0.6 });
-    const dotGeo = new THREE.SphereGeometry(0.006, 5, 4);
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2 + rand() * 0.2, r = 0.052 + rand() * 0.008;
+    // the reference photo rings the green eye with tiny YELLOW stamens
+    const dotMat = new THREE.MeshStandardMaterial({ color: 0xf2b23a, roughness: 0.55, emissive: 0x4a3205, emissiveIntensity: 0.3 });
+    const dotGeo = new THREE.SphereGeometry(0.007, 5, 4);
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2 + rand() * 0.2, r = 0.052 + rand() * 0.01;
       const d = new THREE.Mesh(dotGeo, dotMat);
-      d.position.set(Math.cos(a) * r, 0.042, Math.sin(a) * r);
+      d.position.set(Math.cos(a) * r, 0.045, Math.sin(a) * r);
       heart.add(d);
     }
   }
