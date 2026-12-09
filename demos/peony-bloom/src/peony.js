@@ -58,9 +58,18 @@ function petalPoint(u, v, P, out) {
   // tip pinch folds the very end inward a touch
   lift += P.tipPinch * smooth((v - 0.8) / 0.2);
 
-  out[0] = x;
-  out[1] = y + ny * lift;
-  out[2] = z + nz * lift;
+  // imbrication twist: roll the cross-section about the spine so one edge
+  // rises and the other dips. With the same handedness on every petal of a
+  // whorl, each edge tucks UNDER its neighbor like roof shingles instead of
+  // slicing through it where cupped petals overlap.
+  const tw = (P.twist || 0) * Math.pow(v, 0.8);
+  const ct = Math.cos(tw), st = Math.sin(tw);
+  const xr = x * ct - lift * st;
+  const lr = x * st + lift * ct;
+
+  out[0] = xr;
+  out[1] = y + ny * lr;
+  out[2] = z + nz * lr;
 }
 
 function buildGrid(P, segU, segV) {
@@ -146,7 +155,7 @@ export const SPECIES = {
   peony: {
     // big ruffled whorls, outer petals lay far back at full bloom
     whorls: [
-      { n: 11, len: 0.46, wid: 0.32, openElev: 1.30, closedElev: 0.17, heel: 0xb01b53, rim: 0xff9fc0, delay: 0.00 },
+      { n: 11, len: 0.46, wid: 0.32, openElev: 1.18, closedElev: 0.17, heel: 0xb01b53, rim: 0xff9fc0, delay: 0.00 },
       { n: 10, len: 0.42, wid: 0.30, openElev: 1.02, closedElev: 0.13, heel: 0xbc2560, rim: 0xffabc8, delay: 0.10 },
       { n: 9,  len: 0.37, wid: 0.27, openElev: 0.78, closedElev: 0.10, heel: 0xc8336d, rim: 0xffb7d0, delay: 0.21 },
       { n: 8,  len: 0.31, wid: 0.23, openElev: 0.55, closedElev: 0.07, heel: 0xd3447b, rim: 0xffc3d8, delay: 0.33 },
@@ -161,12 +170,17 @@ export const SPECIES = {
     }),
     petalOpen: (w, wi, i, rand, jl, jw, phase) => ({
       length: w.len * jl, width: w.wid * jw,
-      baseTilt: 0.02, curl: -(0.35 + rand() * 0.35) - wi * 0.04, curlPow: 2.1,
-      cup: 0.16 + rand() * 0.05, ruffle: 0.045 + rand() * 0.02, ruffleFreq: 6 + ((wi + i) % 3), rufflePhase: phase,
+      // the tip recurve scales with how far the petal lays back and stays
+      // gentle: a strong recurve arcs laid-back tips up OVER the bloom, and
+      // near the camera those petals foreshorten into slivers that read as
+      // intersections (whorl color-coding traced the slivers to this)
+      baseTilt: 0.02, curl: -(0.18 + rand() * 0.2) * (w.openElev / 1.2) - wi * 0.02, curlPow: 2.1,
+      cup: 0.10 + rand() * 0.04, ruffle: 0.045 + rand() * 0.02, ruffleFreq: 6 + ((wi + i) % 3), rufflePhase: phase,
       tipPinch: 0.01,
     }),
     socketY: (wi) => 0.035 + wi * 0.012,
     jitterLen: 0.14, jitterWid: 0.18,
+    twist: 0.14, shingle: 0.05, elevJitter: 0.06, heelR: 0.015,
     sepals: { n: 5, len: 0.30, wid: 0.20, openCurl: -0.9, peelBy: 0.22, openElev: 1.75 },
     heart: 'stamens',
     budScale: 0.46,
@@ -201,6 +215,7 @@ export const SPECIES = {
     }),
     socketY: (wi) => 0.022 + wi * 0.008,
     jitterLen: 0.08, jitterWid: 0.08, // crepe-paper regularity, not peony shag
+    twist: 0.10, shingle: 0.032, elevJitter: 0.025, heelR: 0.012,
     sepals: { n: 5, len: 0.18, wid: 0.13, openCurl: -1.1, peelBy: 0.16, openElev: 1.9 },
     heart: 'button',
     budScale: 0.52,
@@ -231,6 +246,10 @@ export function makeFlower(speciesName = 'peony', { seed = 19, material } = {}) 
       const phase = rand() * Math.PI * 2;
       const closedP = sp.petalClosed(w, wi, i, rand, jl, jw, phase);
       const openP = sp.petalOpen(w, wi, i, rand, jl, jw, phase);
+      // same twist handedness everywhere; a wrapped bud twists less (and the
+      // slight spiral it keeps is exactly how real buds look)
+      closedP.twist = sp.twist * 0.6;
+      openP.twist = sp.twist;
       const geo = petalGeometry(closedP, openP, {
         heel: new THREE.Color(w.heel), rim: new THREE.Color(w.rim),
         rampV: sp.rampV, rampE: sp.rampE,
@@ -242,14 +261,21 @@ export function makeFlower(speciesName = 'peony', { seed = 19, material } = {}) 
       const socket = new THREE.Group();           // fixed azimuth around the axis
       socket.rotation.y = azimuth0 + (i / w.n) * Math.PI * 2 + (rand() - 0.5) * 0.12;
       socket.position.y = sp.socketY(wi);         // inner whorls sit higher
+      // heels attach on a small receptacle ring, alternating in and out —
+      // neighbors overlap at different radii instead of sharing one point
+      const alt = (i % 2 ? 1 : -1);
+      hinge.position.z = sp.heelR + alt * 0.004;
       hinge.add(mesh);
       socket.add(hinge);
       group.add(socket);
 
       petals.push({
         mesh, hinge,
-        closedElev: w.closedElev + (rand() - 0.5) * 0.05,
-        openElev: w.openElev + (rand() - 0.5) * 0.12,
+        // shingle: every other petal rides a touch higher through the WHOLE
+        // bloom, so within-whorl neighbors pass over/under consistently.
+        // Jitter stays below the shingle so it can't flip the order.
+        closedElev: w.closedElev + alt * sp.shingle * 0.5 + (rand() - 0.5) * 0.02,
+        openElev: w.openElev + alt * sp.shingle + (rand() - 0.5) * sp.elevJitter,
         delay: w.delay + rand() * 0.10,
         dur: 0.42 + rand() * 0.10,
         flutterPhase: rand() * Math.PI * 2,
