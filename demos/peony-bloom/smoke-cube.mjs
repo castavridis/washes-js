@@ -61,7 +61,7 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
 {
   const names = await api('Object.keys(window.__cube.presets)');
   console.log('presets:', names.join(', '));
-  if (names.length !== 5) fails.push(`expected 5 presets, got ${names.length}`);
+  if (names.length !== 6) fails.push(`expected 6 presets, got ${names.length}`);
   for (const n of names) {
     const applied = await api(`window.__cube.setPreset('${n}')`);
     if (applied !== n) fails.push(`setPreset('${n}') should apply, got ${applied}`);
@@ -81,6 +81,28 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
   if (back !== 'studio') fails.push('should return to studio');
   if (await api('window.__cube.crisp()')) fails.push('studio should turn crisp back off');
   if ((await api('window.__cube.three.camera.fov')) !== 42) fails.push('studio should restore fov 42');
+}
+
+// drippy turns the wet physics on; the toggles layer and persist across presets
+{
+  await api(`window.__cube.setPreset('drippy')`);
+  if (!(await api('window.__cube.wc.runs()'))) fails.push('drippy should turn runs on');
+  if (!((await api('window.__cube.wc.gravityStrength()')) > 0)) fails.push('drippy should tilt the sheet');
+  const n0 = await api('window.__cube.repaints()');
+  await page.waitForFunction((m) => window.__cube.repaints() >= m + 1, n0, { timeout: 60000 });
+  await page.screenshot({ path: path.join(outDir, 'cube-drippy.png') });
+  await api(`window.__cube.setPreset('studio')`);
+  if (!(await api('window.__cube.wc.runs()'))) fails.push('physics should persist across preset switches');
+  await api(`window.__cube.setPhys('runs', false)`);
+  await api(`window.__cube.setPhys('gravity', false)`);
+  if (await api('window.__cube.wc.runs()')) fails.push('setPhys(runs,false) should turn runs off');
+  if ((await api('window.__cube.wc.gravityStrength()')) !== 0) fails.push('setPhys(gravity,false) should flatten the sheet');
+  await api(`window.__cube.setPhys('beads', true)`);
+  if (!((await api('window.__cube.wc.beading()')) > 0)) fails.push('beads toggle should set beading');
+  await api(`window.__cube.setPhys('beads', false)`);
+  await api(`window.__cube.setPhys('lift', true)`);
+  if (!((await api('window.__cube.wc.liftBead()')) > 0)) fails.push('lift toggle should set liftBead');
+  await api(`window.__cube.setPhys('lift', false)`);
 }
 
 // pausing live freezes the repaint counter; resuming moves it again

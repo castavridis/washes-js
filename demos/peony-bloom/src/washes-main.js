@@ -251,6 +251,19 @@ const api = {
   },
   species: () => state.species,
   drySheet() { wc.dry(); echo('wc.dry()'); },
+  // tilt the sheet: the accumulating painting's loaded heels drip while it
+  // sits — runs need gravity, so the toggle sets both
+  setDrip(on) {
+    on = !!on;
+    wc.gravityDirection('down');
+    wc.gravityStrength(on ? 0.16 : 0);
+    wc.runs(on);
+    wc.runFront(on ? 0.7 : 0);
+    $('drip')?.classList.toggle('on', on);
+    echo(on ? 'wc.runs(true) — the sheet is tilted, loaded paint will run' : 'sheet flat again');
+    return on;
+  },
+  drip: () => wc.runs(),
   repaint() { repaintFromScratch(state.t); echo('wc.clearPaint() — repainted'); },
   paintedCount: () => painted.count,
   three: { scene, camera, renderer, controls, env, plants, plans },
@@ -261,6 +274,7 @@ bloomSlider?.addEventListener('input', () => { api.pause(); api.setBloom(+bloomS
 $('play')?.addEventListener('click', () => (state.playing ? api.pause() : api.play()));
 $('speed')?.addEventListener('change', (e) => api.setSpeed(e.target.value));
 $('drysheet')?.addEventListener('click', () => api.drySheet());
+$('drip')?.addEventListener('click', () => api.setDrip(!wc.runs()));
 $('repaint')?.addEventListener('click', () => api.repaint());
 document.querySelectorAll('[data-species]').forEach((b) => b.addEventListener('click', () => api.showModel(b.dataset.species)));
 document.querySelectorAll('[data-pal]').forEach((b) => b.addEventListener('click', () => api.setPalette(b.dataset.pal)));

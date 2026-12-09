@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const SETTLE_RAFS = 3; // sim frames between repaints — the only speed brake
+// sim frames between repaints live in P.settle — presets own the speed brake
 
 // channel order = palette order; the painted world is these eight pigments
 const CH = { RED: 0, ROSE: 1, YELLOW: 2, GREEN: 3, BLUE: 4, ORANGE: 5, SKY: 6, GROUND: 7 };
@@ -86,19 +86,25 @@ wc.evaporation(8);
 const PRESETS = {
   studio: { label: 'studio', jig: 0.003, envMul: 1, horizonS: 0.52, horizonR: 0.0045,
     fillNr: 0.17, fillS: 0.5, outlineS: 0.45, outlineR: 0.0045, lamBase: 0.3, lamSpan: 0.7,
-    wetDarken: 0.42, evaporation: 8, crisp: false, fov: 42, cubeScale: 1 },
+    wetDarken: 0.42, evaporation: 8, crisp: false, fov: 42, cubeScale: 1, settle: 3 },
   ink: { label: 'ink & wash', jig: 0.002, envMul: 0.8, horizonS: 0.7, horizonR: 0.008,
     fillNr: 0.2, fillS: 0.3, outlineS: 0.72, outlineR: 0.003, lamBase: 0.2, lamSpan: 0.8,
-    wetDarken: 0.34, evaporation: 10, crisp: true, fov: 42, cubeScale: 1 },
+    wetDarken: 0.34, evaporation: 10, crisp: true, fov: 42, cubeScale: 1, settle: 3 },
   wet: { label: 'loose & wet', jig: 0.005, envMul: 1.25, horizonS: 0.45, horizonR: 0.006,
     fillNr: 0.25, fillS: 0.52, outlineS: 0, outlineR: 0.004, lamBase: 0.35, lamSpan: 0.65,
-    wetDarken: 0.7, evaporation: 4, crisp: false, fov: 42, cubeScale: 1 },
+    wetDarken: 0.7, evaporation: 4, crisp: false, fov: 42, cubeScale: 1, settle: 3 },
   dry: { label: 'dry brush', jig: 0.002, envMul: 0.9, horizonS: 0.55, horizonR: 0.0045,
     fillNr: 0.11, fillS: 0.55, outlineS: 0.3, outlineR: 0.004, lamBase: 0.28, lamSpan: 0.72,
-    wetDarken: 0.3, evaporation: 11, crisp: false, fov: 42, cubeScale: 1 },
+    wetDarken: 0.3, evaporation: 11, crisp: false, fov: 42, cubeScale: 1, settle: 3 },
   poster: { label: 'poster', jig: 0.0015, envMul: 0.9, horizonS: 0.65, horizonR: 0.007,
     fillNr: 0.26, fillS: 0.6, outlineS: 0, outlineR: 0.004, lamBase: 0.12, lamSpan: 0.88,
-    wetDarken: 0.38, evaporation: 9, crisp: false, fov: 24, cubeScale: 1.25, dist: 5.4 },
+    wetDarken: 0.38, evaporation: 9, crisp: false, fov: 24, cubeScale: 1.25, dist: 5.4, settle: 3 },
+  // loaded strokes on a tilted wet sheet, and each painting gets a long
+  // settle before it's shown — slow mirror, but every frame visibly RUNS
+  drippy: { label: 'drippy', jig: 0.003, envMul: 1, horizonS: 0.5, horizonR: 0.005,
+    fillNr: 0.22, fillS: 0.68, outlineS: 0.2, outlineR: 0.004, lamBase: 0.3, lamSpan: 0.7,
+    wetDarken: 0.62, evaporation: 4.5, crisp: false, fov: 42, cubeScale: 1, settle: 26,
+    phys: { gravity: true, runs: true } },
 };
 const P = { ...PRESETS.studio };
 
@@ -219,7 +225,29 @@ const echo = (m) => { const s = $('status'); if (s) s.textContent = m; };
 const raf = () => new Promise((r) => requestAnimationFrame(r));
 const rafs = async (n) => { for (let i = 0; i < n; i++) await raf(); };
 
-const state = { live: true, spin: true, crisp: false, repaints: 0, stamps: [], preset: 'studio' };
+const state = {
+  live: true, spin: true, crisp: false, repaints: 0, stamps: [], preset: 'studio',
+  phys: { gravity: false, runs: false, beads: false, lift: false },
+};
+
+// the wet-physics toggles layer over any preset and persist across preset
+// switches; runs need gravity, so turning runs on pulls gravity with it
+wc.gravityDirection('down');
+function setPhys(key, on) {
+  if (!(key in state.phys)) return false;
+  on = !!on;
+  state.phys[key] = on;
+  if (key === 'gravity') wc.gravityStrength(on ? 0.2 : 0);
+  if (key === 'runs') {
+    wc.runs(on);
+    wc.runFront(on ? 0.7 : 0);
+    if (on && !state.phys.gravity) setPhys('gravity', true);
+  }
+  if (key === 'beads') { wc.beading(on ? 0.6 : 0); wc.beadingLead(2.2); }
+  if (key === 'lift') wc.liftBead(on ? 0.5 : 0);
+  document.querySelectorAll('[data-phys]').forEach((x) => x.classList.toggle('on', state.phys[x.dataset.phys]));
+  return on;
+}
 
 function applyPreset(name) {
   const p = PRESETS[name];
@@ -238,6 +266,7 @@ function applyPreset(name) {
   }
   cube.scale.setScalar(p.cubeScale);
   shadow.scale.setScalar(p.cubeScale);
+  if (p.phys) for (const [k, v] of Object.entries(p.phys)) setPhys(k, v);
   document.querySelectorAll('[data-preset]').forEach((x) => x.classList.toggle('on', x.dataset.preset === name));
   document.getElementById('crisp')?.classList.toggle('on', state.crisp);
   return name;
@@ -259,7 +288,7 @@ async function liveLoop() {
   for (;;) {
     if (state.live && !document.hidden) {
       paintScene();
-      await rafs(SETTLE_RAFS);
+      await rafs(P.settle);
       if (state.crisp) { wc.dry(); await raf(); }
       showPainting();
       state.repaints++;
@@ -287,6 +316,8 @@ const api = {
   crisp: () => state.crisp,
   paintOnce() { paintScene(); return state.repaints; },
   presets: PRESETS,
+  setPhys(key, on) { return setPhys(key, on); },
+  phys: () => ({ ...state.phys }),
   setPreset(name) {
     const applied = applyPreset(name);
     if (applied === name) echo(`preset: ${PRESETS[name].label}`);
@@ -301,6 +332,7 @@ $('live')?.addEventListener('click', () => api.setLive(!state.live));
 $('spin')?.addEventListener('click', () => api.setSpin(!state.spin));
 $('crisp')?.addEventListener('click', () => api.setCrisp(!state.crisp));
 document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => api.setPreset(b.dataset.preset)));
+document.querySelectorAll('[data-phys]').forEach((b) => b.addEventListener('click', () => setPhys(b.dataset.phys, !state.phys[b.dataset.phys])));
 
 function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;

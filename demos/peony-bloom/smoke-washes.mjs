@@ -102,7 +102,18 @@ const sheetMass = () => page.evaluate(() => {
 {
   await api('window.__peony.drySheet()');
   await page.waitForTimeout(300);
-  const wet = await page.evaluate(() => window.__peony.wc.sample(0.5, 0.4).wetness);
+  // drip toggle: tilts the sheet + runs on, and off again
+{
+  await page.evaluate(() => window.__peony.setDrip(true));
+  const on = await page.evaluate(() => [window.__peony.wc.runs(), window.__peony.wc.gravityStrength()]);
+  console.log('drip on:', JSON.stringify(on));
+  if (!on[0] || !(on[1] > 0)) fails.push('setDrip(true) should enable runs + gravity');
+  await page.evaluate(() => window.__peony.setDrip(false));
+  const off = await page.evaluate(() => [window.__peony.wc.runs(), window.__peony.wc.gravityStrength()]);
+  if (off[0] || off[1] !== 0) fails.push('setDrip(false) should flatten the sheet');
+}
+
+const wet = await page.evaluate(() => window.__peony.wc.sample(0.5, 0.4).wetness);
   console.log('wetness after dry():', wet);
   if (!(wet < 0.05)) fails.push(`dry() should zero wetness, got ${wet}`);
   await page.screenshot({ path: path.join(outDir, 'washes-dried.png') });
