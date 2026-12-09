@@ -84,6 +84,46 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
   await page.screenshot({ path: path.join(outDir, 'anim-ranunculus.png') });
 }
 
+// paint from YOUR view: move the orbit camera, repaint, stack reflects it
+{
+  const sBotanical = await api('window.__peony.frameSum(7)');
+  await api(`window.__peony.setSource('view')`);
+  await page.evaluate(() => {
+    const t = window.__peony.three;
+    t.camera.position.set(2.3, 2.5, 1.1);
+    t.controls.update();
+  });
+  await api('window.__peony.generate({frames:4})');
+  const n = await api('window.__peony.frames()');
+  const sView = await api('window.__peony.frameSum(3)');
+  console.log('view-mode stack:', n, 'frames | full-bloom sum botanical vs view:', sBotanical, 'vs', sView);
+  if (n !== 4) fails.push(`view-mode generate should yield 4 frames, got ${n}`);
+  if (sView < 0 || sView === sBotanical) fails.push('view-mode full-bloom frame should differ from botanical one');
+}
+
+// record a performance (orbit + bloom scrub), stop paints it, loop rolls in-page
+{
+  await api('window.__peony.record()');
+  for (let i = 0; i <= 5; i++) {
+    await page.evaluate((i) => {
+      const t = window.__peony.three;
+      t.camera.position.set(2.3 - i * 0.35, 2.5 - i * 0.2, 1.1 + i * 0.3);
+      t.controls.update();
+      window.__peony.setBloom(i / 5);
+    }, i);
+    await page.waitForTimeout(120);
+  }
+  const painted = await api('window.__peony.stopRecord()');
+  console.log('recorded performance painted:', painted, 'frames | playing:', await api('window.__peony.playing()'));
+  if (painted < 4) fails.push(`recorded stack too small: ${painted}`);
+  if (!(await api('window.__peony.playing()'))) fails.push('recorded stack should loop after painting');
+  const r0 = await api('window.__peony.frameSum(0)');
+  const rEnd = await api(`window.__peony.frameSum(${painted - 1})`);
+  if (r0 === rEnd) fails.push('performance start and end frames should differ (camera + bloom moved)');
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(outDir, 'anim-recorded.png') });
+}
+
 if (errors.length) fails.push(`console errors: ${errors.join(' | ').slice(0, 500)}`);
 await browser.close();
 server.close();

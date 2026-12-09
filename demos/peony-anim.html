@@ -85,7 +85,19 @@
 
   <div class="hud" id="hudBottom">
     <div class="panel">
-      <span class="gtag">film · <code class="api">generate({frames})</code> · <code class="api">setFps(x)</code></span>
+      <span class="gtag">film · <code class="api">generate({frames})</code> · <code class="api">record()</code> · <code class="api">setBloom(t)</code></span>
+      <div class="row">
+        <span class="gtag" style="letter-spacing:.2px">paint from:</span>
+        <button class="pill on" data-src="botanical" title="the fixed per-species painter camera">botanical cam</button>
+        <button class="pill" data-src="view" title="wherever YOUR orbit camera is when the stack repaints">my view</button>
+        <button class="pill" id="record" title="record your orbit + bloom performance at 12fps, then paint every pose">record</button>
+      </div>
+      <div class="row">
+        <span class="gtag" style="letter-spacing:.2px">bloom</span>
+        <input type="range" id="bloom" min="0" max="1" step="0.01" value="1"
+               style="flex:1; accent-color:var(--accent); min-width:140px"
+               title="pose the rig by hand — scrub this while recording">
+      </div>
       <div class="row">
         <button class="pill" id="generate" title="paint the whole stack again">repaint stack</button>
         <select class="pill" id="frames" title="frames in the stack">
@@ -102,7 +114,7 @@
         <button class="pill" id="play">play</button>
         <span id="frameReadout">—</span>
       </div>
-      <span id="hint">watch the sheet while it generates — each frame is painted live, then joins the loop</span>
+      <span id="hint">loops play right here, no download needed — orbit to compose, or record a performance and watch it get painted</span>
     </div>
     <div class="panel">
       <span class="gtag">sheet &amp; set</span>

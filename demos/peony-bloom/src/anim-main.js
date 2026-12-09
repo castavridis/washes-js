@@ -64,10 +64,9 @@ function poseRig(name, t) {
   scene.updateMatrixWorld(true);
   return P;
 }
-function framePetals(name, t) {
+function framePetals(name, t, cam) {
   const P = poseRig(name, t);
   const sp = SPECIES[name];
-  const cam = painterCams[name];
   const segU = sp.segU ?? 10, segV = sp.segV ?? 14;
   const whorlOf = [];
   sp.whorls.forEach((w, wi) => { for (let i = 0; i < w.n; i++) whorlOf.push(wi); });
@@ -117,6 +116,9 @@ function framePetals(name, t) {
 const state = {
   species: 'peony', frames: [], fps: DEFAULTS.fps, nFrames: DEFAULTS.frames,
   idx: 0, playing: false, generating: false,
+  source: 'botanical',          // 'botanical' = fixed per-species cam, 'view' = your orbit view
+  rigT: 1,                      // bloom pose the slider holds the rig at
+  recording: false, recKeys: null, recTimer: 0,
 };
 const paperHost = document.getElementById('paper');
 const film = document.getElementById('film');
@@ -132,10 +134,10 @@ wc.evaporation(9); // frames should be mostly set by shot time
 const jig = () => (Math.random() - 0.5) * 0.004;      // hand tremor → the boil
 const jstr = () => 0.9 + Math.random() * 0.2;
 
-function paintFrame(name, t) {
+function paintFrame(name, t, cam) {
   const r = RECIPES[name];
   const sp = SPECIES[name];
-  const f = framePetals(name, t);
+  const f = framePetals(name, t, cam);
   wc.clearPaint();
 
   // groundwork: stem, leaves, and a calyx that fades as the bloom takes over
@@ -195,29 +197,47 @@ function drawFrame(i) {
   poseRig(state.species, fr.t); // the 3D rig steps with the film
 }
 
-async function generate({ frames = state.nFrames } = {}) {
+// a camera frozen at the orbit view's pose, with the sheet's portrait frame
+function snapshotViewCam() {
+  const cam = new THREE.PerspectiveCamera(camera.fov, 0.8, 0.1, 50);
+  cam.position.copy(camera.position);
+  cam.quaternion.copy(camera.quaternion);
+  cam.updateMatrixWorld(true);
+  return cam;
+}
+
+// paint a list of {t, cam} jobs into the stack, then roll it
+async function paintStack(jobs, label) {
   if (state.generating) return false;
   state.generating = true;
   state.playing = false;
-  state.nFrames = frames;
   for (const fr of state.frames) fr.bmp.close?.();
   state.frames = [];
   showFilm(false);
   reflectPlay();
-  for (let i = 0; i < frames; i++) {
-    const t = frames === 1 ? 1 : i / (frames - 1);
-    paintFrame(state.species, t);
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+    paintFrame(state.species, job.t, job.cam);
     await rafs(SETTLE_RAFS); // let the paint bloom and the engine render
     wc.dry();
     await rafs(2);           // dried state reaches the canvas
-    state.frames.push({ bmp: await createImageBitmap(wc.canvas), t });
-    echo(`painting frame ${i + 1}/${frames} — t=${t.toFixed(2)}`);
+    state.frames.push({ bmp: await createImageBitmap(wc.canvas), t: job.t });
+    echo(`painting frame ${i + 1}/${jobs.length} — ${label}`);
   }
   state.generating = false;
   state.idx = 0;
-  echo(`${frames} paintings in the stack — rolling at ${state.fps}fps`);
+  echo(`${jobs.length} paintings in the stack — rolling at ${state.fps}fps`);
   api.play();
   return true;
+}
+
+async function generate({ frames = state.nFrames } = {}) {
+  state.nFrames = frames;
+  const cam = state.source === 'view' ? snapshotViewCam() : painterCams[state.species];
+  const label = state.source === 'view' ? 'from your view' : 'botanical cam';
+  const jobs = [];
+  for (let i = 0; i < frames; i++) jobs.push({ t: frames === 1 ? 1 : i / (frames - 1), cam });
+  return paintStack(jobs, label);
 }
 
 let lastTick = 0;
@@ -234,6 +254,12 @@ function playbackTick(now) {
 function reflectPlay() {
   const b = $('play');
   if (b) { b.textContent = state.playing ? 'pause' : 'play'; b.classList.toggle('on', state.playing); }
+}
+function reflectRecord() {
+  const b = $('record');
+  if (!b) return;
+  b.textContent = state.recording ? `stop ● ${state.recKeys.length}` : 'record';
+  b.classList.toggle('on', state.recording);
 }
 
 const api = {
@@ -273,6 +299,58 @@ const api = {
     return name;
   },
   species: () => state.species,
+  setSource(src) {
+    if (src !== 'botanical' && src !== 'view') return state.source;
+    state.source = src;
+    document.querySelectorAll('[data-src]').forEach((x) => x.classList.toggle('on', x.dataset.src === src));
+    echo(src === 'view' ? 'painting from YOUR view — compose the shot, then repaint stack' : 'painting from the fixed botanical cam');
+    return src;
+  },
+  source: () => state.source,
+  setBloom(t) {
+    if (state.generating) return state.rigT;
+    state.rigT = Math.max(0, Math.min(1, +t || 0));
+    if (state.playing) api.pause();
+    poseRig(state.species, state.rigT);
+    const sl = $('bloom'); if (sl) sl.value = String(state.rigT);
+    return state.rigT;
+  },
+  bloom: () => state.rigT,
+  // record your live performance — orbit + bloom scrub — as a 12fps pose
+  // track, then paint every recorded pose into the stack
+  record() {
+    if (state.generating || state.recording) return false;
+    if (state.playing) api.pause();
+    state.recording = true;
+    state.recKeys = [];
+    reflectRecord();
+    echo('recording — orbit the scene, scrub the bloom; hit stop to paint it');
+    state.recTimer = setInterval(() => {
+      state.recKeys.push({ pos: camera.position.clone(), quat: camera.quaternion.clone(), t: state.rigT });
+      reflectRecord();
+      if (state.recKeys.length >= 48) api.stopRecord(); // 4s at 12fps
+    }, 1000 / 12);
+    return true;
+  },
+  async stopRecord() {
+    if (!state.recording) return 0;
+    clearInterval(state.recTimer);
+    state.recording = false;
+    reflectRecord();
+    const keys = state.recKeys || [];
+    state.recKeys = null;
+    if (keys.length < 2) { echo('recording too short — nothing to paint'); return 0; }
+    const jobs = keys.map((k) => {
+      const cam = new THREE.PerspectiveCamera(camera.fov, 0.8, 0.1, 50);
+      cam.position.copy(k.pos);
+      cam.quaternion.copy(k.quat);
+      cam.updateMatrixWorld(true);
+      return { t: k.t, cam };
+    });
+    await paintStack(jobs, 'your performance');
+    return state.frames.length;
+  },
+  recording: () => state.recording,
   saveWebm() {
     if (!state.frames.length || state.generating) return false;
     try {
@@ -320,6 +398,9 @@ $('generate')?.addEventListener('click', () => generate({ frames: +($('frames')?
 $('fps')?.addEventListener('change', (e) => api.setFps(e.target.value));
 $('frames')?.addEventListener('change', (e) => { state.nFrames = +e.target.value || 36; });
 $('savewebm')?.addEventListener('click', () => api.saveWebm());
+$('record')?.addEventListener('click', () => (state.recording ? api.stopRecord() : api.record()));
+$('bloom')?.addEventListener('input', (e) => api.setBloom(e.target.value));
+document.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', () => api.setSource(b.dataset.src)));
 document.querySelectorAll('[data-species]').forEach((b) => b.addEventListener('click', () => api.showModel(b.dataset.species)));
 document.querySelectorAll('[data-pal]').forEach((b) => b.addEventListener('click', () => {
   env.setPalette(b.dataset.pal);
