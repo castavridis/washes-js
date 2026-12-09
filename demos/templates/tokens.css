@@ -1,0 +1,25 @@
+/* tokens.css — stand-in for the design system the templates were exported
+   from. The pages and fx scripts read these custom properties (ds-base.js
+   loads this sheet); values are tuned to the Washes landing-page palette.
+   The fx scripts poll --color-confetti-black to know the tokens arrived. */
+:root {
+  /* surfaces */
+  --color-washes-paper: #fbf6ea; /* the paper every template sits on */
+  --color-white: #ffffff; /* cards / lanes — also the sim's paperColor */
+  --color-cream: #f6ecd8; /* hover fills */
+
+  /* inks */
+  --color-confetti-black: #391f00; /* deep sepia text ink */
+  --color-washes-cerulean-blue: #2160bd;
+  --color-washes-hansa-yellow: #e9b50b;
+
+  /* status marks (service-blueprint flags) */
+  --color-grad-danger-start: #e5562e;
+  --color-grad-warning-start: #f9ac31;
+  --color-grad-success-start: #b2d07f;
+
+  /* type — the landing page's faces, with offline-safe fallbacks */
+  --font-kyoto: "Cormorant Garamond", Georgia, serif;
+  --font-body: "Crimson Pro", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}

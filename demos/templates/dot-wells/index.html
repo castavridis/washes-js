@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dot Wells · Washes templates</title>
+<script>
+// Redirect the dc-runtime's CDN dependencies to the local vendor/ copies so
+// the page works offline and over file:// like every other demo.
+window.__resources = {
+  'https://unpkg.com/react@18.3.1/umd/react.production.min.js': '../vendor/react.production.min.js',
+  'https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js': '../vendor/react-dom.production.min.js',
+  'https://unpkg.com/@babel/standalone@7.29.0/babel.min.js': '../vendor/babel.min.js'
+};
+</script>
+<script src="../support.js"></script>
+</head>
+<body>
+<x-dc>
+<!-- @template name="Dot wells" description="Inverse of the case-study opening: the sheet is masked everywhere except the dots, so ink can only move inside the discs. A drop fills the hundred wells, the assessed ones take wet dye; the sheet is wiped and all 1,500 wells fill with dye, every original dot in its place." -->
+<helmet><script src="../ds-base.js"></script><script src="./wells.js"></script><style>body{margin:0;background:var(--color-washes-paper)}a{color:var(--color-confetti-black);text-decoration:underline dotted;text-underline-position:from-font}a:hover{text-decoration-style:solid}[data-dim]{transition:opacity .9s}[data-dim="true"]{opacity:.35}</style></helmet>
+<section style="min-height:100vh;display:flex;flex-direction:column;background:var(--color-washes-paper);color:var(--color-confetti-black);font-family:var(--font-body)">
+<div ref="{{ stageRef }}" data-stage="sheet" title="Click to play it again" style="position:relative;flex:1;min-height:480px;height:calc(100vh - 96px);overflow:hidden;cursor:pointer"></div>
+<footer style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px 32px;padding:20px 40px 36px;font-family:var(--font-mono);font-size:13px;line-height:20px;color:var(--color-confetti-black)">
+<div style="display:flex;flex-wrap:wrap;gap:6px 28px">
+<span data-dim="{{ beforeDim }}" style="white-space:nowrap">Day one · {{ beforeTotal }} accounts · {{ beforeAssessed }} assessed</span>
+<span data-dim="{{ afterDim }}" style="white-space:nowrap">Eighteen months later · {{ afterTotal }} accounts · all assessed</span>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:6px 20px">
+<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#e5562e"></span>Needs attention</span>
+<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#f9ac31"></span>Watch</span>
+<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#b2d07f"></span>Healthy</span>
+<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap;color:color-mix(in srgb,var(--color-confetti-black) 60%,transparent)"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:color-mix(in srgb,var(--color-confetti-black) 35%,var(--color-washes-paper))"></span>Not yet assessed</span>
+</div>
+</footer>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;sweep&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;center&quot;,&quot;down&quot;,&quot;up&quot;,&quot;right&quot;,&quot;left&quot;,&quot;scatter&quot;,&quot;pointer&quot;],&quot;default&quot;:&quot;center&quot;,&quot;tsType&quot;:&quot;'center'|'down'|'up'|'right'|'left'|'scatter'|'pointer'&quot;,&quot;section&quot;:&quot;Sequence&quot;},&quot;drop&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;sepia&quot;,&quot;cerulean&quot;,&quot;hansa&quot;,&quot;rose&quot;],&quot;default&quot;:&quot;sepia&quot;,&quot;tsType&quot;:&quot;'sepia'|'cerulean'|'hansa'|'rose'&quot;,&quot;section&quot;:&quot;Wash&quot;},&quot;ink&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;pigment&quot;,&quot;glaze&quot;,&quot;dye&quot;],&quot;default&quot;:&quot;pigment&quot;,&quot;tsType&quot;:&quot;'pigment'|'glaze'|'dye'&quot;,&quot;section&quot;:&quot;Wash&quot;},&quot;spread&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:5,&quot;min&quot;:1,&quot;max&quot;:10,&quot;step&quot;:0.5,&quot;unit&quot;:&quot;s&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Wash&quot;},&quot;strength&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:1,&quot;min&quot;:0.3,&quot;max&quot;:2,&quot;step&quot;:0.1,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Wash&quot;},&quot;grain&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:0.5,&quot;min&quot;:0,&quot;max&quot;:1,&quot;step&quot;:0.05,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Wash&quot;},&quot;size&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:0.4,&quot;min&quot;:0.15,&quot;max&quot;:0.48,&quot;step&quot;:0.01,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Wells&quot;},&quot;quality&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;low&quot;,&quot;medium&quot;,&quot;high&quot;],&quot;default&quot;:&quot;high&quot;,&quot;tsType&quot;:&quot;'low'|'medium'|'high'&quot;,&quot;section&quot;:&quot;Wells&quot;},&quot;resist&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Wells&quot;},&quot;hold&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:3,&quot;min&quot;:0,&quot;max&quot;:8,&quot;step&quot;:0.5,&quot;unit&quot;:&quot;s&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Sequence&quot;},&quot;play&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;loop&quot;,&quot;once&quot;],&quot;default&quot;:&quot;loop&quot;,&quot;tsType&quot;:&quot;'loop'|'once'&quot;,&quot;section&quot;:&quot;Sequence&quot;},&quot;period&quot;:{&quot;editor&quot;:&quot;range&quot;,&quot;default&quot;:6,&quot;min&quot;:2,&quot;max&quot;:20,&quot;step&quot;:1,&quot;unit&quot;:&quot;s&quot;,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Sequence&quot;},&quot;seed&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:7,&quot;min&quot;:1,&quot;max&quot;:99,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;beforeTotal&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:100,&quot;min&quot;:10,&quot;max&quot;:400,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;beforeRed&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:1,&quot;min&quot;:0,&quot;max&quot;:400,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;beforeYellow&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:4,&quot;min&quot;:0,&quot;max&quot;:400,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;beforeGreen&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:16,&quot;min&quot;:0,&quot;max&quot;:400,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;afterTotal&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:1500,&quot;min&quot;:100,&quot;max&quot;:5000,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;afterRed&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:75,&quot;min&quot;:0,&quot;max&quot;:5000,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;},&quot;afterYellow&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:300,&quot;min&quot;:0,&quot;max&quot;:5000,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Field&quot;}}">
+class Component extends DCLogic {
+  state = { phase: 'before' };
+  stageRef = React.createRef();
+  componentDidMount() { this.sync(); }
+  componentDidUpdate(prevProps) { if (prevProps !== this.props) this.sync(); }
+  componentWillUnmount() { this.dead = true; clearTimeout(this.wait); if (this.fx) { this.fx.destroy(); this.fx = null; } }
+  counts() { // before: the marked ones are a share of the field, the rest stay blank · after: every dot is marked, green takes whatever red and yellow leave
+    const p = this.props, int = (v, d) => Math.max(0, Math.round(+(v ?? d)));
+    const bt = Math.max(1, int(p.beforeTotal, 100)), br = Math.min(bt, int(p.beforeRed, 1)), by = Math.min(bt - br, int(p.beforeYellow, 4)), bg = Math.min(bt - br - by, int(p.beforeGreen, 16));
+    const at = Math.max(bt, int(p.afterTotal, 1500)), ar = Math.min(at, int(p.afterRed, 75)), ay = Math.min(at - ar, int(p.afterYellow, 300));
+    return { before: { total: bt, red: br, yellow: by, green: bg }, after: { total: at, red: ar, yellow: ay, green: at - ar - ay } };
+  }
+  params() { const p = this.props; return Object.assign(this.counts(), { sweep: p.sweep ?? 'center', drop: p.drop ?? 'sepia', inkModel: p.ink ?? 'pigment', grain: +(p.grain ?? 0.5), spread: +(p.spread ?? 5), hold: +(p.hold ?? 3), strength: +(p.strength ?? 1), size: +(p.size ?? 0.4), play: p.play ?? 'loop', period: +(p.period ?? 6), seed: Math.round(+(p.seed ?? 7)), quality: p.quality ?? 'high', resist: p.resist ?? true }); }
+  sync() {
+    if (this.dead) return;
+    const FX = window.DotWellsFX, css = getComputedStyle(document.documentElement).getPropertyValue('--color-confetti-black').trim(), stage = this.stageRef.current;
+    if (!FX || !css || !stage) { clearTimeout(this.wait); this.wait = setTimeout(() => this.sync(), 80); return; } // helmet script or the design system's stylesheet still loading (inks and marks are read from its tokens)
+    if (!this.fx) { this.fx = new FX.Scene({ stage, params: this.params(), onPhase: ph => { if (!this.dead && ph !== this.state.phase) this.setState({ phase: ph }); } }); this.fx.start(); return; }
+    this.fx.setParams(this.params());
+  }
+  renderVals() {
+    const c = this.counts(), f = n => n.toLocaleString('en-US'), after = this.state.phase === 'after';
+    return { stageRef: this.stageRef, beforeDim: after ? 'true' : 'false', afterDim: after ? 'false' : 'true', beforeTotal: f(c.before.total), beforeAssessed: f(c.before.red + c.before.yellow + c.before.green), afterTotal: f(c.after.total) };
+  }
+}
+</script>
+</body>
+</html>
