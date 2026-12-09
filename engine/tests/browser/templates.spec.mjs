@@ -79,6 +79,33 @@ for (const [name, sel] of PAGES) {
   });
 }
 
+// Invalid-submit ink: the login form draws a wash mark around each invalid
+// field. This regressed silently once — the standalone page goes through the
+// browser's HTML parser, which lowercases camelCase attributes; the runtime's
+// EVENT_MAP rescues on* handlers but noValidate had to be spelled
+// sc-camel-no-validate or native validation swallows the submit event.
+test('login-form: invalid submit draws ink around the fields', async ({ page }) => {
+  await boot(page, 'login-form');
+  await page.waitForFunction(() => document.querySelectorAll('[data-login-input]').length === 2, null, { timeout: 20_000 });
+  await page.click('[data-wash-button]'); // submit with both fields empty
+  await expect(page.locator('[role="alert"]')).toHaveCount(2);
+  await page.waitForFunction(() => {
+    const marks = [...document.querySelectorAll('[data-wash-mark] canvas')];
+    if (marks.length !== 2) return false;
+    return marks.every((c) => {
+      if (!c.width) return false;
+      const x = document.createElement('canvas');
+      x.width = c.width; x.height = c.height;
+      const ctx = x.getContext('2d');
+      ctx.drawImage(c, 0, 0);
+      const d = ctx.getImageData(0, 0, x.width, x.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 8) n++;
+      return n > 500; // a real stroke, not a stray dab
+    });
+  }, null, { timeout: 30_000 });
+});
+
 // file:// is a first-class citizen for the demos (the hero taught us that):
 // the dc-runtime is all classic scripts, so a template must boot from disk too.
 test('wash-button: boots over file://', async ({ page }) => {
