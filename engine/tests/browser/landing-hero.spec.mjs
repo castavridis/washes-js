@@ -133,6 +133,32 @@ test('drag paints and save downloads the worker-rendered PNG', async ({ page }) 
   expect(fs.statSync(file).size).toBeGreaterThan(5_000);
 });
 
+test('coarse-pointer boot starts at the low preset (smaller grid)', async ({ browser }) => {
+  // phone-shaped context: hasTouch makes (pointer: coarse) match
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 3,
+  });
+  const page = await ctx.newPage();
+  await page.goto(origin + '/');
+  await expect
+    .poll(() => page.evaluate(() => document.getElementById('wash-hero')?.dataset.engineMode), {
+      timeout: 30_000,
+    })
+    .toMatch(/worker|main/);
+  // the strip reflects the mobile boot
+  await expect(page.locator('.hc-q[data-q="low"]')).toHaveAttribute('aria-pressed', 'true');
+  // and the display raster is capped: canvas backing ≤ 1.5× its CSS size
+  const ratio = await page.evaluate(() => {
+    const c = document.querySelector('#wash-hero canvas');
+    return c.width / c.getBoundingClientRect().width;
+  });
+  expect(ratio).toBeLessThanOrEqual(1.6);
+  await ctx.close();
+});
+
 test('quality switch keeps the painting (worker-side rescale re-census)', async ({ page }) => {
   await page.goto(origin + '/');
   await expect

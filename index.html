@@ -1085,11 +1085,26 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // backdrop; pigments (v2.6.1) — only this hour's 5–7 channels
           // board at launch; adaptiveSteps (v2.6.1) — under load, one
           // simStep per frame instead of two.
+          // v2.6.2 — phones boot at the low preset's resolution with a
+          // capped display raster. Decided PAGE-side (the engine's own
+          // qualityHint uses matchMedia, which a worker doesn't have):
+          // pointer:coarse → the low preset's scale (explicit scale wins,
+          // so the FIRST build is already cheap — no rebuild) and
+          // canvasScale ≤ 1.5 (a dpr-3 phone otherwise paints 9× the
+          // display pixels for no visible gain at arm's length). The
+          // quality strip still hands the viewer the dial.
+          const coarse = matchMedia("(pointer: coarse)").matches;
           const bootOpts = {
             pointer: false,
             opaque: true,
             pigments: hourPigs(hour),
             adaptiveSteps: true,
+            ...(coarse
+              ? {
+                  scale: 2.75, // = quality('low')
+                  canvasScale: Math.min(window.devicePixelRatio || 1, 1.5),
+                }
+              : {}),
           };
           let wc = null,
             isWorker = false;
@@ -1627,6 +1642,12 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // quality() rescales art-preservingly (v1.6.1), so the painting
           // survives the switch; the hint line echoes the call and the new grid.
           const qBtns = controls.querySelectorAll(".hc-q");
+          if (coarse)
+            // the mobile boot above started at the low preset's scale —
+            // keep the strip truthful
+            qBtns.forEach((b) =>
+              b.setAttribute("aria-pressed", String(b.dataset.q === "low")),
+            );
           qBtns.forEach((btn) =>
             btn.addEventListener("click", async () => {
               const name = btn.dataset.q;
