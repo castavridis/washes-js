@@ -29,7 +29,13 @@ const server = createServer(async (req, res) => {
     if (!full.startsWith(ROOT)) { res.writeHead(403).end('Forbidden'); return; }
 
     let info = await stat(full).catch(() => null);
-    if (info && info.isDirectory()) { full = join(full, 'index.html'); info = await stat(full).catch(() => null); }
+    if (info && info.isDirectory()) {
+      // A directory URL must carry its trailing slash, or the page's own
+      // relative URLs (./fx.js, ../support.js) resolve one level too high
+      // and 404. Redirect like every standard static server.
+      if (!path.endsWith('/')) { res.writeHead(301, { Location: path + '/' }).end(); return; }
+      full = join(full, 'index.html'); info = await stat(full).catch(() => null);
+    }
     if (!info) { res.writeHead(404).end('Not found: ' + path); return; }
 
     const body = await readFile(full);
