@@ -557,7 +557,7 @@
         <div class="hero-fallback" aria-hidden="true"></div>
         <div
           id="wash-hero"
-          aria-label="Live watercolor canvas — the engine is painting a flower; draw on it, or tap to splash"
+          aria-label="Live watercolor canvas — the engine is painting a bed of flowers; draw on it, or tap to splash"
         ></div>
         <div class="hero-badge">demo v1.0.25 · engine 2.6.2</div>
         <div class="hero-hint" id="hero-hint" hidden>
@@ -1018,8 +1018,9 @@
             href="https://github.com/castavridis/washes-js/blob/main/engine/CHANGELOG.md"
             >changelog 0.98&nbsp;→&nbsp;2.6.2</a
           >) living in <code>engine/</code>. The stage above is the engine
-          painting for itself: a flower, stroked petal by petal, whorl by
-          whorl — never the same bloom twice. Its pigments are the measured
+          painting for itself: a small bed of flowers, each claiming its own
+          stretch of the sheet, stroked petal by petal, whorl by whorl —
+          never the same bed twice. Its pigments are the measured
           formulae of Curtis et al. Figure&nbsp;5
           (<code>pigmentLibrary()</code>, 2.5), riding as simultaneous
           channels — the palette's length <em>is</em> the channel count
@@ -1386,10 +1387,10 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
 
           const rand = (a, b) => a + Math.random() * (b - a);
 
-          // ---- painter state (declared early: hintFor reads flower) ----
+          // ---- painter state (declared early: hintFor reads flowers) ----
           let tasks = [],
             active = [],
-            flower = null,
+            flowers = [],
             phase = "idle",
             phaseMs = 0,
             gen = 0;
@@ -1399,8 +1400,12 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
 
           const hint = document.getElementById("hero-hint");
           const hintFor = (name) => {
-            hint.textContent = flower
-              ? `painting a ${flower.name} in ${name} inks — draw on it, or tap to splash`
+            hint.textContent = flowers.length
+              ? `painting ${
+                  flowers.length === 1
+                    ? "a " + flowers[0].name
+                    : flowers.map((f) => f.name).join(" · ")
+                } in ${name} inks — draw on it, or tap to splash`
               : `inks premixed for ${name} — draw on it, or tap to splash`;
           };
           hintFor(hour);
@@ -1572,89 +1577,119 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
 
           const spawnGen = () => {
             gen++;
-            const name =
-              SPECIES_NAMES[Math.floor(Math.random() * SPECIES_NAMES.length)];
-            const sp = SPECIES[name];
             // local isotropic frame: offsets in units of height, mapped
-            // through the aspect ratio so the bloom stays round
+            // through the aspect ratio so each bloom stays round
             const ar = host.clientHeight / Math.max(1, host.clientWidth);
-            const cx = 0.5 + rand(-0.08, 0.08),
-              cy = (sp.fan ? 0.56 : 0.5) + rand(-0.04, 0.05);
-            const P = (x, y) => [cx + x * ar, cy + y];
-            const mixA = MIXES[palName][gen % 3]; // petals
-            const mixB = MIXES[palName][(gen + 1) % 3]; // accents & heart
-            const mixG = MIXES[palName][(gen + 2) % 3]; // stem & leaves
-            flower = { name, sp, cx, cy, ar, mixA, mixB, mixG };
-            tasks = [];
-            // stem first — it drips with the gravity story while petals open
-            const sway = rand(-0.05, 0.05);
-            tasks.push({
-              kind: "stem",
-              pts: bezier(
-                P(0, 0.03),
-                P(sway, 0.24),
-                [cx + sway * ar * 0.4, 0.96],
-              ),
-              nr: sp.nr * 0.55,
-              mix: mixG,
-              a: 0.5,
-              dur: 1100,
-            });
-            // a leaf or two off the stem
-            const nLeaf = 1 + (Math.random() < 0.6 ? 1 : 0);
-            for (let i = 0; i < nLeaf; i++) {
-              const ly = 0.18 + i * 0.15,
-                dir = i % 2 ? 1 : -1;
-              tasks.push({
-                kind: "leaf",
+            // a small bed: 2–4 flowers, each claiming its own column of
+            // the sheet, smaller when in company
+            const nF =
+              2 +
+              (Math.random() < 0.55 ? 1 : 0) +
+              (Math.random() < 0.25 ? 1 : 0);
+            const slots = [0.15, 0.38, 0.62, 0.85]
+              .sort(() => Math.random() - 0.5)
+              .slice(0, nF)
+              .sort((a, b) => a - b);
+            const k = { 2: 0.82, 3: 0.7, 4: 0.58 }[nF];
+            flowers = [];
+            const lists = slots.map((slot, fi) => {
+              const name =
+                SPECIES_NAMES[
+                  Math.floor(Math.random() * SPECIES_NAMES.length)
+                ];
+              const sp = SPECIES[name];
+              const cx = slot + rand(-0.035, 0.035),
+                cy = (sp.fan ? 0.56 : 0.5) + rand(-0.05, 0.05);
+              const P = (x, y) => [cx + x * ar, cy + y];
+              const nr = sp.nr * (0.75 + 0.25 * k);
+              // each flower rotates the hour's premixes one step further
+              const mixA = MIXES[palName][(gen + fi) % 3]; // petals
+              const mixB = MIXES[palName][(gen + fi + 1) % 3]; // accents & heart
+              const mixG = MIXES[palName][(gen + fi + 2) % 3]; // stem & leaves
+              const fl = { name, sp, cx, cy, ar, k, nr, mixB };
+              flowers.push(fl);
+              const list = [];
+              // stem first — it drips with the gravity story while petals open
+              const sway = rand(-0.05, 0.05);
+              list.push({
+                kind: "stem",
                 pts: bezier(
-                  P(sway * 0.6, ly),
-                  P(sway * 0.6 + dir * 0.1, ly + 0.02),
-                  P(sway * 0.6 + dir * 0.17, ly + 0.09),
+                  P(0, 0.03),
+                  P(sway, 0.24),
+                  [cx + sway * ar * 0.4, 0.96],
                 ),
-                nr: sp.nr * 0.8,
+                nr: nr * 0.55,
                 mix: mixG,
-                a: 0.55,
-                dur: 700,
+                a: 0.5,
+                dur: 1100,
               });
-            }
-            // petals, inner whorl first
-            sp.whorls.forEach(([n, L], w) => {
-              for (let i = 0; i < n; i++) {
-                let a0;
-                if (sp.fan)
-                  a0 =
-                    -Math.PI / 2 +
-                    (i - (n - 1) / 2) * (w ? 0.5 : 0.75) +
-                    rand(-0.1, 0.1);
-                else a0 = (i / n) * Math.PI * 2 + w * 0.5 + rand(-0.16, 0.16);
-                const gap = 0.008 + w * 0.008;
-                const x0 = Math.cos(a0) * gap,
-                  y0 = Math.sin(a0) * gap;
-                const x1 = Math.cos(a0) * (gap + L),
-                  y1 = Math.sin(a0) * (gap + L) + sp.droop * L;
-                const bowS = (Math.random() < 0.5 ? 1 : -1) * sp.bow * L;
-                const mx = (x0 + x1) / 2 - Math.sin(a0) * bowS,
-                  my = (y0 + y1) / 2 + Math.cos(a0) * bowS;
-                const accent =
-                  w >= sp.whorls.length - 1 ? i % 3 === 0 : false;
-                tasks.push({
-                  kind: "petal",
-                  pts: bezier(P(x0, y0), P(mx, my), P(x1, y1), 16),
-                  nr: sp.nr * (1 + w * 0.12),
-                  flare: sp.flare,
-                  mix: accent ? mixB : mixA,
-                  a: 0.62 - w * 0.07,
-                  dur: 420 + L * 2600,
+              // a leaf or two off the stem
+              const nLeaf = 1 + (Math.random() < 0.6 ? 1 : 0);
+              for (let i = 0; i < nLeaf; i++) {
+                const ly = 0.18 + i * 0.15,
+                  dir = i % 2 ? 1 : -1;
+                list.push({
+                  kind: "leaf",
+                  pts: bezier(
+                    P(sway * 0.6, ly),
+                    P(sway * 0.6 + dir * 0.1, ly + 0.02),
+                    P(sway * 0.6 + dir * 0.17, ly + 0.09),
+                  ),
+                  nr: nr * 0.8,
+                  mix: mixG,
+                  a: 0.55,
+                  dur: 700,
                 });
               }
-            });
-            // the heart: dense dabs once the first whorl is on
-            if (sp.heart)
-              tasks.splice(1 + nLeaf + sp.whorls[0][0], 0, {
-                kind: "heart",
-                dur: 500,
+              // petals, inner whorl first
+              sp.whorls.forEach(([n, L0], w) => {
+                const L = L0 * k;
+                for (let i = 0; i < n; i++) {
+                  let a0;
+                  if (sp.fan)
+                    a0 =
+                      -Math.PI / 2 +
+                      (i - (n - 1) / 2) * (w ? 0.5 : 0.75) +
+                      rand(-0.1, 0.1);
+                  else
+                    a0 = (i / n) * Math.PI * 2 + w * 0.5 + rand(-0.16, 0.16);
+                  const gap = (0.008 + w * 0.008) * k;
+                  const x0 = Math.cos(a0) * gap,
+                    y0 = Math.sin(a0) * gap;
+                  const x1 = Math.cos(a0) * (gap + L),
+                    y1 = Math.sin(a0) * (gap + L) + sp.droop * L;
+                  const bowS = (Math.random() < 0.5 ? 1 : -1) * sp.bow * L;
+                  const mx = (x0 + x1) / 2 - Math.sin(a0) * bowS,
+                    my = (y0 + y1) / 2 + Math.cos(a0) * bowS;
+                  const accent =
+                    w >= sp.whorls.length - 1 ? i % 3 === 0 : false;
+                  list.push({
+                    kind: "petal",
+                    pts: bezier(P(x0, y0), P(mx, my), P(x1, y1), 16),
+                    nr: nr * (1 + w * 0.12),
+                    flare: sp.flare,
+                    mix: accent ? mixB : mixA,
+                    a: 0.62 - w * 0.07,
+                    dur: 420 + L * 2600,
+                  });
+                }
               });
+              // the heart: dense dabs once the first whorl is on
+              if (sp.heart)
+                list.splice(1 + nLeaf + sp.whorls[0][0], 0, {
+                  kind: "heart",
+                  fl,
+                  dur: 500,
+                });
+              return list;
+            });
+            // interleave the flowers' strokes so the bed grows AT ONCE —
+            // every flower keeps a stroke in flight
+            tasks = [];
+            for (let i = 0; lists.some((l) => i < l.length); i++)
+              for (const l of lists) if (i < l.length) tasks.push(l[i]);
+            lanes = Math.min(5, nF + 1);
+            growBudget = 11000 + 5000 * nF;
             active = [];
             phase = "grow";
             phaseMs = 0;
@@ -1667,13 +1702,13 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
             t.prev = t.prev ?? 0;
             t.u = Math.min(1, t.u + dt / t.dur);
             if (t.kind === "heart") {
-              const f = flower;
+              const f = t.fl;
               for (let i = 0; i < 2; i++)
                 mixDab(
                   f.mixB,
-                  f.cx + rand(-1, 1) * 0.012 * f.ar,
-                  f.cy + rand(-1, 1) * 0.01,
-                  f.sp.nr * 0.7,
+                  f.cx + rand(-1, 1) * 0.012 * f.ar * f.k,
+                  f.cy + rand(-1, 1) * 0.01 * f.k,
+                  f.nr * 0.7,
                   0.5,
                 );
               return t.u >= 1;
@@ -1719,7 +1754,8 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           // recede with the bloom, then the sheet regrows clean.
           // The painter runs on the page's own rAF clock: in worker mode
           // engine frames happen off-thread, and the page only posts verbs.
-          const LANES = 3; // strokes in flight at once
+          let lanes = 3; // strokes in flight at once — one per flower, plus one
+          let growBudget = 16000;
           let frameParity = 0;
           let covPending = false;
           let lastPainterT = performance.now();
@@ -1739,10 +1775,10 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
               return;
             phaseMs += dt;
             if (phase === "grow") {
-              while (active.length < LANES && tasks.length)
+              while (active.length < lanes && tasks.length)
                 active.push(tasks.shift());
               active = active.filter((t) => !stepTask(t, dt));
-              if ((!active.length && !tasks.length) || phaseMs > 16000) {
+              if ((!active.length && !tasks.length) || phaseMs > growBudget) {
                 wc.dry();
                 phase = "resolve";
                 phaseMs = 0;
@@ -2075,7 +2111,7 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
 
           await opening();
           if (reduced) {
-            // one still bloom: stamp every stroke in one pass, then dry
+            // one still bed: stamp every stroke in one pass, then dry
             spawnGen();
             const all = tasks;
             tasks = [];
