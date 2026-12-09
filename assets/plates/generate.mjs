@@ -58,6 +58,24 @@ const S = {
   ultra: "french-ultramarine",
   lilac: "interference-lilac",
 };
+const bloomKit = (D, L, ar) => {
+  const stem = (bx, topY, sway) => {
+    const k1 = topY + (1 - topY) * 0.38,
+      k2 = topY + (1 - topY) * 0.66;
+    L(bx, topY, bx + sway * ar, k1, 2, 0.007, 0.85);
+    L(bx + sway * ar, k1, bx - sway * 0.6 * ar, k2, 2, 0.007, 0.8);
+    L(bx - sway * 0.6 * ar, k2, bx + sway * 0.3 * ar, 1.02, 2, 0.007, 0.8);
+    D(bx + sway * ar, k1, 0.012, 2, 0.8); // nodes
+    D(bx - sway * 0.6 * ar, k2, 0.012, 2, 0.75);
+  };
+  const petal = (bx, by, a, len, ch, s, k = 1) => {
+    const x1 = bx + Math.cos(a) * len * ar,
+      y1 = by + Math.sin(a) * len;
+    L(bx + Math.cos(a) * 0.02 * ar, by + Math.sin(a) * 0.02, x1, y1, ch, 0.016 * k, s);
+    D(x1, y1, 0.022 * k, ch, s * 0.9); // the bulbous tip
+  };
+  return { stem, petal, up: -Math.PI / 2 };
+};
 const RECIPES = {
   playground: {
     pigments: ["cer", "rose", "hansa", "ultra", "cr", "hook", "umb"],
@@ -104,9 +122,24 @@ const RECIPES = {
   serpentine: {
     pigments: ["phth", "cer"],
     paint(wc, D, L) {
-      const pts = [
+      // a catmull-rom spline through the waypoints — on the fine bake
+      // grid straight segments read as a zigzag, a snake needs curves
+      const way = [
         [0.06, 0.74],[0.2, 0.5],[0.34, 0.72],[0.5, 0.48],[0.64, 0.62],[0.78, 0.38],[0.9, 0.3],
       ];
+      const pts = [];
+      for (let i = 0; i < way.length - 1; i++) {
+        const p0 = way[Math.max(0, i - 1)], p1 = way[i],
+          p2 = way[i + 1], p3 = way[Math.min(way.length - 1, i + 2)];
+        for (let t = 0; t < 1; t += 0.25) {
+          const t2 = t * t, t3 = t2 * t;
+          pts.push([0, 1].map((c) =>
+            0.5 * (2 * p1[c] + (p2[c] - p0[c]) * t +
+              (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 +
+              (3 * p1[c] - p0[c] - 3 * p2[c] + p3[c]) * t3)));
+        }
+      }
+      pts.push(way[way.length - 1]);
       for (let i = 1; i < pts.length; i++) {
         const u = i / (pts.length - 1); // tail → head
         L(pts[i-1][0], pts[i-1][1], pts[i][0], pts[i][1], 0, 0.008 + 0.02 * u, 0.25 + 0.4 * u);
@@ -135,6 +168,7 @@ const RECIPES = {
   },
   "washes-physics": {
     pigments: ["cr"],
+    bake: { wait: 16000 }, // the fine grid steps slower; the run needs wall time
     verbs: (wc) =>
       wc
         .edgeMode("closed-gravity")
@@ -227,58 +261,61 @@ const RECIPES = {
       D(0.68, 0.53, 0.024, 1, 0.8);
     },
   },
-  triptych: {
+  // ---- the bloom suite: three separate clickable plates ----
+  // Shared vocabulary, after tmp/peony-bloom-12fps.webm: a small saturated
+  // flower on a long thin kinked stem with node bumps, petals as discrete
+  // loaded strokes with bulbous tips, paper showing between them. They
+  // bake with fast evaporation and a short wet phase because the 12fps
+  // demo dries each frame almost immediately — that crispness is the look.
+  "bloom-i": {
     pigments: ["rose", "cr", "hook", "cy"],
-    // after tmp/peony-bloom-12fps.webm — fine grid, fast dry (see bake)
-    bake: { width: 960, height: 250, scale: 1.5, wait: 3500 },
+    bake: { wait: 3500 },
     verbs: (wc) => wc.evaporation(2.2),
     paint(wc, D, L, ar) {
-      const stem = (bx, topY, sway) => {
-        const k1 = topY + (1 - topY) * 0.38,
-          k2 = topY + (1 - topY) * 0.66;
-        L(bx, topY, bx + sway * ar, k1, 2, 0.007, 0.85);
-        L(bx + sway * ar, k1, bx - sway * 0.6 * ar, k2, 2, 0.007, 0.8);
-        L(bx - sway * 0.6 * ar, k2, bx + sway * 0.3 * ar, 1.02, 2, 0.007, 0.8);
-        D(bx + sway * ar, k1, 0.012, 2, 0.8); // nodes
-        D(bx - sway * 0.6 * ar, k2, 0.012, 2, 0.75);
-      };
-      const petal = (bx, by, a, len, ch, s, k = 1) => {
-        const x1 = bx + Math.cos(a) * len * ar,
-          y1 = by + Math.sin(a) * len;
-        L(bx + Math.cos(a) * 0.02 * ar, by + Math.sin(a) * 0.02, x1, y1, ch, 0.016 * k, s);
-        D(x1, y1, 0.022 * k, ch, s * 0.9); // the bulbous tip
-      };
-      const up = -Math.PI / 2;
-
-      // I — the bud: a tight crimson cup on a long stem
-      stem(0.167, 0.44, 0.05);
-      petal(0.167, 0.44, up, 0.08, 1, 0.95, 0.8);
-      petal(0.167, 0.44, up - 0.28, 0.07, 1, 0.9, 0.8);
-      petal(0.167, 0.44, up + 0.28, 0.07, 0, 0.9, 0.8);
-      D(0.167, 0.44, 0.018, 1, 0.95); // the loaded heel
-      D(0.167, 0.47, 0.014, 2, 0.8); // the sepal cradles it
-
-      // II — half open: the cup fans wide, light finds the tips
-      stem(0.5, 0.42, -0.04);
+      const { stem, petal, up } = bloomKit(D, L, ar);
+      // the bud: a tight crimson cup on a long stem
+      stem(0.5, 0.38, 0.06);
+      petal(0.5, 0.38, up, 0.12, 1, 0.95, 1.1);
+      petal(0.5, 0.38, up - 0.28, 0.1, 1, 0.9, 1.1);
+      petal(0.5, 0.38, up + 0.28, 0.1, 0, 0.9, 1.1);
+      D(0.5, 0.38, 0.024, 1, 0.95); // the loaded heel
+      D(0.5, 0.42, 0.018, 2, 0.8); // the sepal cradles it
+    },
+  },
+  "bloom-ii": {
+    pigments: ["rose", "cr", "hook", "cy"],
+    bake: { wait: 3500 },
+    verbs: (wc) => wc.evaporation(2.2),
+    paint(wc, D, L, ar) {
+      const { stem, petal, up } = bloomKit(D, L, ar);
+      // half open: the cup fans wide, light finds the tips
+      stem(0.5, 0.36, -0.05);
       for (const [a, len, ch, s] of [
-        [up, 0.18, 0, 0.9],
-        [up - 0.55, 0.16, 1, 0.9],
-        [up + 0.55, 0.16, 1, 0.9],
-        [up - 1.1, 0.13, 0, 0.8],
-        [up + 1.1, 0.13, 0, 0.8],
-        [up - 0.25, 0.15, 1, 0.7],
+        [up, 0.2, 0, 0.9],
+        [up - 0.55, 0.18, 1, 0.9],
+        [up + 0.55, 0.18, 1, 0.9],
+        [up - 1.1, 0.15, 0, 0.8],
+        [up + 1.1, 0.15, 0, 0.8],
+        [up - 0.25, 0.17, 1, 0.7],
       ])
-        petal(0.5, 0.42, a, len, ch, s, 1.1);
-      D(0.5, 0.43, 0.02, 3, 0.9); // the heart shows
-      D(0.5, 0.425, 0.016, 1, 0.9);
-
-      // III — full bloom: a pompon of rings, dark at the heart
-      stem(0.833, 0.46, 0.06);
-      const fx = 0.833, fy = 0.4;
+        petal(0.5, 0.36, a, len, ch, s, 1.3);
+      D(0.5, 0.375, 0.026, 3, 0.9); // the heart shows
+      D(0.5, 0.37, 0.02, 1, 0.9);
+    },
+  },
+  "bloom-iii": {
+    pigments: ["rose", "cr", "hook", "cy"],
+    bake: { wait: 3500 },
+    verbs: (wc) => wc.evaporation(2.2),
+    paint(wc, D, L, ar) {
+      const { stem, petal, up } = bloomKit(D, L, ar);
+      // full bloom: a pompon of rings, dark at the heart
+      stem(0.5, 0.5, 0.07);
+      const fx = 0.5, fy = 0.38;
       for (let ring = 0; ring < 3; ring++) {
-        const n = 7 + ring * 4,
-          R0 = 0.04 + ring * 0.055,
-          len = 0.06 + ring * 0.018;
+        const n = 8 + ring * 4,
+          R0 = 0.05 + ring * 0.07,
+          len = 0.075 + ring * 0.02;
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2 + ring * 0.45;
           petal(
@@ -288,11 +325,12 @@ const RECIPES = {
             len,
             ring === 0 || i % 3 === 0 ? 1 : 0,
             0.92 - ring * 0.12,
+            1.2,
           );
         }
       }
-      D(fx, fy, 0.03, 1, 1.0); // the dark heart
-      D(fx, fy, 0.016, 3, 0.85);
+      D(fx, fy, 0.036, 1, 1.0); // the dark heart
+      D(fx, fy, 0.02, 3, 0.85);
     },
   },
 };
@@ -351,7 +389,7 @@ window.genPlate = async (name) => {
   const wc = await Washes.createAsync(host, {
     pointer: false, opaque: true, loader: false,
     pigments: r.pigments.map((k) => S[k]),
-    scale: bake.scale || 3.2,
+    scale: bake.scale || 1,
     canvasScale: 2, // bake at 2x for retina
     ...(r.opts || {}),
   });

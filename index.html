@@ -342,72 +342,6 @@
         mix-blend-mode: multiply;
       }
 
-      /* the bloom triptych */
-      .triptych {
-        display: block;
-        border: 1px solid var(--hairline);
-        border-radius: 12px;
-        overflow: hidden;
-        background: var(--plate);
-      }
-      .trip-stage {
-        position: relative;
-        aspect-ratio: 960 / 250;
-        overflow: hidden;
-        background: var(--plate);
-      }
-      .trip-art {
-        display: block;
-        width: 100%;
-        height: 100%;
-      }
-      .trip-overlay {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        z-index: 2;
-        pointer-events: none;
-      }
-      .trip-panels {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        border-top: 1px solid var(--hairline);
-      }
-      .trip-panels a {
-        display: block;
-        padding: 0.95rem 1.2rem 1.1rem;
-        color: inherit;
-        text-decoration: none;
-        transition: background 0.15s ease;
-      }
-      .trip-panels a + a {
-        border-left: 1px solid var(--hairline);
-      }
-      .trip-panels a:hover {
-        background: var(--paper-deep);
-      }
-      .trip-panels b {
-        display: block;
-        font-family: "Cormorant Garamond", Georgia, serif;
-        font-size: 1.3rem;
-        font-weight: 500;
-      }
-      .trip-panels span {
-        font-size: 0.9rem;
-        font-style: italic;
-        color: var(--ink-soft);
-      }
-      @media (max-width: 40rem) {
-        .trip-panels {
-          grid-template-columns: 1fr;
-        }
-        .trip-panels a + a {
-          border-left: none;
-          border-top: 1px solid var(--hairline);
-        }
-      }
-
       /* salon plates — art on the wall, placard beneath */
       .wall {
         display: grid;
@@ -826,59 +760,34 @@
           A procedural flower is the rig; the engine is the renderer. Three
           movements of the same bloom.
         </p>
-        <div class="triptych">
-          <div class="trip-stage" aria-hidden="true">
-          <img class="trip-art vfall" src="assets/plates/triptych.png" alt="" decoding="async" />
-          <svg class="trip-overlay" viewBox="0 0 960 250" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <g fill="none" stroke="rgba(43,38,32,0.14)">
-              <rect x="22" y="8" width="10" height="7" />
-              <rect x="70" y="8" width="10" height="7" />
-              <rect x="118" y="8" width="10" height="7" />
-              <rect x="166" y="8" width="10" height="7" />
-              <rect x="214" y="8" width="10" height="7" />
-              <rect x="262" y="8" width="10" height="7" />
-              <rect x="310" y="8" width="10" height="7" />
-              <rect x="358" y="8" width="10" height="7" />
-              <rect x="406" y="8" width="10" height="7" />
-              <rect x="454" y="8" width="10" height="7" />
-              <rect x="502" y="8" width="10" height="7" />
-              <rect x="550" y="8" width="10" height="7" />
-              <rect x="598" y="8" width="10" height="7" />
-              <rect x="646" y="8" width="10" height="7" />
-              <rect x="694" y="8" width="10" height="7" />
-              <rect x="742" y="8" width="10" height="7" />
-              <rect x="790" y="8" width="10" height="7" />
-              <rect x="838" y="8" width="10" height="7" />
-              <rect x="886" y="8" width="10" height="7" />
-              <rect x="934" y="8" width="10" height="7" />
-            </g>
-            <line x1="320" y1="0" x2="320" y2="250" stroke="rgba(43,38,32,0.14)" />
-            <line x1="640" y1="0" x2="640" y2="250" stroke="rgba(43,38,32,0.14)" />
-          </svg>
-          </div>
-          <div class="trip-panels">
-            <a href="demos/peony-bloom.html">
-              <b>I — Bloom Study</b>
-              <span
-                >the 3D rig: morph-target petals unfurling whorl by whorl —
-                scrub or play the bloom</span
-              >
-            </a>
-            <a href="demos/peony-washes.html">
-              <b>II — The Bloom Paints Itself</b>
-              <span
-                >each petal strokes itself onto the sheet as it opens, four
-                library pigments per species</span
-              >
-            </a>
-            <a href="demos/peony-anim.html">
-              <b>III — Bloom at 12fps</b>
-              <span
-                >every frame a fresh watercolor — painted, dried, shot, washed —
-                flipped as film</span
-              >
-            </a>
-          </div>
+        <div class="wall">
+          <a class="plate" href="demos/peony-bloom.html">
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/bloom-i.png" alt="" loading="lazy" decoding="async" /></span>
+            <h3>I — Bloom Study</h3>
+            <p>
+              the 3D rig: morph-target petals unfurling whorl by whorl —
+              scrub or play the bloom
+            </p>
+            <span class="medium">three.js · peony &amp; ranunculus</span>
+          </a>
+          <a class="plate" href="demos/peony-washes.html">
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/bloom-ii.png" alt="" loading="lazy" decoding="async" /></span>
+            <h3>II — The Bloom Paints Itself</h3>
+            <p>
+              each petal strokes itself onto the sheet as it opens, four
+              library pigments per species
+            </p>
+            <span class="medium">the rig drives the brush · drip toggle</span>
+          </a>
+          <a class="plate" href="demos/peony-anim.html">
+            <span class="vignette" aria-hidden="true"><img class="vfall" src="assets/plates/bloom-iii.png" alt="" loading="lazy" decoding="async" /></span>
+            <h3>III — Bloom at 12fps</h3>
+            <p>
+              every frame a fresh watercolor — painted, dried, shot,
+              washed — flipped as film
+            </p>
+            <span class="medium">paint from your view · record a performance</span>
+          </a>
         </div>
       </section>
 
