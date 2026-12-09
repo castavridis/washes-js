@@ -9,7 +9,7 @@
 // N-channels), so a face can carry every neighbour's color at once.
 import * as THREE from 'three';
 
-const CUBE_S = 1.2;                 // cube edge length, world units
+const CUBE_S = 0.8;                 // cube edge length, world units
 const SIM_PX = 216;                 // each face sheet is SIM_PX × SIM_PX
 const PIGMENTS = [
   'cadmium-red', 'quinacridone-rose', 'hansa-yellow',
@@ -100,6 +100,7 @@ for (let fi = 0; fi < 6; fi++) {
   });
   wc.wetDarken(0.5);
   wc.evaporation(2.5);
+  wc.waterLoad(1.35); // juicier strokes — more mobile ink to throw around
   // closed-gravity: walls reflect (the ENGINE loses nothing off-sheet) while
   // the gravity bias still pushes. The demo itself is the only drain — the
   // edge hand-over below lifts paint off the downhill strip and lays the
@@ -123,11 +124,11 @@ function inkFace(fi) {
     for (let c = 0; c < 3; c++) {
       wc.penUp();
       wc.stroke(0.22 + c * 0.28, 0.22 + r * 0.28,
-        { pigment: fi, strength: 0.62, nradius: 0.2 });
+        { pigment: fi, strength: 0.8, nradius: 0.2 });
     }
   }
   wc.penUp();
-  wc.stroke(0.5, 0.5, { pigment: fi, strength: 0.95, nradius: 0.24 });
+  wc.stroke(0.5, 0.5, { pigment: fi, strength: 0.98, nradius: 0.26 });
   wc.penUp();
 }
 function reink() { for (let fi = 0; fi < 6; fi++) inkFace(fi); }
@@ -171,7 +172,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x14161b);
 
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-camera.position.set(0, 0.55, 3.6);
+camera.position.set(0, 0.5, 4.3);
 camera.lookAt(0, 0, 0);
 
 const cube = new THREE.Group();
@@ -209,7 +210,7 @@ scene.add(gpost);
 // about screen axes, so a drag is literally a tip. Momentum keeps it tumbling.
 const state = {
   tumble: true, replenish: true, runs: true,
-  gBase: 0.1, bleed: 0.5,
+  gBase: 0.16, bleed: 0.7, throwK: 0.7,
   crossed: 0, crossedStamps: [], lastFlow: null, frame: 0,
 };
 let dragging = false, px = 0, py = 0, vx = 0, vy = 0.3, moved = 0;
@@ -254,19 +255,35 @@ stage.addEventListener('dblclick', (e) => {
 
 // --- gravity + edge bleed ----------------------------------------------------
 const _gLocal = new THREE.Vector3(), _qi = new THREE.Quaternion();
-const faceG = []; // per-face in-plane gravity (uv), refreshed every frame
+const faceG = []; // per-face in-plane pull (uv) + mode, refreshed every frame
 
-function applyGravity() {
+// INK THROW — the cube's spin flings ink outward. A spinning face's true
+// inertial field points away from the rotation axis and grows across the
+// face, which is exactly the shape of the engine's 'radial' gravity
+// (outward from canvas center, per cell). So each face runs in one of two
+// modes: tilting dominates → gravityVector(g·u, g·v); whipping dominates
+// (centrifugal ∝ ω² beats the in-plane g) → gravityDirection('radial') and
+// the ink splays out toward every edge at once.
+function applyGravity(omega) {
   _qi.copy(cube.quaternion).invert();
   _gLocal.set(0, -1, 0).applyQuaternion(_qi); // world gravity in cube space
+  const cent = state.throwK * omega * omega * 0.08;
   for (let fi = 0; fi < 6; fi++) {
     const F = FACES[fi];
     const gu = _gLocal.dot(F.U), gv = _gLocal.dot(F.V);
     const mag = Math.hypot(gu, gv);
-    faceG[fi] = { gu, gv, mag };
     const wc = sims[fi];
-    if (mag > 1e-3) wc.gravityVector(gu, gv);
-    wc.gravityStrength(state.gBase * mag);
+    if (cent > Math.max(0.25, mag)) {
+      faceG[fi] = { gu, gv, mag, cent, mode: 'radial' };
+      wc.gravityDirection('radial');
+      // capped: sustained hard radial packs pigment into all four walls at
+      // once, and past ~0.25 strength the engine itself calls it "shaken"
+      wc.gravityStrength(state.gBase * Math.min(1.5, cent));
+    } else {
+      faceG[fi] = { gu, gv, mag, cent, mode: 'vector' };
+      if (mag > 1e-3) wc.gravityVector(gu, gv);
+      wc.gravityStrength(state.gBase * mag);
+    }
   }
 }
 
@@ -288,12 +305,16 @@ function edgePos(edge, t, GW, GH) {
 function transferEdges() {
   let strongest = null;
   for (let fi = 0; fi < 6; fi++) {
-    const { gu, gv, mag } = faceG[fi];
-    if (mag < 0.15) continue;
+    const { gu, gv, mag, cent, mode } = faceG[fi];
+    const radial = mode === 'radial';
+    if (!radial && mag < 0.15) continue;
     const wc = sims[fi];
     const { gridWidth: GW, gridHeight: GH } = wc.grid.size();
     for (let ei = 0; ei < 4; ei++) {
-      const flow = gu * EDGES[ei].n[0] + gv * EDGES[ei].n[1];
+      // whipped ink presses on every edge at once; tilted ink only downhill
+      const flow = radial
+        ? 0.55 * Math.min(1, cent)
+        : gu * EDGES[ei].n[0] + gv * EDGES[ei].n[1];
       if (flow < 0.2) continue;
       const nb = ADJ[fi][ei];
       const ng = sims[nb.face];
@@ -363,6 +384,10 @@ $('bslider')?.addEventListener('input', (e) => {
   state.bleed = Number(e.target.value);
   $('bval').textContent = state.bleed.toFixed(2);
 });
+$('tslider')?.addEventListener('input', (e) => {
+  state.throwK = Number(e.target.value);
+  $('tval').textContent = state.throwK.toFixed(2);
+});
 
 // --- loop --------------------------------------------------------------------
 let prev = performance.now();
@@ -375,25 +400,30 @@ renderer.setAnimationLoop(() => {
   if (!dragging) {
     if (state.tumble) { vx += (0.55 - vx) * 0.002; } // drift back to a slow tumble
     spinCube(vx * dt, vy * dt);
-    vx *= (1 - 1.2 * dt); vy *= (1 - 1.2 * dt);
+    vx *= (1 - 0.9 * dt); vy *= (1 - 0.9 * dt); // flicks linger — the throw lives here
     if (state.tumble) vx = Math.max(vx, 0.25);
   }
 
-  applyGravity();
+  applyGravity(Math.hypot(vx, vy));
   if (state.frame % 2 === 0) transferEdges();
-  // one face per 15 frames → each face topped up ~every 1.5s at 60fps
-  if (state.replenish && state.frame % 15 === 0) replenishFace((state.frame / 15) % 6);
+  // one face per 12 frames → each face topped up ~every 1.2s at 60fps
+  if (state.replenish && state.frame % 12 === 0) replenishFace((state.frame / 12) % 6);
   if (state.frame === 120) for (let fi = 0; fi < 6; fi++) replenishFace(fi); // record birth mass
 
   for (const t of textures) t.needsUpdate = true;
   renderer.render(scene, camera);
 
   if (state.frame % 30 === 0) {
-    const tips = faceG.map((g, i) => ({ i, m: g.mag })).sort((a, b) => b.m - a.m);
     const f = state.lastFlow;
     const flowTxt = f ? ` | ${FACE_NAME[f.from]} pouring onto ${FACE_NAME[f.to]}` : '';
-    echo(`steepest: ${FACE_NAME[tips[0].i]} (${tips[0].m.toFixed(2)} g in-plane)` +
-      `${flowTxt} | ${state.crossed.toFixed(1)} pigment crossed edges`);
+    if (faceG.some((g) => g.mode === 'radial')) {
+      echo(`whipped — ink thrown outward, ω ${Math.hypot(vx, vy).toFixed(1)}` +
+        `${flowTxt} | ${state.crossed.toFixed(1)} pigment crossed edges`);
+    } else {
+      const tips = faceG.map((g, i) => ({ i, m: g.mag })).sort((a, b) => b.m - a.m);
+      echo(`steepest: ${FACE_NAME[tips[0].i]} (${tips[0].m.toFixed(2)} g in-plane)` +
+        `${flowTxt} | ${state.crossed.toFixed(1)} pigment crossed edges`);
+    }
   }
 });
 
@@ -416,6 +446,8 @@ window.__gcube = {
   setTumble, setReplenish, setRuns,
   setGravity(v) { state.gBase = v; return v; },
   setBleed(v) { state.bleed = v; return v; },
+  setThrow(v) { state.throwK = v; return v; },
+  setSpin(x, y) { vx = x; vy = y; return Math.hypot(vx, vy); },
   setOrientation(x, y, z, w) { cube.quaternion.set(x, y, z, w).normalize(); vx = vy = 0; return cube.quaternion.toArray(); },
   adj: ADJ,
   three: { scene, camera, renderer, cube },

@@ -85,13 +85,16 @@
     </div>
     <div class="row">
       <span class="gtag">gravityStrength</span>
-      <input type="range" id="gslider" min="0" max="0.25" step="0.01" value="0.10">
-      <span class="val" id="gval">0.10</span>
+      <input type="range" id="gslider" min="0" max="0.3" step="0.01" value="0.16">
+      <span class="val" id="gval">0.16</span>
       <span class="gtag">edge bleed</span>
-      <input type="range" id="bslider" min="0" max="1" step="0.05" value="0.50">
-      <span class="val" id="bval">0.50</span>
+      <input type="range" id="bslider" min="0" max="1" step="0.05" value="0.70">
+      <span class="val" id="bval">0.70</span>
+      <span class="gtag" title="spin → centrifugal: whipping the cube flips faces to gravityDirection('radial') and the ink flies outward">ink throw</span>
+      <input type="range" id="tslider" min="0" max="1.5" step="0.05" value="0.70">
+      <span class="val" id="tval">0.70</span>
     </div>
-    <div id="hint">drag = tip the cube (gravity stays world-down) · double-click a face = pour a fresh dollop there</div>
+    <div id="hint">drag = tip the cube (gravity stays world-down) · whip it = the spin throws ink outward · double-click a face = pour a dollop</div>
   </div>
   <div id="status">waking the six sheets…</div>
 </div>

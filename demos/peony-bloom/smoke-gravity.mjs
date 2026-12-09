@@ -78,6 +78,22 @@ const fails = [];
   if (gs < 0.01) fails.push(`sim gravityStrength should be > 0 under full pull, got ${gs}`);
 }
 
+// ink throw: whipping the cube flips faces into radial mode
+{
+  await page.evaluate(() => window.__gcube.setSpin(8, 0));
+  await page.waitForFunction((n) => window.__gcube.frame() > n + 3, await page.evaluate(() => window.__gcube.frame()), { timeout: 10000 });
+  const g = await page.evaluate(() => window.__gcube.faceG(0));
+  const dir = await page.evaluate(() => window.__gcube.sims[0].gravityDirection());
+  console.log(`whipped at ω≈8: face 0 mode=${g.mode} cent=${g.cent.toFixed(2)}, sim gravityDirection=${JSON.stringify(dir)}`);
+  if (g.mode !== 'radial') fails.push(`hard spin should flip faces to radial throw, got mode=${g.mode}`);
+  if (dir !== 'radial') fails.push(`sim gravityDirection should be 'radial' while whipped, got ${JSON.stringify(dir)}`);
+  await page.evaluate(() => window.__gcube.setOrientation(0, 0, 0, 1)); // also zeroes spin
+  await page.waitForFunction((n) => window.__gcube.frame() > n + 3, await page.evaluate(() => window.__gcube.frame()), { timeout: 10000 });
+  const g2 = await page.evaluate(() => window.__gcube.faceG(0));
+  if (g2.mode !== 'vector') fails.push(`spin zeroed — faces should return to vector gravity, got ${g2.mode}`);
+  else console.log('spin stopped — faces back on plain tilted gravity');
+}
+
 // pigment crosses edges while the cube tumbles
 {
   await page.evaluate(() => window.__gcube.setTumble(true));
