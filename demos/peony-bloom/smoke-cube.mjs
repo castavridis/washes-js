@@ -57,6 +57,32 @@ const api = (expr) => page.evaluate((e) => (0, eval)(e), expr);
   if (!names.some((n) => /umber/.test(String(n)))) fails.push('ground channel (burnt-umber) missing');
 }
 
+// presets swap the whole look while the mirror runs
+{
+  const names = await api('Object.keys(window.__cube.presets)');
+  console.log('presets:', names.join(', '));
+  if (names.length !== 5) fails.push(`expected 5 presets, got ${names.length}`);
+  for (const n of names) {
+    const applied = await api(`window.__cube.setPreset('${n}')`);
+    if (applied !== n) fails.push(`setPreset('${n}') should apply, got ${applied}`);
+  }
+  await api(`window.__cube.setPreset('poster')`);
+  const fov = await api('window.__cube.three.camera.fov');
+  if (fov !== 24) fails.push(`poster preset should go telephoto (fov 24), got ${fov}`);
+  const n0 = await api('window.__cube.repaints()');
+  await page.waitForFunction((m) => window.__cube.repaints() >= m + 2, n0, { timeout: 30000 });
+  await page.screenshot({ path: path.join(outDir, 'cube-poster.png') });
+  await api(`window.__cube.setPreset('ink')`);
+  if (!(await api('window.__cube.crisp()'))) fails.push('ink preset should turn crisp drying on');
+  const n1 = await api('window.__cube.repaints()');
+  await page.waitForFunction((m) => window.__cube.repaints() >= m + 2, n1, { timeout: 30000 });
+  await page.screenshot({ path: path.join(outDir, 'cube-ink.png') });
+  const back = await api(`window.__cube.setPreset('studio')`);
+  if (back !== 'studio') fails.push('should return to studio');
+  if (await api('window.__cube.crisp()')) fails.push('studio should turn crisp back off');
+  if ((await api('window.__cube.three.camera.fov')) !== 42) fails.push('studio should restore fov 42');
+}
+
 // pausing live freezes the repaint counter; resuming moves it again
 {
   await api('window.__cube.setSpin(false)');
