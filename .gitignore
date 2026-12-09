@@ -7,3 +7,4 @@ engine/test-results/
 engine/playwright-report/
 demos/peony-bloom/node_modules/
 demos/peony-bloom/peony-*.png
+demos/peony-bloom/cube-*.png
