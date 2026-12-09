@@ -1,6 +1,0 @@
-{
-  "cleanUrls": false,
-  "redirects": [
-    { "source": "/demos/templates/:dir([a-z-]+)", "destination": "/demos/templates/:dir/index.html", "type": 301 }
-  ]
-}
