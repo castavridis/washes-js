@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Washes v1.0.24 — live engine, after Curtis et al. 1997</title>
+<title>Washes v1.0.25 — live engine, after Curtis et al. 1997</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -2238,7 +2238,7 @@
     <div class="docs-grid">
       <aside class="docs-nav" aria-label="Documentation table of contents">
         <div class="docs-nav-title">Washes</div>
-        <div class="docs-nav-subtitle">v1.0.24</div>
+        <div class="docs-nav-subtitle">v1.0.25</div>
         <nav>
           <!-- v0.21 — accordion sections. Each .docs-nav-group has a
                button-styled header (.docs-nav-section) plus a list of
@@ -2420,6 +2420,7 @@
             </button>
             <div class="docs-nav-items">
               <a href="#changelog" class="docs-nav-item">All versions</a>
+              <a href="#cl-1-0-25" class="docs-nav-item">v1.0.25 — engine 2.6, the full arc</a>
               <a href="#cl-1-0-24" class="docs-nav-item">v1.0.24 — engine 2.6 on tap</a>
               <a href="#cl-1-0-23" class="docs-nav-item">v1.0.23 — stage above the fold</a>
               <a href="#cl-1-0-22" class="docs-nav-item">v1.0.22 — the docs speak v2</a>
@@ -6064,6 +6065,71 @@ node washes-test-harness.js ./watercolor-lib.js all</pre>
           standalone <code>.html</code> file kept in <code>/mnt/user-data/outputs/</code>
           so you can always go back to a previous version's exact behavior.
         </p>
+
+        <!-- ===== v1.0.25 ===== -->
+        <h2 id="cl-1-0-25">v1.0.25 &mdash; engine 2.6, the full arc</h2>
+        <p>
+          Docs-only: no wiring, no behavior changes. The live engine this
+          page loads has moved past the 2.6.0 that v1.0.24 recorded &mdash;
+          the 2.6.1 performance arc and the 2.6.2 GPU work are now on tap
+          at this console. Defaults remain bit-exact, so the playground
+          paints exactly as before; what changes is what a pasted snippet
+          can reach.
+        </p>
+        <h3>Changed</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-perf">engine</span>
+            <strong>Unpainted channels cost nothing (2.6.1).</strong> The
+            sim keeps an active-channel list and the hot loops sweep only
+            it, so a 12-slug <code>palette()</code> costs what you
+            actually paint &mdash; output bit-identical, and within ~25%
+            of the 3-channel engine with three pigments down. The fade
+            pass joined the skip, and <code>fadePainting(0)</code> /
+            <code>clearPaint()</code> shed fully-faded channels so long
+            sessions pay for the pigments still on the sheet.
+            <code>adaptiveSteps(true)</code> adds a second governor:
+            under sustained load the loop drops to one simStep per frame
+            (water at half speed for a moment) instead of janking, and
+            restores itself &mdash; composable with
+            <code>quality('auto')</code>, which this page already runs.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>Worker mode (2.6.1).</strong>
+            <code>Washes.createWorkerWashes(el, options)</code> mounts
+            the whole engine &mdash; sim, KM render, paper generation
+            &mdash; in a module worker behind an async proxy, so a
+            12-channel sheet can take its ~50&nbsp;ms frames while the
+            page scrolls at full rate. <code>resize()</code> and
+            <code>exportImage()</code> cross the boundary; the landing
+            page's hero boots this way now. This page stays main-thread
+            on purpose: <code>window.Watercolor</code> is still the live
+            synchronous instance the console teaches.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong><code>runFront(x)</code> &mdash; rounded run fronts
+            (2.6.0).</strong> With <code>runs</code> on, a drip's
+            advancing head used to be its starved, narrowest point
+            &mdash; a wedge. At <code>runFront(1)</code> the contact
+            line waits for a bulb to fill behind it and advances as a
+            rounded 3-cell arc; 0 (the default) is byte-exact with
+            before. Try
+            <code>Watercolor.runs(true).runFront(1)</code>, then drop a
+            wet blob high on the sheet.</li>
+          <li><span class="cl-tag cl-feature">engine</span>
+            <strong>The GPU paths go N-channel (2.6.2).</strong>
+            Supersedes v1.0.24's note that the GPU declines at
+            &ne;3&nbsp;channels: <code>gpu: true</code> and
+            <code>webgl(true)</code> now run at any palette length
+            (channels tiled into RGBA plane groups, the render shader
+            regenerated per count), and the GPU sim handle survives
+            <code>palette()</code> swaps and quality/scale rescales.</li>
+          <li><span class="cl-tag cl-fix">fix</span>
+            <strong>2.6 fixes along the way.</strong> A quality/scale
+            switch no longer blanks an N-channel painting until the next
+            stamp; <code>line()</code> lifts the shared pen at its
+            endpoint, so the next stroke no longer inherits a spurious
+            connector; and <code>fadeStats()</code> reads a dissolve's
+            progress for free where polling <code>coverage()</code>
+            scanned the whole grid.</li>
+        </ul>
 
         <!-- ===== v1.0.24 ===== -->
         <h2 id="cl-1-0-24">v1.0.24 &mdash; engine 2.6 on tap</h2>
