@@ -71,6 +71,7 @@ test("the oil sitting builds ground, block-in, dead colour, glazes", async ({ pa
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("file://" + demoPath);
   await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.evaluate(() => window.__PEARL.model("study", false));
   await page.click("#toil");
   await page.waitForFunction(
     () => {
@@ -104,6 +105,7 @@ test("the trichrome sitting prints from exactly three pigments", async ({ page }
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto("file://" + demoPath);
   await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.evaluate(() => window.__PEARL.model("study", false));
   await page.click("#ttri");
   await page.waitForFunction(
     () => {
