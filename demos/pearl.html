@@ -593,7 +593,7 @@
       pointer: false,
       opaque: true,
       loader: false,
-      scale: 2.2,
+      scale: 1.5, // quality('high') — resolution for the fine rounds
       layering: "glaze",
     });
   } catch (err) {
@@ -727,10 +727,13 @@
     for (let i = 0; i < cells.length; i++) {
       if (my !== sitting) return false;
       const [x, y] = cells[i];
+      const ci = y * AW + x;
+      // the mop lays the mass; the small round only works the edges
+      const nr = o.nrEdge != null && A.mag[ci] > 0.14 ? o.nrEdge : o.nr;
       stroke(
         x + (Math.random() - 0.5) * o.stride,
         y + (Math.random() - 0.5) * o.stride,
-        o.nr, strFn(A.L[y * AW + x]), o.maxLen, o.stop, o.raw,
+        nr, strFn(A.L[ci]), o.maxLen, o.stop, o.raw,
       );
       if (i % batch === batch - 1) await sleep(55);
     }
@@ -743,6 +746,32 @@
     } else await sleep(500);
     if (my !== sitting) return false;
     if (o.dry !== false) wc.dry();
+    return true;
+  }
+
+  // ---- lifting: the damp brush (watercolour) or the rag (oil) ----
+  // 'lift' is a real verb — it pulls deposited pigment back off the
+  // sheet, so lit spots are recovered, not painted around.
+  async function runLift(my, o) {
+    maskWhere(o.include, o.mask || {});
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    const cells = [];
+    for (let y = 2; y < AH - 2; y += o.stride)
+      for (let x = 2; x < AW - 2; x += o.stride)
+        if (!o.include || o.include(y * AW + x)) cells.push([x, y]);
+    const batch = Math.max(6, (cells.length / 24) | 0);
+    for (let i = 0; i < cells.length; i++) {
+      if (my !== sitting) return false;
+      const [x, y] = cells[i];
+      wc.grid.paint(
+        ((x + (Math.random() - 0.5)) / AW) * W,
+        ((y + (Math.random() - 0.5)) / AH) * H,
+        Math.max(2, W * o.nr),
+        "lift",
+        o.strength,
+      );
+      if (i % batch === batch - 1) await sleep(45);
+    }
     return true;
   }
 
@@ -788,24 +817,33 @@
       const inFam = (i) => A.fam[i] === fam;
       status(ROMAN[fi] + " — the " + name + ": wash, glaze, dry, mask");
       const isField = fam === F.field;
-      if (!(await runStage(my, {    // the first wash
+      if (!(await runStage(my, {    // the first wash — a loaded mop
         include: inFam,
         rec: (i) => (fam === F.gold && A.L[i] < 0.42 ? WC_REC[fam][1] : WC_REC[fam][0]),
-        nr: isField ? 0.034 : 0.026,
+        nr: isField ? 0.06 : 0.048,
+        nrEdge: 0.022, // the small round, only where the mass meets an edge
         str: (L) => (isField ? 0.3 : 0.15) * (0.55 + 0.75 * (1 - L)),
-        stride: 3, maxLen: 12,
+        stride: 5, maxLen: 14,
         stop: (j) => A.fam[j] !== fam,
         tilt: true,
       }))) return;
       if (!(await runStage(my, {    // the shadow glaze
         include: (i) => inFam(i) && A.L[i] < mid,
         rec: (i) => WC_REC[fam][1],
-        nr: isField ? 0.022 : 0.013,
+        nr: isField ? 0.03 : 0.02,
+        nrEdge: 0.012,
         str: (L) => 0.24 * (0.5 + 0.8 * (1 - L)),
-        stride: 2, maxLen: 8,
+        stride: 3, maxLen: 8,
         stop: (j) => A.fam[j] !== fam || A.L[j] >= mid + 0.08,
         tilt: true,
       }))) return;
+      // the damp brush: lift the passage's lit side back toward paper
+      if (!(await runLift(my, {
+        include: (i) => inFam(i) && A.L[i] > mid + 0.17 && A.L[i] < LIGHT,
+        nr: 0.013, strength: 0.75, stride: 2,
+      }))) return;
+      await sleep(350);
+      wc.dry();
       for (let i = 0; i < prot.length; i++) if (A.fam[i] === fam) prot[i] = 1;
       setPass(fi + 1, "done");
     }
@@ -816,7 +854,7 @@
     if (!(await runStage(my, {
       include: (i) => A.mag[i] > 0.2 && A.L[i] < 0.62,
       rec: (i) => WC_REC[A.fam[i]][1],
-      nr: 0.0055, str: 0.5, stride: 2, maxLen: 7,
+      nr: 0.007, str: 0.62, stride: 2, maxLen: 7,
       stop: (j) => A.L[j] >= 0.8,
       raw: true,
       mask: { ignoreProt: true }, // details sit on top of finished work
@@ -849,7 +887,7 @@
     if (!(await runStage(my, {
       include: null,
       rec: () => GROUND,
-      nr: 0.05, str: 0.06, stride: 4, maxLen: 14,
+      nr: 0.07, str: 0.06, stride: 6, maxLen: 16,
       mask: { ignoreLights: true },
     }))) return;
     setPass(0, "done");
@@ -859,10 +897,18 @@
     if (!(await runStage(my, {
       include: null,
       rec: () => UMBER,
-      nr: 0.02, str: (L) => 0.42 * Math.pow(1 - L, 1.35),
-      stride: 2, maxLen: 10,
+      nr: 0.032, nrEdge: 0.016,
+      str: (L) => 0.42 * Math.pow(1 - L, 1.35),
+      stride: 3, maxLen: 10,
       mask: { ignoreLights: true },
     }))) return;
+    status("I — wiping out the lights with a rag");
+    if (!(await runLift(my, {
+      include: (i) => A.L[i] > 0.6,
+      nr: 0.026, strength: 0.85, stride: 2,
+      mask: { ignoreLights: true },
+    }))) return;
+    wc.dry();
     setPass(1, "done");
 
     setPass(2, "doing");
@@ -870,8 +916,8 @@
     if (!(await runStage(my, {
       include: null,
       rec: (i) => OIL_DEAD[A.fam[i]],
-      nr: 0.017, str: (L) => 0.16 * (0.5 + (1 - L)),
-      stride: 3, maxLen: 9,
+      nr: 0.026, nrEdge: 0.014, str: (L) => 0.16 * (0.5 + (1 - L)),
+      stride: 4, maxLen: 9,
       mask: { ignoreLights: true },
     }))) return;
     setPass(2, "done");
@@ -883,8 +929,8 @@
       if (!(await runStage(my, {
         include: (i) => A.fam[i] === fi && A.L[i] < 0.8,
         rec: () => OIL_GLAZE[fi],
-        nr: 0.014, str: (L) => 0.22 * (0.4 + (1 - L)),
-        stride: 2, maxLen: 9,
+        nr: 0.018, nrEdge: 0.012, str: (L) => 0.22 * (0.4 + (1 - L)),
+        stride: 3, maxLen: 9,
         stop: (j) => A.fam[j] !== fi,
         mask: { ignoreLights: true },
         dry: fi === FAMS.length - 1, // one dry once every glaze is on
