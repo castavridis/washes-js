@@ -139,9 +139,10 @@
     <p>
       Strokes follow the model's <em>edge tangent flow</em> and are
       clipped where they'd cross a strong edge, coarse rounds first,
-      fine rounds last. Toggle <em>the bones</em> to see the flow field
-      and the plane boundaries the painter is obeying — or hand it a
-      photo of your own.
+      fine rounds last. After each pass the easel tips for a
+      breath — the wash runs a little before it sets. Toggle
+      <em>the bones</em> to see the flow field and the plane boundaries
+      the painter is obeying — or hand it a photo of your own.
     </p>
   </header>
 
@@ -562,7 +563,14 @@
   if (wc.layering && wc.layering() !== "glaze") wc.layering("glaze");
   wc.edgeDarkening(true);
   wc.maskTint(false);
-  wc.evaporation(10); // a workmanlike dry — each glaze sets before the next
+  wc.evaporation(11); // a workmanlike dry — each glaze sets before the next
+  // the easel is upright but still: gravity only pulls during the brief
+  // tilt after each pass's strokes land, so details stay where the
+  // brush put them and the runs read as intent, not drift
+  wc.gravityVector(0, 1);
+  wc.gravityStrength(0);
+  if (typeof wc.runs === "function") wc.runs(true);
+  if (typeof wc.runFront === "function") wc.runFront(0.3);
 
   const sheetEl = $("sheet");
   const cssW = () => sheetEl.clientWidth || 432;
@@ -659,9 +667,9 @@
     // [label, plane-threshold, stroke nradius, strength, stride, maxLen]
     ["I — the grand wash", 1.01, 0.035, 0.15, 4, 16],
     ["II — the halftone glaze", 0.72, 0.024, 0.18, 3, 12],
-    ["III — the shadow glaze", 0.42, 0.018, 0.21, 3, 10],
-    ["IV — the core darks", 0.24, 0.013, 0.26, 2, 8],
-    ["V — the drawing pass", "edges", 0.009, 0.5, 2, 7],
+    ["III — the shadow glaze", 0.42, 0.016, 0.21, 3, 10],
+    ["IV — the core darks", 0.24, 0.009, 0.26, 2, 8],
+    ["V — the drawing pass", "edges", 0.0055, 0.5, 2, 7],
   ];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let sitting = 0; // generation token — "paint it again" cancels the old one
@@ -720,7 +728,12 @@
         );
         if (i % batch === batch - 1) await sleep(60);
       }
-      await sleep(1300); // let the glaze move a little
+      // tilt the easel: one breath of gentle running, then it sets
+      status(label + " — tipping the easel, the wash runs");
+      wc.gravityStrength(1.25);
+      await sleep(750);
+      wc.gravityStrength(0);
+      await sleep(450);
       if (my !== sitting) return;
       wc.dry();
       setPass(p + 1, "done");
