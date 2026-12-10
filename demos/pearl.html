@@ -159,7 +159,11 @@
       Strokes follow the model's <em>edge tangent flow</em> and are
       clipped where they'd cross a strong edge, coarse rounds first,
       fine rounds last. After each pass the easel tips for a
-      breath — the wash runs a little before it sets. Toggle
+      breath — the wash runs a little before it sets; the drawing pass at
+      the end is a fine-tipped pen that rides the contours. The tempo
+      buttons shorten every pause the painter takes — the simulation
+      always runs at full rate, but an impatient sitting gives the
+      water less time to bloom before each dry. Toggle
       <em>the bones</em> to see the flow field and the plane boundaries
       the painter is obeying. The model is drawn at random from the reference
       shelf — Vermeer, Van Gogh, LeWitt and company — and the painter
@@ -204,6 +208,11 @@
         <div class="controls" style="margin-bottom:0.45rem">
           <button id="psolved" class="on" title="passages by k-means, recipes solved from the model">solved recipes</button>
           <button id="pcard" title="the original hand-tuned six-passage Vermeer reading">the vermeer card</button>
+        </div>
+        <div class="controls" style="margin-bottom:0.45rem">
+          <button id="pace1" class="on" title="the paint gets its full time to move">unhurried</button>
+          <button id="pace2" title="half the pauses — crisper, fewer blooms">brisk</button>
+          <button id="pace4" title="a quarter of the pauses — the water barely gets a say">impatient</button>
         </div>
         <div class="controls" id="triRow" style="margin-bottom:0.45rem">
           <select id="tri0" title="the first plate"></select>
@@ -582,13 +591,33 @@
     // light to dark, so any model decomposes the way a classical
     // painter would plan it. Seeds spread over the luma range keep
     // the clustering deterministic for a given model.
-    const K = 5;
+    const K = 6;
     const N = AW * AH;
-    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => L[a] - L[b]);
-    let cents = [];
-    for (let k = 0; k < K; k++) {
-      const i = order[(((k + 0.5) / K) * N) | 0];
-      cents.push([rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]]);
+    // farthest-point seeding over colour, deterministic: the first
+    // seed is the image's mean, each next is the sampled cell
+    // farthest from every seed so far — a small distinct family
+    // (a blue turban in a dark room) is guaranteed its own passage
+    const SUB = [];
+    for (let i = 0; i < N; i += 7) SUB.push(i);
+    const colAt = (i) => [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]];
+    const cdist = (a, b) =>
+      (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    let cents = [[0, 0, 0]];
+    for (const i of SUB) {
+      cents[0][0] += rgb[i * 3];
+      cents[0][1] += rgb[i * 3 + 1];
+      cents[0][2] += rgb[i * 3 + 2];
+    }
+    cents[0] = cents[0].map((v) => v / SUB.length);
+    while (cents.length < K) {
+      let bi = SUB[0], bd = -1;
+      for (const i of SUB) {
+        const c = colAt(i);
+        let nd = Infinity;
+        for (const ct of cents) nd = Math.min(nd, cdist(c, ct));
+        if (nd > bd) { bd = nd; bi = i; }
+      }
+      cents.push(colAt(bi));
     }
     const fam = new Uint8Array(N);
     for (let it = 0; it < 10; it++) {
@@ -754,21 +783,66 @@
   // whose hue and chroma sit closest to a target colour. Value is
   // compared at matched luma — strength buys depth on the sheet —
   // but a mix that can never go dark enough is penalised.
+  // paint gets pale by DILUTION toward the paper, desaturating as it
+  // lightens — a pale blue-grey is thin ultramarine, not a pale mix.
+  // Each candidate is diluted until its luma matches the target, and
+  // the comparison happens there.
+  const LOG_PAPER = Math.log(252);
+  const dilute = (m, a) => m.map((v) =>
+    Math.exp((1 - a) * LOG_PAPER + a * Math.log(Math.max(1, v))));
+  const hueSat = (c) => {
+    const mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]);
+    const sat = mx ? (mx - mn) / mx : 0;
+    let h = 0;
+    if (mx !== mn) {
+      if (mx === c[0]) h = ((((c[1] - c[2]) / (mx - mn)) % 6) + 6) % 6;
+      else if (mx === c[1]) h = (c[2] - c[0]) / (mx - mn) + 2;
+      else h = (c[0] - c[1]) / (mx - mn) + 4;
+      h *= 60;
+    }
+    return [h, sat];
+  };
   function solveRec(target) {
     const tL = Math.max(0.08, lumaOf(target));
-    let best = null, bestScore = Infinity;
+    const [hT, sT] = hueSat(target);
+    // the hand recipes' rule, made explicit: when the target has a
+    // hue, LEAD with one of the few hue-nearest pigments and let
+    // dilution do the desaturating — never fake a blue-grey with a
+    // yellow-led mix. Neutral targets may search the whole box.
+    let leads = [];
     for (let i = 0; i < PIGS.length; i++) {
-      for (let j = i; j < PIGS.length; j++) {
-        for (const t of i === j ? [0] : [0.25, 0.4, 0.5, 0.6, 0.75]) {
+      if (PIGS[i] === "interference-lilac") continue;
+      if (sT > 0.08) {
+        const [hP] = hueSat(SWATCH[PIGS[i]]);
+        const dh = Math.min(Math.abs(hT - hP), 360 - Math.abs(hT - hP));
+        leads.push([dh, i]);
+      } else leads.push([0, i]);
+    }
+    if (sT > 0.08) leads = leads.sort((a, b) => a[0] - b[0]).slice(0, 3);
+    let best = null, bestScore = Infinity;
+    for (const [, i] of leads) {
+      for (let j = 0; j < PIGS.length; j++) {
+        if (PIGS[j] === "interference-lilac") continue;
+        // the lead keeps the majority of the brush
+        for (const t of i === j ? [0] : [0.25, 0.35, 0.5]) {
           const mix = mixRGB(SWATCH[PIGS[i]], SWATCH[PIGS[j]], t);
           const mL = lumaOf(mix);
-          const sc = Math.max(0.2, tL / Math.max(0.05, mL));
-          let d = 0;
-          for (let k = 0; k < 3; k++) {
-            const v = Math.min(255, mix[k] * sc) - target[k];
-            d += v * v;
+          let lo = 0.02, hi = 1;
+          for (let it = 0; it < 12; it++) {
+            const a = (lo + hi) / 2;
+            if (lumaOf(dilute(mix, a)) > tL) lo = a; else hi = a;
           }
-          d += Math.max(0, tL - mL) * 90000;
+          const at = dilute(mix, (lo + hi) / 2);
+          let d = 0;
+          for (let k = 0; k < 3; k++) d += (at[k] - target[k]) ** 2;
+          // the eye forgives value, never hue: a green where a blue
+          // belongs is wrong at any strength (the mix model also
+          // underrates how green a yellow-blue pair really paints)
+          const [hM, sM] = hueSat(at);
+          const dh = Math.min(Math.abs(hT - hM), 360 - Math.abs(hT - hM));
+          d += dh * dh * sM * Math.max(sT, 0.18) * 3.2;
+          d += (sT - sM) ** 2 * 20000;
+          d += Math.max(0, mL - tL) * 90000; // can it go dark enough at all
           if (d < bestScore) {
             bestScore = d;
             best = i === j ? [[i, 1]] : [[i, 1 - t], [j, t]];
@@ -778,6 +852,18 @@
     }
     return best;
   }
+  // tinting power: how dark a mix can pull at full load. A pale
+  // weak tinter (pure hansa) must be loaded harder than a stainer
+  // (rose) to read at all — the hand recipes knew this implicitly.
+  const recDepth = (rec) => {
+    let lr = 0, tw = 0;
+    for (const [c, w] of rec) {
+      lr += Math.log(Math.max(1e-3, lumaOf(SWATCH[PIGS[c]]))) * w;
+      tw += w;
+    }
+    return Math.max(0.12, 1 - Math.exp(lr / (tw || 1)));
+  };
+  const tintBoost = (rec) => Math.min(2.6, Math.max(1, 0.5 / recDepth(rec)));
   const greyAt = (l) => [l * 255, l * 255, l * 255];
   const towards = (a, b, t) => [0, 1, 2].map((k) =>
     Math.max(0, Math.min(255, a[k] + (b[k] - a[k]) * t)));
@@ -934,7 +1020,7 @@
 
   // ---- strokes: along the flow, clipped at edges (Litwinowicz) ----
   let curRec = null; // (i) => [channel, weight][] — set by each stage
-  const stroke = (ax, ay, nr, strengthMul, maxLen, stopFn, raw, dirv) => {
+  const stroke = (ax, ay, nr, strengthMul, maxLen, stopFn, raw, dirv, pen) => {
     const i0 = (ay | 0) * AW + (ax | 0);
     const rec = curRec(i0);
     if (!rec || !rec.length) return;
@@ -953,19 +1039,23 @@
       dx /= m0; dy /= m0;
     }
     const conf0 = dirv ? 1 : Math.min(1, Math.max(0, A.mag[i0] - 0.09) * 7);
-    maxLen = Math.max(3, Math.round(maxLen * (0.45 + 0.55 * conf0)));
+    if (!pen) maxLen = Math.max(3, Math.round(maxLen * (0.45 + 0.55 * conf0)));
     if (!raw && !dirv && A.broad[A.fam[i0]] && conf0 < 0.35)
       nr *= 2.3; // a broad passage painted quiet: use the bigger brush
     const pts = [[x / AW, y / AH]];
     for (let s = 0; s < maxLen; s++) {
       // wobble — Rosin & Lai: the tremor of a hand, not a plotter
-      const wob = (Math.random() - 0.5) * (dirv ? 0.12 : 0.25 + 0.5 * conf0);
+      const wob = (Math.random() - 0.5) *
+        (pen ? 0.07 : dirv ? 0.12 : 0.25 + 0.5 * conf0);
       const nx2 = dx - dy * wob, ny2 = dy + dx * wob;
       const m = Math.hypot(nx2, ny2) || 1;
-      x += (nx2 / m) * 1.6; y += (ny2 / m) * 1.6;
+      const step = pen ? 1.1 : 1.6;
+      x += (nx2 / m) * step; y += (ny2 / m) * step;
       if (x < 1 || y < 1 || x >= AW - 1 || y >= AH - 1) break;
       const j = (y | 0) * AW + (x | 0);
-      if (A.mag[j] > 0.32) break;           // clip at a strong edge
+      // a brush is CLIPPED by a strong edge; a pen RIDES it and
+      // lifts only when the ridge peters out under the nib
+      if (pen ? A.mag[j] < 0.12 : A.mag[j] > 0.32) break;
       if (stopFn && stopFn(j)) break;       // stay inside the passage
       if (!dirv) {
         let jx = A.tx[j], jy = A.ty[j];
@@ -990,6 +1080,13 @@
 
   // ---- a stage: visit cells, stroke them, breathe, dry ----
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // the tempo: how long the painter leans back between strokes. The
+  // simulation itself always runs at full rate — a faster sitting
+  // just gives the water less wall-clock time to move before the
+  // next pass (crisper, fewer blooms). nap() is every pause that
+  // exists for the paint's sake.
+  let PACE = 1;
+  const nap = (ms) => sleep(ms / PACE);
   let sitting = 0; // generation token — a new sitting cancels the old
   let technique = "watercolour";
   let palette = "solved"; // or "vermeer" — the original hand-tuned card
@@ -1012,7 +1109,7 @@
       [cells[i], cells[j]] = [cells[j], cells[i]];
     }
     const strFn = typeof o.str === "function" ? o.str : () => o.str;
-    const batch = Math.max(6, (cells.length / 40) | 0);
+    const batch = Math.max(6, ((cells.length / 40) | 0) * PACE);
     for (let i = 0; i < cells.length; i++) {
       if (my !== sitting) return false;
       const [x, y] = cells[i];
@@ -1022,17 +1119,17 @@
       stroke(
         x + (Math.random() - 0.5) * o.stride,
         y + (Math.random() - 0.5) * o.stride,
-        nr, strFn(A.L[ci], ci), o.maxLen, o.stop, o.raw, o.dir,
+        nr, strFn(A.L[ci], ci), o.maxLen, o.stop, o.raw, o.dir, o.pen,
       );
-      if (i % batch === batch - 1) await sleep(55);
+      if (i % batch === batch - 1) await nap(55);
     }
     if (o.tilt) {
       // tilt the easel: one breath of gentle running, then it sets
       wc.gravityStrength(1.25);
-      await sleep(700);
+      await nap(700);
       wc.gravityStrength(0);
-      await sleep(400);
-    } else await sleep(500);
+      await nap(400);
+    } else await nap(500);
     if (my !== sitting) return false;
     if (o.dry !== false) wc.dry();
     return true;
@@ -1048,7 +1145,7 @@
     for (let y = 2; y < AH - 2; y += o.stride)
       for (let x = 2; x < AW - 2; x += o.stride)
         if (!o.include || o.include(y * AW + x)) cells.push([x, y]);
-    const batch = Math.max(6, (cells.length / 24) | 0);
+    const batch = Math.max(6, ((cells.length / 24) | 0) * PACE);
     for (let i = 0; i < cells.length; i++) {
       if (my !== sitting) return false;
       const [x, y] = cells[i];
@@ -1059,7 +1156,7 @@
         "lift",
         o.strength,
       );
-      if (i % batch === batch - 1) await sleep(45);
+      if (i % batch === batch - 1) await nap(45);
     }
     return true;
   }
@@ -1093,7 +1190,7 @@
     setPass(0, "doing");
     status("reserving the lights — the brightest paper stays paper");
     maskWhere(null);
-    await sleep(700);
+    await nap(700);
     if (my !== sitting) return;
     setPass(0, "done");
 
@@ -1105,12 +1202,14 @@
       const inFam = (i) => A.fam[i] === fam;
       status(ROMAN[fi] + " — " + A.names[fi] + ": wash, glaze, dry, mask");
       const isBroad = A.broad[fam];
+      const bL = tintBoost(A.recs[fam][0]), bS = tintBoost(A.recs[fam][1]);
       if (!(await runStage(my, {    // the first wash — a loaded mop
         include: inFam,
         rec: (i) => A.recs[fam][A.L[i] < mid - 0.06 ? 1 : 0],
         nr: isBroad ? 0.06 : 0.048,
         nrEdge: 0.022, // the small round, only where the mass meets an edge
-        str: (L) => (isBroad ? 0.3 : 0.15) * (0.55 + 0.75 * (1 - L)),
+        str: (L, i) => (isBroad ? 0.3 : 0.15) * (0.55 + 0.75 * (1 - L)) *
+          (A.L[i] < mid - 0.06 ? bS : bL),
         stride: 5, maxLen: 14,
         stop: (j) => A.fam[j] !== fam,
         tilt: true,
@@ -1120,7 +1219,7 @@
         rec: (i) => A.recs[fam][1],
         nr: isBroad ? 0.03 : 0.02,
         nrEdge: 0.012,
-        str: (L) => 0.24 * (0.5 + 0.8 * (1 - L)),
+        str: (L) => 0.24 * bS * (0.5 + 0.8 * (1 - L)),
         stride: 3, maxLen: 8,
         stop: (j) => A.fam[j] !== fam || A.L[j] >= mid + 0.08,
         tilt: true,
@@ -1136,7 +1235,7 @@
         include: (i) => inFam(i) && A.L[i] > liftFloor && !A.light[i],
         nr: 0.013, strength: 0.5, stride: 2,
       }))) return;
-      await sleep(350);
+      await nap(350);
       if (my !== sitting) return; // a new sitting may have begun mid-sleep
       wc.dry();
       for (let i = 0; i < prot.length; i++) if (A.fam[i] === fam) prot[i] = 1;
@@ -1145,13 +1244,14 @@
 
     // the drawing pass rides OVER the dried, protected passages
     setPass(A.K + 1, "doing");
-    status(ROMAN[A.K] + " — the drawing pass — fine darks on the model's lines");
+    status(ROMAN[A.K] + " — the drawing pass — a fine pen along the model's lines");
     if (!(await runStage(my, {
       include: (i) => A.mag[i] > 0.2 && A.L[i] < 0.62,
       rec: (i) => A.recs[A.fam[i]][1],
-      nr: 0.007, str: 0.62, stride: 2, maxLen: 7,
+      nr: 0.0045, str: 0.9, stride: 2, maxLen: 16,
       stop: (j) => A.L[j] >= 0.8,
       raw: true,
+      pen: true, // a nib: thin, inky, riding the contour
       mask: { ignoreProt: true }, // details sit on top of finished work
       tilt: true,
     }))) return;
@@ -1211,7 +1311,8 @@
     if (!(await runStage(my, {
       include: null,
       rec: (i) => A.dead[A.fam[i]],
-      nr: 0.026, nrEdge: 0.014, str: (L) => 0.16 * (0.5 + (1 - L)),
+      nr: 0.026, nrEdge: 0.014,
+      str: (L, i) => 0.16 * tintBoost(A.dead[A.fam[i]]) * (0.5 + (1 - L)),
       stride: 4, maxLen: 9,
       mask: { ignoreLights: true },
     }))) return;
@@ -1224,7 +1325,8 @@
       if (!(await runStage(my, {
         include: (i) => A.fam[i] === fi && A.L[i] < 0.8,
         rec: () => A.glaze[fi],
-        nr: 0.018, nrEdge: 0.012, str: (L) => 0.22 * (0.4 + (1 - L)),
+        nr: 0.018, nrEdge: 0.012,
+        str: (L) => 0.22 * tintBoost(A.glaze[fi]) * (0.4 + (1 - L)),
         stride: 3, maxLen: 9,
         stop: (j) => A.fam[j] !== fi,
         mask: { ignoreLights: true },
@@ -1289,7 +1391,7 @@
     setPass(0, "doing");
     status("reserving the lights — the glint survives every plate");
     maskWhere(null);
-    await sleep(700);
+    await nap(700);
     if (my !== sitting) return;
     setPass(0, "done");
 
@@ -1334,9 +1436,10 @@
         const t = w[0] + w[1] + w[2] || 1;
         return [0, 1, 2].map((k) => [TRI[k], w[k] / t]);
       },
-      nr: 0.007, str: 0.62, stride: 2, maxLen: 7,
+      nr: 0.0045, str: 0.9, stride: 2, maxLen: 14,
       stop: (j) => A.L[j] >= 0.8,
       raw: true,
+      pen: true,
       tilt: true,
     }))) return;
     setPass(5, "done");
@@ -1377,7 +1480,7 @@
     setPass(0, "doing");
     status("reserving the paper — the brightest whites never print");
     maskWhere(null);
-    await sleep(700);
+    await nap(700);
     if (my !== sitting) return;
     setPass(0, "done");
 
@@ -1494,6 +1597,14 @@
   };
   $("psolved").addEventListener("click", () => pickPalette("solved"));
   $("pcard").addEventListener("click", () => pickPalette("vermeer"));
+  // the tempo takes effect immediately — mid-sitting included
+  const pickPace = (n) => {
+    PACE = n;
+    [1, 2, 4].forEach((k) => $("pace" + k).classList.toggle("on", k === n));
+  };
+  $("pace1").addEventListener("click", () => pickPace(1));
+  $("pace2").addEventListener("click", () => pickPace(2));
+  $("pace4").addEventListener("click", () => pickPace(4));
   // the three plates — swap a pigment and the same separations print
   // in a different key
   [0, 1, 2].forEach((k) => {
@@ -1556,6 +1667,8 @@
     LIGHT,
     model: (m, repaint) => setModel(m, repaint !== false),
     palette: (pm) => { if (pm) palette = pm; return palette; },
+    pace: (n) => { if (n) { PACE = n; } return PACE; },
+    solve: solveRec,
     refs: REFS.map((r) => r.name),
     ref: (i, repaint) => {
       refIdx = i;
