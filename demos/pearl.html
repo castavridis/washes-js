@@ -126,15 +126,18 @@
   <header>
     <h1>The Pearl</h1>
     <p>
-      <strong>A portrait painted the old way.</strong> The engine paints a
-      girl with a pearl earring the way a watercolorist would: the
-      brightest lights — the pearl's glint, the catchlights, the collar —
-      are <em>reserved</em> with <code>maskImage()</code> before the first
-      wash and never receive paint; they stay paper to the end. Then the
-      picture is built as glazes (<code>layering('glaze')</code>): one
-      grand pale wash, then four darker passes, each confined by a mask to
-      the region that should be darker — tonal masses, not outlines.
-      Dried glazes stay put, so blue over gold keeps both.
+      <strong>A portrait painted the old way — two old ways.</strong>
+      In <em>watercolour</em>, the brightest lights are reserved with
+      <code>maskImage()</code> and stay paper to the end, and the picture
+      is worked one passage at a time, light to dark: wash, shadow glaze,
+      a full dry — then the finished passage is itself masked off, like
+      masking fluid over finished work, so no later wash can creep in and
+      muddy it. Two pigments per passage, never more; mud is three
+      pigments meeting wet. In <em>oil</em>, nothing is reserved and
+      nothing blooms (<code>edgeDarkening(false)</code>): a toned ground,
+      the umber block-in, dead colour, then transparent colour glazes
+      passage by passage — <code>layering('glaze')</code> playing linseed
+      instead of gum arabic.
     </p>
     <p>
       Strokes follow the model's <em>edge tangent flow</em> and are
@@ -158,18 +161,15 @@
       </div>
       <div class="panel">
         <h2>the sitting</h2>
-        <ol id="passes">
-          <li data-p="0">0 — reserve the lights</li>
-          <li data-p="1">I — the grand wash</li>
-          <li data-p="2">II — the halftone glaze</li>
-          <li data-p="3">III — the shadow glaze</li>
-          <li data-p="4">IV — the core darks</li>
-          <li data-p="5">V — the drawing pass</li>
-        </ol>
+        <ol id="passes"></ol>
         <div id="status">stretching the paper…</div>
       </div>
       <div class="panel">
         <h2>the studio</h2>
+        <div class="controls" style="margin-bottom:0.45rem">
+          <button id="twc" class="on">watercolour</button>
+          <button id="toil">oil</button>
+        </div>
         <div class="controls">
           <button id="again">paint it again</button>
           <button id="bonesBtn">show the bones</button>
@@ -499,7 +499,21 @@
     let mmax = 0;
     for (let i = 0; i < mag.length; i++) if (mag[i] > mmax) mmax = mag[i];
     for (let i = 0; i < mag.length; i++) mag[i] /= mmax || 1;
-    A = { L, mag, tx, ty, rgb };
+    // colour families — the passages a classical painter works one at
+    // a time. famMid = each family's median luma (its halftone line).
+    const fam = new Uint8Array(AW * AH);
+    const buckets = FAMS.map(() => []);
+    for (let i = 0; i < AW * AH; i++) {
+      const f = familyOf(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+      fam[i] = f;
+      buckets[f].push(L[i]);
+    }
+    const famMid = buckets.map((b) => {
+      if (!b.length) return 0.5;
+      b.sort();
+      return b[(b.length / 2) | 0];
+    });
+    A = { L, mag, tx, ty, rgb, fam, famMid };
   }
 
   // ---- the palette: Vermeer from the measured library ----
@@ -511,8 +525,12 @@
   ];
   const IX = {};
   PIGS.forEach((s, i) => { IX[s] = i; });
-  // rgb (0..255) → [channel, weight][] — hue-bucketed Vermeer recipes
-  function recipe(r, g, b) {
+
+  // the passages, light to dark — the order a watercolorist earns them
+  const FAMS = ["collar", "skin", "lips", "gold", "turban", "field"];
+  const F = {};
+  FAMS.forEach((n, i) => { F[n] = i; });
+  function familyOf(r, g, b) {
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     const v = mx / 255, sat = mx ? (mx - mn) / mx : 0;
     let h = 0;
@@ -522,27 +540,50 @@
       else h = (r - g) / (mx - mn) + 4;
       h = (h * 60 + 360) % 360;
     }
-    if (v < 0.16) // the dark field
-      return [[IX["burnt-umber"], 0.5], [IX["french-ultramarine"], 0.38], [IX["phthalo-green"], 0.16]];
-    if (h >= 190 && h <= 262 && sat > 0.18) // the turban
-      return v > 0.5
-        ? [[IX["french-ultramarine"], 0.7], [IX["cerulean-blue"], 0.3]]
-        : [[IX["french-ultramarine"], 0.82], [IX["burnt-umber"], 0.2]];
-    if (h >= 36 && h < 62 && sat > 0.3) // the gold tail (umber-led in shade)
-      return v > 0.42
-        ? [[IX["cadmium-yellow"], 0.5], [IX["brilliant-orange"], 0.2], [IX["burnt-umber"], 0.3]]
-        : [[IX["burnt-umber"], 0.5], [IX["cadmium-yellow"], 0.22], [IX["french-ultramarine"], 0.14]];
-    if (h < 22 && sat > 0.42) // lips, the warm corner of the mouth
-      return [[IX["cadmium-red"], 0.45], [IX["quinacridone-rose"], 0.35], [IX["burnt-umber"], 0.12]];
-    if (sat < 0.14) // collar whites and the pearl's grays
-      return v > 0.6
-        ? [[IX["burnt-umber"], 0.14], [IX["french-ultramarine"], 0.1]]
-        : [[IX["french-ultramarine"], 0.36], [IX["burnt-umber"], 0.36]];
-    // skin — rose over yellow over a little earth
-    return v > 0.62
-      ? [[IX["quinacridone-rose"], 0.3], [IX["hansa-yellow"], 0.34], [IX["burnt-umber"], 0.12]]
-      : [[IX["quinacridone-rose"], 0.32], [IX["burnt-umber"], 0.24], [IX["brilliant-orange"], 0.16]];
+    if (v < 0.16) return F.field;
+    if (h >= 190 && h <= 262 && sat > 0.18) return F.turban;
+    if (h >= 36 && h < 62 && sat > 0.3) return F.gold;
+    if (h < 22 && sat > 0.42) return F.lips;
+    if (sat < 0.14) return v > 0.55 ? F.collar : F.field;
+    return F.skin;
   }
+
+  // WATERCOLOUR recipes: two pigments, never more — mud is three
+  // pigments meeting wet. One light recipe and one shadow recipe each.
+  const WC_REC = [
+    [[[IX["burnt-umber"], 0.5], [IX["french-ultramarine"], 0.4]],          // collar light (whisper via strength)
+     [[IX["french-ultramarine"], 0.55], [IX["burnt-umber"], 0.45]]],       // collar shade
+    [[[IX["quinacridone-rose"], 0.45], [IX["hansa-yellow"], 0.55]],        // skin light
+     [[IX["quinacridone-rose"], 0.5], [IX["burnt-umber"], 0.5]]],          // skin shade
+    [[[IX["cadmium-red"], 0.6], [IX["quinacridone-rose"], 0.4]],           // lips
+     [[IX["cadmium-red"], 0.55], [IX["burnt-umber"], 0.45]]],
+    [[[IX["cadmium-yellow"], 0.62], [IX["burnt-umber"], 0.38]],            // gold
+     [[IX["burnt-umber"], 0.62], [IX["cadmium-yellow"], 0.38]]],
+    [[[IX["french-ultramarine"], 0.72], [IX["cerulean-blue"], 0.28]],      // turban
+     [[IX["french-ultramarine"], 0.78], [IX["burnt-umber"], 0.22]]],
+    [[[IX["burnt-umber"], 0.55], [IX["french-ultramarine"], 0.45]],        // field
+     [[IX["french-ultramarine"], 0.5], [IX["burnt-umber"], 0.5]]],
+  ];
+  // OIL recipes: dead colour (muted first statement) and the glaze
+  const OIL_DEAD = [
+    [[IX["burnt-umber"], 0.5], [IX["french-ultramarine"], 0.5]],           // collar
+    [[IX["burnt-umber"], 0.4], [IX["quinacridone-rose"], 0.35], [IX["cadmium-yellow"], 0.25]], // skin
+    [[IX["cadmium-red"], 0.55], [IX["burnt-umber"], 0.45]],                // lips
+    [[IX["burnt-umber"], 0.6], [IX["cadmium-yellow"], 0.4]],               // gold
+    [[IX["french-ultramarine"], 0.6], [IX["burnt-umber"], 0.4]],           // turban
+    [[IX["burnt-umber"], 0.55], [IX["french-ultramarine"], 0.45]],         // field
+  ];
+  const OIL_GLAZE = [
+    [[IX["cerulean-blue"], 0.5], [IX["burnt-umber"], 0.5]],                // collar
+    [[IX["quinacridone-rose"], 0.6], [IX["cadmium-yellow"], 0.4]],         // skin
+    [[IX["cadmium-red"], 0.65], [IX["quinacridone-rose"], 0.35]],          // lips
+    [[IX["cadmium-yellow"], 0.6], [IX["brilliant-orange"], 0.4]],          // gold
+    [[IX["french-ultramarine"], 0.75], [IX["cerulean-blue"], 0.25]],       // turban
+    [[IX["french-ultramarine"], 0.55], [IX["burnt-umber"], 0.45]],         // field
+  ];
+  const UMBER = [[IX["burnt-umber"], 0.82], [IX["french-ultramarine"], 0.18]];
+  const GROUND = [[IX["burnt-umber"], 0.62], [IX["cadmium-yellow"], 0.38]];
+  const VEIL = [[IX["cadmium-yellow"], 0.55], [IX["quinacridone-rose"], 0.45]];
 
   // ---- the sheet ----
   let wc;
@@ -559,14 +600,8 @@
     status("the engine could not boot here: " + err.message);
     throw err;
   }
-  wc.paperColor("#fffcf4");
   if (wc.layering && wc.layering() !== "glaze") wc.layering("glaze");
-  wc.edgeDarkening(true);
   wc.maskTint(false);
-  wc.evaporation(11); // a workmanlike dry — each glaze sets before the next
-  // the easel is upright but still: gravity only pulls during the brief
-  // tilt after each pass's strokes land, so details stay where the
-  // brush put them and the runs read as intent, not drift
   wc.gravityVector(0, 1);
   wc.gravityStrength(0);
   if (typeof wc.runs === "function") wc.runs(true);
@@ -581,39 +616,45 @@
       wc.unmaskRect(0, 0, cssW(), cssH());
   };
 
-  // ---- masks from planes ----
-  // Paintable where L < thresh; the lights (L ≥ LIGHT) are frozen in
-  // every pass — the glint is never painted.
+  // ---- masks ----
+  // The watercolourist's two protections, both maskImage():
+  //  - the LIGHTS are reserved before the first wash (the glint)
+  //  - each finished passage joins `prot`, so later washes cannot
+  //    creep in and muddy it — masking fluid over finished work
   const LIGHT = 0.88;
-  function maskForPlane(thresh) {
+  let prot = null; // Uint8Array(AW*AH), rebuilt each sitting
+  function maskWhere(include, opts) {
+    opts = opts || {};
     const mcv = document.createElement("canvas");
     mcv.width = AW; mcv.height = AH;
     const g = mcv.getContext("2d");
     const img = g.createImageData(AW, AH);
     for (let i = 0; i < AW * AH; i++) {
-      const frozen = thresh == null
-        ? A.L[i] >= LIGHT
-        : !(A.L[i] < thresh) || A.L[i] >= LIGHT;
+      const frozen =
+        (!opts.ignoreLights && A.L[i] >= LIGHT) ||
+        (!opts.ignoreProt && prot && prot[i]) ||
+        (include ? !include(i) : false);
       img.data[i * 4 + 3] = frozen ? 255 : 0;
     }
     g.putImageData(img, 0, 0);
+    // upscale with smoothing so passage edges are curves, not stairs
+    const big = document.createElement("canvas");
+    big.width = AW * 4; big.height = AH * 4;
+    const bg = big.getContext("2d");
+    bg.imageSmoothingEnabled = true;
+    bg.imageSmoothingQuality = "high";
+    bg.drawImage(mcv, 0, 0, big.width, big.height);
     clearMask();
-    wc.maskImage(mcv, { threshold: 0.5 });
+    wc.maskImage(big, { threshold: 0.5 });
     wc.maskTint(false);
   }
 
   // ---- strokes: along the flow, clipped at edges (Litwinowicz) ----
-  const THRESHES = [1.01, 0.72, 0.42, 0.24];
-  const stroke = (ax, ay, nr, strengthMul, maxLen, planeThresh, raw) => {
+  let curRec = null; // (i) => [channel, weight][] — set by each stage
+  const stroke = (ax, ay, nr, strengthMul, maxLen, stopFn, raw) => {
     const i0 = (ay | 0) * AW + (ax | 0);
-    const rec = recipe(A.rgb[i0 * 3], A.rgb[i0 * 3 + 1], A.rgb[i0 * 3 + 2]);
-    if (!raw) {
-      // glazes stack: divide each pass's deposit by how many passes
-      // will cover this cell, so five covers land on the value one would
-      let covers = 0;
-      for (const t of THRESHES) if (A.L[i0] < t) covers++;
-      strengthMul *= 1.45 / Math.max(1, covers);
-    }
+    const rec = curRec(i0);
+    if (!rec || !rec.length) return;
     let x = ax, y = ay;
     let dx = A.tx[i0], dy = A.ty[i0];
     {
@@ -627,10 +668,8 @@
     }
     const conf0 = Math.min(1, Math.max(0, A.mag[i0] - 0.09) * 7);
     maxLen = Math.max(3, Math.round(maxLen * (0.45 + 0.55 * conf0)));
-    if (!raw && A.L[i0] < 0.16 && conf0 < 0.35) {
+    if (!raw && A.fam[i0] === F.field && conf0 < 0.35)
       nr *= 2.3; // the field: broad and quiet
-      strengthMul = Math.max(strengthMul, 0.1); // and properly dark
-    }
     const pts = [[x / AW, y / AH]];
     for (let s = 0; s < maxLen; s++) {
       // wobble — Rosin & Lai: the tremor of a hand, not a plotter
@@ -641,8 +680,7 @@
       if (x < 1 || y < 1 || x >= AW - 1 || y >= AH - 1) break;
       const j = (y | 0) * AW + (x | 0);
       if (A.mag[j] > 0.32) break;           // clip at a strong edge
-      if (planeThresh != null && A.L[j] >= planeThresh) break; // stay in the mass
-      // follow the flow, keeping direction continuity
+      if (stopFn && stopFn(j)) break;       // stay inside the passage
       let jx = A.tx[j], jy = A.ty[j];
       if (jx * dx + jy * dy < 0) { jx = -jx; jy = -jy; }
       if (Math.hypot(jx, jy) > 1e-4) { dx = jx; dy = jy; }
@@ -662,83 +700,230 @@
         });
   };
 
-  // ---- the sitting: six passes ----
-  const PASSES = [
-    // [label, plane-threshold, stroke nradius, strength, stride, maxLen]
-    ["I — the grand wash", 1.01, 0.035, 0.15, 4, 16],
-    ["II — the halftone glaze", 0.72, 0.024, 0.18, 3, 12],
-    ["III — the shadow glaze", 0.42, 0.016, 0.21, 3, 10],
-    ["IV — the core darks", 0.24, 0.009, 0.26, 2, 8],
-    ["V — the drawing pass", "edges", 0.0055, 0.5, 2, 7],
-  ];
+  // ---- a stage: visit cells, stroke them, breathe, dry ----
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  let sitting = 0; // generation token — "paint it again" cancels the old one
+  let sitting = 0; // generation token — a new sitting cancels the old
+  let technique = "watercolour";
 
+  async function runStage(my, o) {
+    // o: {include, rec, nr, str (num|fn of L), stride, maxLen, stop,
+    //     raw, mask (opts|false), tilt, dry}
+    curRec = o.rec;
+    if (o.mask !== false) maskWhere(o.include, o.mask || {});
+    const cells = [];
+    for (let y = 2; y < AH - 2; y += o.stride)
+      for (let x = 2; x < AW - 2; x += o.stride) {
+        const i = y * AW + x;
+        if (!o.raw && A.L[i] >= LIGHT) continue;
+        if (o.include && !o.include(i)) continue;
+        cells.push([x, y]);
+      }
+    for (let i = cells.length - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      [cells[i], cells[j]] = [cells[j], cells[i]];
+    }
+    const strFn = typeof o.str === "function" ? o.str : () => o.str;
+    const batch = Math.max(6, (cells.length / 40) | 0);
+    for (let i = 0; i < cells.length; i++) {
+      if (my !== sitting) return false;
+      const [x, y] = cells[i];
+      stroke(
+        x + (Math.random() - 0.5) * o.stride,
+        y + (Math.random() - 0.5) * o.stride,
+        o.nr, strFn(A.L[y * AW + x]), o.maxLen, o.stop, o.raw,
+      );
+      if (i % batch === batch - 1) await sleep(55);
+    }
+    if (o.tilt) {
+      // tilt the easel: one breath of gentle running, then it sets
+      wc.gravityStrength(1.25);
+      await sleep(700);
+      wc.gravityStrength(0);
+      await sleep(400);
+    } else await sleep(500);
+    if (my !== sitting) return false;
+    if (o.dry !== false) wc.dry();
+    return true;
+  }
+
+  // ---- the two sittings ----
   const setPass = (n, state) => {
     const li = document.querySelector('#passes li[data-p="' + n + '"]');
     if (li) li.className = state;
   };
+  function setPassList(labels) {
+    $("passes").innerHTML = labels
+      .map((t, i) => '<li data-p="' + i + '">' + t + "</li>")
+      .join("");
+  }
 
-  async function paintPortrait() {
-    const my = ++sitting;
-    document.querySelectorAll("#passes li").forEach((li) => (li.className = ""));
-    clearMask();
-    wc.clearPaint();
-    analyze(model);
-    drawBones();
+  // CLASSICAL WATERCOLOUR: reserved lights, then one passage at a
+  // time, light to dark — wash, shadow glaze, DRY, then mask the
+  // finished passage off so nothing later can muddy it.
+  async function sitWatercolour(my) {
+    setPassList([
+      "0 — reserve the lights",
+      "I — the collar", "II — the skin", "III — the lips",
+      "IV — the gold", "V — the turban", "VI — the field",
+      "VII — the drawing pass",
+    ]);
+    wc.paperColor("#fffcf4");
+    wc.edgeDarkening(true);
+    wc.evaporation(11);
+    prot = new Uint8Array(AW * AH);
 
-    // pass 0 — reserve the lights (they are never unfrozen)
     setPass(0, "doing");
     status("reserving the lights — the glint will stay paper");
-    maskForPlane(null);
+    maskWhere(null);
     await sleep(700);
     if (my !== sitting) return;
     setPass(0, "done");
 
-    for (let p = 0; p < PASSES.length; p++) {
+    const ROMAN = ["I", "II", "III", "IV", "V", "VI"];
+    for (let fi = 0; fi < FAMS.length; fi++) {
       if (my !== sitting) return;
-      const [label, thresh, nr, str, stride, maxLen] = PASSES[p];
-      setPass(p + 1, "doing");
-      status(label + " — masked to its tonal mass");
-      const edgePass = thresh === "edges";
-      maskForPlane(edgePass ? 0.75 : thresh);
-      // visit the pass's cells in a jittered grid, coarse to fine
-      const cells = [];
-      for (let y = 2; y < AH - 2; y += stride)
-        for (let x = 2; x < AW - 2; x += stride) {
-          const i = y * AW + x;
-          if (A.L[i] >= LIGHT) continue;
-          if (edgePass) {
-            // the drawing pass lives on the model's lines
-            if (A.mag[i] > 0.2 && A.L[i] < 0.62) cells.push([x, y]);
-          } else if (A.L[i] < thresh) cells.push([x, y]);
-        }
-      for (let i = cells.length - 1; i > 0; i--) {
-        const j = (Math.random() * (i + 1)) | 0;
-        [cells[i], cells[j]] = [cells[j], cells[i]];
-      }
-      const batch = Math.max(6, (cells.length / 46) | 0);
-      for (let i = 0; i < cells.length; i++) {
-        if (my !== sitting) return;
-        const [x, y] = cells[i];
-        stroke(
-          x + (Math.random() - 0.5) * stride,
-          y + (Math.random() - 0.5) * stride,
-          nr, str, maxLen, edgePass ? 0.8 : thresh, edgePass,
-        );
-        if (i % batch === batch - 1) await sleep(60);
-      }
-      // tilt the easel: one breath of gentle running, then it sets
-      status(label + " — tipping the easel, the wash runs");
-      wc.gravityStrength(1.25);
-      await sleep(750);
-      wc.gravityStrength(0);
-      await sleep(450);
-      if (my !== sitting) return;
-      wc.dry();
-      setPass(p + 1, "done");
+      setPass(fi + 1, "doing");
+      const fam = fi, name = FAMS[fi];
+      const mid = A.famMid[fam];
+      const inFam = (i) => A.fam[i] === fam;
+      status(ROMAN[fi] + " — the " + name + ": wash, glaze, dry, mask");
+      const isField = fam === F.field;
+      if (!(await runStage(my, {    // the first wash
+        include: inFam,
+        rec: (i) => (fam === F.gold && A.L[i] < 0.42 ? WC_REC[fam][1] : WC_REC[fam][0]),
+        nr: isField ? 0.034 : 0.026,
+        str: (L) => (isField ? 0.3 : 0.15) * (0.55 + 0.75 * (1 - L)),
+        stride: 3, maxLen: 12,
+        stop: (j) => A.fam[j] !== fam,
+        tilt: true,
+      }))) return;
+      if (!(await runStage(my, {    // the shadow glaze
+        include: (i) => inFam(i) && A.L[i] < mid,
+        rec: (i) => WC_REC[fam][1],
+        nr: isField ? 0.022 : 0.013,
+        str: (L) => 0.24 * (0.5 + 0.8 * (1 - L)),
+        stride: 2, maxLen: 8,
+        stop: (j) => A.fam[j] !== fam || A.L[j] >= mid + 0.08,
+        tilt: true,
+      }))) return;
+      for (let i = 0; i < prot.length; i++) if (A.fam[i] === fam) prot[i] = 1;
+      setPass(fi + 1, "done");
     }
-    status("sat, painted, dried — the glint is still the paper");
+
+    // the drawing pass rides OVER the dried, protected passages
+    setPass(7, "doing");
+    status("VII — the drawing pass — fine darks on the model's lines");
+    if (!(await runStage(my, {
+      include: (i) => A.mag[i] > 0.2 && A.L[i] < 0.62,
+      rec: (i) => WC_REC[A.fam[i]][1],
+      nr: 0.0055, str: 0.5, stride: 2, maxLen: 7,
+      stop: (j) => A.L[j] >= 0.8,
+      raw: true,
+      mask: { ignoreProt: true }, // details sit on top of finished work
+      tilt: true,
+    }))) return;
+    setPass(7, "done");
+    status("sat in watercolour — passages dried and masked as they finished; the glint is still the paper");
+  }
+
+  // CLASSICAL OIL: a toned ground, the umber block-in (the value
+  // statement), dead colour, transparent glazes passage by passage,
+  // a warm veil over the lights, accents. No reserved paper, no
+  // watercolour rims — the KM glaze bands play linseed instead.
+  async function sitOil(my) {
+    setPassList([
+      "0 — the imprimatura",
+      "I — the umber block-in",
+      "II — dead colour",
+      "III — the glazes",
+      "IV — the lights",
+      "V — the accents",
+    ]);
+    wc.paperColor("#f4e7cb"); // a toned ground, not white paper
+    wc.edgeDarkening(false);  // no blooms, no rims — this is oil
+    wc.evaporation(16);
+    prot = null;
+
+    setPass(0, "doing");
+    status("0 — the imprimatura: a thin warm ground over everything");
+    if (!(await runStage(my, {
+      include: null,
+      rec: () => GROUND,
+      nr: 0.05, str: 0.06, stride: 4, maxLen: 14,
+      mask: { ignoreLights: true },
+    }))) return;
+    setPass(0, "done");
+
+    setPass(1, "doing");
+    status("I — the umber block-in: the whole painting in one pigment");
+    if (!(await runStage(my, {
+      include: null,
+      rec: () => UMBER,
+      nr: 0.02, str: (L) => 0.42 * Math.pow(1 - L, 1.35),
+      stride: 2, maxLen: 10,
+      mask: { ignoreLights: true },
+    }))) return;
+    setPass(1, "done");
+
+    setPass(2, "doing");
+    status("II — dead colour: muted local colour over the values");
+    if (!(await runStage(my, {
+      include: null,
+      rec: (i) => OIL_DEAD[A.fam[i]],
+      nr: 0.017, str: (L) => 0.16 * (0.5 + (1 - L)),
+      stride: 3, maxLen: 9,
+      mask: { ignoreLights: true },
+    }))) return;
+    setPass(2, "done");
+
+    setPass(3, "doing");
+    for (let fi = 0; fi < FAMS.length; fi++) {
+      if (my !== sitting) return;
+      status("III — glazing the " + FAMS[fi]);
+      if (!(await runStage(my, {
+        include: (i) => A.fam[i] === fi && A.L[i] < 0.8,
+        rec: () => OIL_GLAZE[fi],
+        nr: 0.014, str: (L) => 0.22 * (0.4 + (1 - L)),
+        stride: 2, maxLen: 9,
+        stop: (j) => A.fam[j] !== fi,
+        mask: { ignoreLights: true },
+        dry: fi === FAMS.length - 1, // one dry once every glaze is on
+      }))) return;
+    }
+    setPass(3, "done");
+
+    setPass(4, "doing");
+    status("IV — the lights: a warm veil where the light falls");
+    if (!(await runStage(my, {
+      include: (i) => A.L[i] > 0.68 && A.fam[i] !== F.field,
+      rec: () => VEIL,
+      nr: 0.02, str: 0.05, stride: 3, maxLen: 8,
+      mask: { ignoreLights: true },
+    }))) return;
+    setPass(4, "done");
+
+    setPass(5, "doing");
+    status("V — the accents: the darkest notes, a fine brush");
+    if (!(await runStage(my, {
+      include: (i) => A.mag[i] > 0.2 && A.L[i] < 0.62,
+      rec: (i) => OIL_DEAD[A.fam[i]],
+      nr: 0.006, str: 0.45, stride: 2, maxLen: 7,
+      stop: (j) => A.L[j] >= 0.8,
+      raw: true,
+      mask: { ignoreLights: true },
+    }))) return;
+    setPass(5, "done");
+    status("sat in oil — ground, block-in, dead colour, glazes, lights");
+  }
+
+  async function paintPortrait() {
+    const my = ++sitting;
+    clearMask();
+    wc.clearPaint();
+    analyze(model);
+    drawBones();
+    if (technique === "oil") await sitOil(my);
+    else await sitWatercolour(my);
   }
 
   // ---- the bones overlay: edges, flow, plane boundaries ----
@@ -781,6 +966,14 @@
 
   // ---- studio controls ----
   $("again").addEventListener("click", () => paintPortrait());
+  const pickTech = (t) => {
+    technique = t;
+    $("twc").classList.toggle("on", t === "watercolour");
+    $("toil").classList.toggle("on", t === "oil");
+    paintPortrait();
+  };
+  $("twc").addEventListener("click", () => pickTech("watercolour"));
+  $("toil").addEventListener("click", () => pickTech("oil"));
   $("bonesBtn").addEventListener("click", (e) => {
     const on = $("easel").classList.toggle("show-bones");
     e.currentTarget.classList.toggle("on", on);
@@ -806,6 +999,7 @@
   window.__PEARL = {
     wc,
     repaint: paintPortrait,
+    technique: (t) => { if (t) technique = t; return technique; },
     analysis: () => A,
     lightAt: (nx, ny) => A.L[((ny * AH) | 0) * AW + ((nx * AW) | 0)],
     LIGHT,

@@ -22,9 +22,15 @@ test("the pearl sits, paints, and keeps its glint as paper", async ({ page }) =>
   await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
   expect(errors, "no boot errors").toEqual([]);
 
-  // the full sitting: all six passes check off
+  // the full watercolour sitting: every pass checks off
   await page.waitForFunction(
-    () => document.querySelectorAll("#passes li.done").length === 6,
+    () => {
+      const lis = document.querySelectorAll("#passes li");
+      return (
+        lis.length > 0 &&
+        document.querySelectorAll("#passes li.done").length === lis.length
+      );
+    },
     null,
     { timeout: 180000 },
   );
@@ -54,8 +60,41 @@ test("the pearl sits, paints, and keeps its glint as paper", async ({ page }) =>
 
   expect(report.glintFound, "a reserved light exists near the pearl").toBe(true);
   expect(report.glintPig, "the glint carries (almost) no pigment").toBeLessThan(0.05);
-  expect(report.fieldPig, "the dark field is painted").toBeGreaterThan(0.2);
+  expect(report.fieldPig, "the dark field is painted").toBeGreaterThan(0.12);
   expect(report.jacketPig, "the jacket is painted").toBeGreaterThan(0.1);
   expect(report.turbanPig, "the turban is painted").toBeGreaterThan(0.1);
   expect(errors, "no errors during the sitting").toEqual([]);
+});
+
+test("the oil sitting builds ground, block-in, dead colour, glazes", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("file://" + demoPath);
+  await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.click("#toil");
+  await page.waitForFunction(
+    () => {
+      const lis = document.querySelectorAll("#passes li");
+      return (
+        lis.length === 6 &&
+        document.querySelectorAll("#passes li.done").length === 6
+      );
+    },
+    null,
+    { timeout: 200000 },
+  );
+  const report = await page.evaluate(() => {
+    const wc = window.__PEARL.wc;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    const pig = (nx, ny) => {
+      const c = wc.grid.sample(nx * W, ny * H);
+      return c.channels.reduce((a, b) => a + b, 0);
+    };
+    return { field: pig(0.07, 0.08), turban: pig(0.5, 0.16), skin: pig(0.45, 0.45) };
+  });
+  // oils cover everything — even where watercolour would reserve
+  expect(report.field, "the field is painted").toBeGreaterThan(0.15);
+  expect(report.turban, "the turban is painted").toBeGreaterThan(0.15);
+  expect(report.skin, "the face is painted").toBeGreaterThan(0.08);
+  expect(errors, "no errors during the oil sitting").toEqual([]);
 });
