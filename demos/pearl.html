@@ -104,6 +104,15 @@
   .controls .on { border-color: var(--accent); color: var(--accent); }
   .controls button:active { transform: translateY(1px); }
   .controls input[type="file"] { display: none; }
+  .controls select {
+    font: 0.68rem/1 ui-monospace, Menlo, Consolas, monospace;
+    padding: 0.45em 0.4em;
+    background: var(--plate);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    max-width: 8.6rem;
+  }
   #status {
     font: 0.7rem/1.5 ui-monospace, Menlo, Consolas, monospace;
     color: var(--dim);
@@ -137,7 +146,10 @@
       nothing blooms (<code>edgeDarkening(false)</code>): a toned ground,
       the umber block-in, dead colour, then transparent colour glazes
       passage by passage — <code>layering('glaze')</code> playing linseed
-      instead of gum arabic.
+      instead of gum arabic. And in <em>trichrome</em>, the whole image
+      is printed from just three pigments of your choosing — three
+      monochrome separation plates, dried between printings, the glazes
+      doing the colour mixing optically.
     </p>
     <p>
       Strokes follow the model's <em>edge tangent flow</em> and are
@@ -169,6 +181,12 @@
         <div class="controls" style="margin-bottom:0.45rem">
           <button id="twc" class="on">watercolour</button>
           <button id="toil">oil</button>
+          <button id="ttri">trichrome</button>
+        </div>
+        <div class="controls" id="triRow" style="margin-bottom:0.45rem">
+          <select id="tri0" title="the first plate"></select>
+          <select id="tri1" title="the second plate"></select>
+          <select id="tri2" title="the third plate"></select>
         </div>
         <div class="controls">
           <button id="again">paint it again</button>
@@ -733,7 +751,7 @@
       stroke(
         x + (Math.random() - 0.5) * o.stride,
         y + (Math.random() - 0.5) * o.stride,
-        nr, strFn(A.L[ci]), o.maxLen, o.stop, o.raw,
+        nr, strFn(A.L[ci], ci), o.maxLen, o.stop, o.raw,
       );
       if (i % batch === batch - 1) await sleep(55);
     }
@@ -887,7 +905,7 @@
     if (!(await runStage(my, {
       include: null,
       rec: () => GROUND,
-      nr: 0.07, str: 0.06, stride: 6, maxLen: 16,
+      nr: 0.07, str: 0.015, stride: 6, maxLen: 16,
       mask: { ignoreLights: true },
     }))) return;
     setPass(0, "done");
@@ -962,6 +980,91 @@
     status("sat in oil — ground, block-in, dead colour, glazes, lights");
   }
 
+  // TRICHROME: the whole image from three pigments, printed as three
+  // plates — a cyan-role, a magenta-role and a yellow-role separation
+  // (1-R, 1-G, 1-B), each a monochrome wash of ONE pigment, dried
+  // between plates. The glazing does the colour mixing optically.
+  // The three pigments are the dropdowns in the studio — swap them
+  // and the same separations print in a different key.
+  let TRI = [IX["french-ultramarine"], IX["quinacridone-rose"], IX["hansa-yellow"]];
+  const triName = (k) => PIGS[TRI[k]].replace(/-/g, " ");
+  async function sitTrichrome(my) {
+    setPassList([
+      "0 — reserve the lights",
+      "I — the " + triName(2) + " plate",
+      "II — the " + triName(1) + " plate",
+      "III — the " + triName(0) + " plate",
+      "IV — the key plate",
+      "V — the drawing pass",
+    ]);
+    wc.paperColor("#fffcf4");
+    wc.edgeDarkening(true);
+    wc.evaporation(11);
+    prot = null;
+    const dens = (k, i) => 1 - A.rgb[i * 3 + k] / 255; // k: 0=R,1=G,2=B
+    // under-colour removal: the neutral part of every colour comes out
+    // of the chroma plates and goes onto a key plate instead — three
+    // pigments stacked at full density skew toward the strongest
+    const grey = (i) => Math.min(dens(0, i), dens(1, i), dens(2, i));
+    const chroma = (k, i) => Math.max(0, dens(k, i) - 0.6 * grey(i));
+
+    setPass(0, "doing");
+    status("reserving the lights — the glint survives every plate");
+    maskWhere(null);
+    await sleep(700);
+    if (my !== sitting) return;
+    setPass(0, "done");
+
+    // print yellow-role first, blue-role last — the watercolour order
+    const ORDER = [2, 1, 0];
+    for (let o = 0; o < 3; o++) {
+      const k = ORDER[o];
+      if (my !== sitting) return;
+      setPass(o + 1, "doing");
+      status("printing the " + triName(k) + " plate");
+      if (!(await runStage(my, {
+        include: (i) => chroma(k, i) > 0.08,
+        rec: () => [[TRI[k], 1]],
+        nr: 0.05, nrEdge: 0.02,
+        str: (L, i) => 0.34 * (k === 2 ? 0.75 : 1) * Math.pow(chroma(k, i), 1.2),
+        stride: 4, maxLen: 12,
+        stop: (j) => chroma(k, j) < 0.06,
+        tilt: true,
+      }))) return;
+      setPass(o + 1, "done");
+    }
+
+    setPass(4, "doing");
+    status("printing the key plate — the darks, balanced");
+    if (!(await runStage(my, {
+      include: (i) => grey(i) > 0.22,
+      rec: () => [[TRI[0], 0.36], [TRI[1], 0.36], [TRI[2], 0.28]],
+      nr: 0.045, nrEdge: 0.02,
+      str: (L, i) => 0.42 * Math.pow(grey(i), 1.3),
+      stride: 3, maxLen: 10,
+      stop: (j) => grey(j) < 0.18,
+      tilt: true,
+    }))) return;
+    setPass(4, "done");
+
+    setPass(5, "doing");
+    status("V — the drawing pass — all three plates at once");
+    if (!(await runStage(my, {
+      include: (i) => A.mag[i] > 0.2 && A.L[i] < 0.62,
+      rec: (i) => {
+        const w = [0, 1, 2].map((k) => Math.pow(dens(k, i), 2));
+        const t = w[0] + w[1] + w[2] || 1;
+        return [0, 1, 2].map((k) => [TRI[k], w[k] / t]);
+      },
+      nr: 0.007, str: 0.62, stride: 2, maxLen: 7,
+      stop: (j) => A.L[j] >= 0.8,
+      raw: true,
+      tilt: true,
+    }))) return;
+    setPass(5, "done");
+    status("printed from three pigments — swap a plate and sit again");
+  }
+
   async function paintPortrait() {
     const my = ++sitting;
     clearMask();
@@ -969,6 +1072,7 @@
     analyze(model);
     drawBones();
     if (technique === "oil") await sitOil(my);
+    else if (technique === "trichrome") await sitTrichrome(my);
     else await sitWatercolour(my);
   }
 
@@ -1016,10 +1120,26 @@
     technique = t;
     $("twc").classList.toggle("on", t === "watercolour");
     $("toil").classList.toggle("on", t === "oil");
+    $("ttri").classList.toggle("on", t === "trichrome");
     paintPortrait();
   };
   $("twc").addEventListener("click", () => pickTech("watercolour"));
   $("toil").addEventListener("click", () => pickTech("oil"));
+  $("ttri").addEventListener("click", () => pickTech("trichrome"));
+  // the three plates — swap a pigment and the same separations print
+  // in a different key
+  [0, 1, 2].forEach((k) => {
+    const sel = $("tri" + k);
+    sel.innerHTML = PIGS.map(
+      (slug, i) =>
+        '<option value="' + i + '"' + (i === TRI[k] ? " selected" : "") +
+        ">" + slug.replace(/-/g, " ") + "</option>",
+    ).join("");
+    sel.addEventListener("change", () => {
+      TRI[k] = +sel.value;
+      if (technique === "trichrome") paintPortrait();
+    });
+  });
   $("bonesBtn").addEventListener("click", (e) => {
     const on = $("easel").classList.toggle("show-bones");
     e.currentTarget.classList.toggle("on", on);

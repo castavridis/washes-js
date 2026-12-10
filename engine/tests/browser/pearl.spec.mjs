@@ -98,3 +98,40 @@ test("the oil sitting builds ground, block-in, dead colour, glazes", async ({ pa
   expect(report.skin, "the face is painted").toBeGreaterThan(0.08);
   expect(errors, "no errors during the oil sitting").toEqual([]);
 });
+
+test("the trichrome sitting prints from exactly three pigments", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("file://" + demoPath);
+  await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.click("#ttri");
+  await page.waitForFunction(
+    () => {
+      const lis = document.querySelectorAll("#passes li");
+      return (
+        lis.length === 6 &&
+        document.querySelectorAll("#passes li.done").length === 6
+      );
+    },
+    null,
+    { timeout: 200000 },
+  );
+  const report = await page.evaluate(() => {
+    const wc = window.__PEARL.wc;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    // the three chosen plates (indices into the palette)
+    const tri = [0, 1, 2].map((k) => +document.getElementById("tri" + k).value);
+    let inTri = 0, outTri = 0;
+    for (let i = 0; i < 160; i++) {
+      const c = wc.grid.sample(Math.random() * W, Math.random() * H);
+      c.channels.forEach((v, k) => {
+        if (tri.includes(k)) inTri += v;
+        else outTri += v;
+      });
+    }
+    return { inTri, outTri };
+  });
+  expect(report.inTri, "the three plates carry the image").toBeGreaterThan(3);
+  expect(report.outTri, "no other pigment ever touches the sheet").toBeLessThan(0.01);
+  expect(errors, "no errors during the printing").toEqual([]);
+});
