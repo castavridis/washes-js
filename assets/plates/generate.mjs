@@ -251,6 +251,43 @@ const RECIPES = {
         D((k + 0.5) / 12, 0.82, 0.032, k, 0.9);
     },
   },
+  pearl: {
+    // a pearl in a dark field; the glint is a mask knockout — reserved
+    // paper, never painted, like the demo's reserved lights
+    pigments: ["umb", "ultra", "phth", "cer", "rose"],
+    verbs: (wc) => {
+      const cx = 300, cy = 92, r = 7;
+      wc.maskPath(
+        "M" + (cx + r) + " " + cy +
+        " A" + r + " " + r + " 0 1 0 " + (cx - r) + " " + cy +
+        " A" + r + " " + r + " 0 1 0 " + (cx + r) + " " + cy + " Z",
+        { viewBox: [480, 270] },
+      );
+    },
+    paint(wc, D, L, ar) {
+      // the dark field: overlapping washes on a jittered grid, thinning
+      // to a halo around the pearl
+      for (let gy = 0; gy <= 6; gy++)
+        for (let gx = 0; gx <= 10; gx++) {
+          const x = gx / 10 + (Math.random() - 0.5) * 0.06;
+          const y = gy / 6 + (Math.random() - 0.5) * 0.1;
+          const d = Math.hypot((x - 0.625) / 1.8, y - 0.34);
+          const near = Math.max(0, 1 - d / 0.26);
+          const f = 1 - near * 0.92; // the field parts around the pearl
+          if (f < 0.12) continue;
+          D(x, y, 0.1, 0, 0.5 * f);
+          D(x, y, 0.085, 1, 0.42 * f);
+          if ((gx + gy) % 3 === 0) D(x, y, 0.07, 2, 0.22 * f);
+        }
+      // the pearl: a cool sphere, mostly reflected light
+      D(0.625, 0.35, 0.06, 3, 0.5);
+      D(0.628, 0.37, 0.05, 1, 0.45);
+      D(0.618, 0.3, 0.035, 4, 0.25);
+      D(0.628, 0.44, 0.04, 3, 0.3); // reflected light from below
+      D(0.645, 0.39, 0.03, 0, 0.4); // the shadowed turn
+      D(0.625, 0.35, 0.02, 1, 0.5); // a dense heart behind the glint
+    },
+  },
   "dot-wells": {
     pigments: ["ultra", "rose"],
     verbs: (wc) => {

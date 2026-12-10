@@ -1,0 +1,61 @@
+// The Pearl: the portrait sitting completes on file://, the reserved
+// lights really stay paper (the glint is never painted), and the sheet
+// is substantially painted everywhere else.
+import { test, expect } from "@playwright/test";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const demoPath = path.resolve(here, "../../../demos/pearl.html");
+
+test.describe.configure({ timeout: 240000 });
+
+test("the pearl sits, paints, and keeps its glint as paper", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/net::|Failed to load resource/.test(m.text()))
+      errors.push(m.text());
+  });
+
+  await page.goto("file://" + demoPath);
+  await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  expect(errors, "no boot errors").toEqual([]);
+
+  // the full sitting: all six passes check off
+  await page.waitForFunction(
+    () => document.querySelectorAll("#passes li.done").length === 6,
+    null,
+    { timeout: 180000 },
+  );
+
+  const report = await page.evaluate(() => {
+    const P = window.__PEARL;
+    const wc = P.wc;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    const pig = (nx, ny) => {
+      const c = wc.grid.sample(nx * W, ny * H);
+      return c.channels.reduce((a, b) => a + b, 0);
+    };
+    // hunt the reserved lights (the pearl's glint sits in the lower
+    // right quarter of the model) and measure paint there vs the field
+    let glint = null;
+    for (let ny = 0.55; ny < 0.72 && !glint; ny += 0.01)
+      for (let nx = 0.6; nx < 0.8; nx += 0.01)
+        if (P.lightAt(nx, ny) >= P.LIGHT) { glint = [nx, ny]; break; }
+    return {
+      glintFound: !!glint,
+      glintPig: glint ? pig(glint[0], glint[1]) : -1,
+      fieldPig: pig(0.07, 0.08),
+      jacketPig: pig(0.5, 0.95),
+      turbanPig: pig(0.5, 0.16),
+    };
+  });
+
+  expect(report.glintFound, "a reserved light exists near the pearl").toBe(true);
+  expect(report.glintPig, "the glint carries (almost) no pigment").toBeLessThan(0.05);
+  expect(report.fieldPig, "the dark field is painted").toBeGreaterThan(0.2);
+  expect(report.jacketPig, "the jacket is painted").toBeGreaterThan(0.1);
+  expect(report.turbanPig, "the turban is painted").toBeGreaterThan(0.1);
+  expect(errors, "no errors during the sitting").toEqual([]);
+});

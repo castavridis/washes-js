@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Washes — The Pearl (a portrait painted the old way)</title>
+<style>
+  :root {
+    --paper: #faf5ec;
+    --plate: #fffcf4;
+    --ink: #2b2620;
+    --dim: #8a7f6e;
+    --line: #e3d9c6;
+    --accent: #9c3b2e;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.55 Georgia, "Iowan Old Style", "Times New Roman", serif;
+  }
+  main { max-width: 62rem; margin: 0 auto; padding: 2.2rem 1.2rem 4rem; }
+  header h1 {
+    font-size: clamp(1.7rem, 4vw, 2.4rem);
+    font-style: italic;
+    font-weight: 400;
+    margin: 0 0 0.35rem;
+  }
+  header p { max-width: 47rem; color: var(--dim); margin: 0 0 0.4rem; }
+  header p strong { color: var(--ink); font-weight: 600; }
+  code {
+    font: 0.82em/1.4 ui-monospace, Menlo, Consolas, monospace;
+    background: #f1ead9;
+    padding: 0.05em 0.35em;
+    border-radius: 4px;
+  }
+  a { color: var(--accent); }
+
+  .studio {
+    margin-top: 1.6rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15.5rem;
+    gap: 1.4rem;
+    align-items: start;
+  }
+  .easel {
+    position: relative;
+    border: 1px solid var(--line);
+    background: var(--plate);
+    border-radius: 6px;
+    overflow: hidden;
+    aspect-ratio: 4 / 5;
+  }
+  .easel .sim { position: absolute; inset: 0; }
+  .easel .sim canvas { width: 100%; height: 100%; display: block; }
+  #bones {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 3;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .easel.show-bones #bones { opacity: 1; }
+
+  .rail { display: flex; flex-direction: column; gap: 0.9rem; }
+  .panel {
+    border: 1px solid var(--line);
+    background: var(--plate);
+    border-radius: 6px;
+    padding: 0.7rem 0.8rem;
+  }
+  .panel h2 {
+    font: 600 0.62rem/1 ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dim);
+    margin: 0 0 0.55rem;
+  }
+  #model { width: 100%; display: block; border-radius: 3px; }
+  #passes { list-style: none; margin: 0; padding: 0; }
+  #passes li {
+    font: 0.72rem/1.9 ui-monospace, Menlo, Consolas, monospace;
+    color: var(--dim);
+  }
+  #passes li.doing { color: var(--accent); }
+  #passes li.done { color: var(--ink); }
+  #passes li.done::after { content: " ✓"; color: var(--accent); }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+  .controls button, .controls label.btn {
+    font: 0.74rem/1 ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: 0.04em;
+    padding: 0.55em 0.9em;
+    background: var(--plate);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .controls .on { border-color: var(--accent); color: var(--accent); }
+  .controls button:active { transform: translateY(1px); }
+  .controls input[type="file"] { display: none; }
+  #status {
+    font: 0.7rem/1.5 ui-monospace, Menlo, Consolas, monospace;
+    color: var(--dim);
+    margin-top: 0.6rem;
+    min-height: 2.2em;
+  }
+
+  footer { margin-top: 2.4rem; color: var(--dim); font-size: 0.85rem; max-width: 50rem; }
+  footer ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+  footer li { margin: 0.15rem 0; }
+  @media (max-width: 46rem) {
+    .studio { grid-template-columns: 1fr; }
+    .rail { flex-direction: row; flex-wrap: wrap; }
+    .rail .panel { flex: 1 1 12rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>The Pearl</h1>
+    <p>
+      <strong>A portrait painted the old way.</strong> The engine paints a
+      girl with a pearl earring the way a watercolorist would: the
+      brightest lights — the pearl's glint, the catchlights, the collar —
+      are <em>reserved</em> with <code>maskImage()</code> before the first
+      wash and never receive paint; they stay paper to the end. Then the
+      picture is built as glazes (<code>layering('glaze')</code>): one
+      grand pale wash, then four darker passes, each confined by a mask to
+      the region that should be darker — tonal masses, not outlines.
+      Dried glazes stay put, so blue over gold keeps both.
+    </p>
+    <p>
+      Strokes follow the model's <em>edge tangent flow</em> and are
+      clipped where they'd cross a strong edge, coarse rounds first,
+      fine rounds last. Toggle <em>the bones</em> to see the flow field
+      and the plane boundaries the painter is obeying — or hand it a
+      photo of your own.
+    </p>
+  </header>
+
+  <div class="studio">
+    <div class="easel" id="easel">
+      <div class="sim" id="sheet"></div>
+      <canvas id="bones"></canvas>
+    </div>
+    <div class="rail">
+      <div class="panel">
+        <h2>the model</h2>
+        <canvas id="model" width="360" height="450"></canvas>
+      </div>
+      <div class="panel">
+        <h2>the sitting</h2>
+        <ol id="passes">
+          <li data-p="0">0 — reserve the lights</li>
+          <li data-p="1">I — the grand wash</li>
+          <li data-p="2">II — the halftone glaze</li>
+          <li data-p="3">III — the shadow glaze</li>
+          <li data-p="4">IV — the core darks</li>
+          <li data-p="5">V — the drawing pass</li>
+        </ol>
+        <div id="status">stretching the paper…</div>
+      </div>
+      <div class="panel">
+        <h2>the studio</h2>
+        <div class="controls">
+          <button id="again">paint it again</button>
+          <button id="bonesBtn">show the bones</button>
+          <label class="btn" for="photo">sit for it (photo)</label>
+          <input type="file" id="photo" accept="image/*" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    The painter in this page is stitched from the stroke-based-rendering
+    literature, with the wet simulation doing what those papers faked:
+    <ul>
+      <li>reserved lights + glaze passes over tonal masses — how
+        watercolorists actually work a portrait (DiPaola's tonal-mass
+        portraits; Rosin &amp; Lai's watercolour portrait stylization)</li>
+      <li>strokes along a smoothed edge tangent flow — Kang, Lee &amp;
+        Chui, <em>Coherent Line Drawing</em> (NPAR 2007)</li>
+      <li>stroke clipping at strong edges — Litwinowicz (SIGGRAPH
+        1997); coarse-to-fine brush sizes — Hertzmann (SIGGRAPH 1998)</li>
+      <li>the paint itself — Curtis et&nbsp;al., <em>Computer-Generated
+        Watercolor</em> (SIGGRAPH 1997): the glazing, granulation and
+        edge darkening here are simulated, not filtered</li>
+    </ul>
+    &larr; <a href="../index.html">back to the salon</a>
+  </footer>
+</main>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const status = (t) => { $("status").textContent = t; };
+
+  // ---- the model: a procedural girl with a pearl earring ----
+  // Drawn, not photographed, so the page is self-contained; the painter
+  // below only ever sees pixels, so a dropped photo takes the same path.
+  const model = $("model");
+  const mctx = model.getContext("2d", { willReadFrequently: true });
+  const MW = model.width, MH = model.height;
+
+  function drawModel() {
+    const c = mctx;
+    c.save();
+    c.clearRect(0, 0, MW, MH);
+    // the dark field
+    const bg = c.createLinearGradient(0, 0, MW * 0.3, MH);
+    bg.addColorStop(0, "#232014");
+    bg.addColorStop(1, "#0d0c09");
+    c.fillStyle = bg;
+    c.fillRect(0, 0, MW, MH);
+
+    // the jacket — a rough ochre-brown mass
+    c.fillStyle = "#3f341f";
+    c.beginPath();
+    c.moveTo(30, MH);
+    c.bezierCurveTo(60, 330, 150, 300, 210, 310);
+    c.bezierCurveTo(280, 318, 330, 360, 345, MH);
+    c.closePath();
+    c.fill();
+    const jsh = c.createLinearGradient(0, 300, 0, MH);
+    jsh.addColorStop(0, "rgba(90,74,40,0.55)");
+    jsh.addColorStop(1, "rgba(20,16,8,0.6)");
+    c.fillStyle = jsh;
+    c.fill();
+
+    // the collar — a wedge of off-white below the chin
+    c.fillStyle = "#ddd5c0";
+    c.beginPath();
+    c.moveTo(160, 318);
+    c.quadraticCurveTo(205, 300, 248, 322);
+    c.lineTo(262, 372);
+    c.quadraticCurveTo(205, 398, 158, 368);
+    c.closePath();
+    c.fill();
+    c.fillStyle = "rgba(120,108,84,0.5)";
+    c.beginPath();
+    c.moveTo(160, 318);
+    c.quadraticCurveTo(180, 332, 186, 370);
+    c.lineTo(158, 368);
+    c.closePath();
+    c.fill();
+
+    // the neck
+    const nk = c.createLinearGradient(170, 0, 250, 0);
+    nk.addColorStop(0, "#8a6038");
+    nk.addColorStop(0.5, "#c59a6a");
+    nk.addColorStop(1, "#7c5530");
+    c.fillStyle = nk;
+    c.beginPath();
+    c.moveTo(178, 262);
+    c.quadraticCurveTo(176, 318, 170, 330);
+    c.lineTo(246, 330);
+    c.quadraticCurveTo(238, 310, 238, 268);
+    c.closePath();
+    c.fill();
+
+    // the head — 3/4 view, lit from the upper left
+    c.save();
+    c.translate(206, 196);
+    c.rotate(-0.06);
+    const fg = c.createRadialGradient(-28, -26, 12, 0, 8, 110);
+    fg.addColorStop(0, "#f2d4a6");
+    fg.addColorStop(0.55, "#d9ac77");
+    fg.addColorStop(0.85, "#a87850");
+    fg.addColorStop(1, "#8a5e3c");
+    c.fillStyle = fg;
+    c.beginPath();
+    c.ellipse(0, 0, 76, 94, 0, 0, Math.PI * 2);
+    c.fill();
+    // the shadow side (viewer right)
+    const sh = c.createLinearGradient(20, 0, 80, 0);
+    sh.addColorStop(0, "rgba(122,78,44,0)");
+    sh.addColorStop(1, "rgba(94,56,30,0.65)");
+    c.fillStyle = sh;
+    c.beginPath();
+    c.ellipse(0, 0, 76, 94, 0, -Math.PI / 2, Math.PI / 2);
+    c.fill();
+    c.restore();
+
+    // the turban — ultramarine wrap and crown
+    const tb = c.createLinearGradient(120, 70, 280, 150);
+    tb.addColorStop(0, "#3b5aa8");
+    tb.addColorStop(0.55, "#27407f");
+    tb.addColorStop(1, "#16254e");
+    c.fillStyle = tb;
+    c.beginPath();
+    c.ellipse(198, 104, 88, 58, -0.12, 0, Math.PI * 2);
+    c.fill();
+    // the band across the forehead
+    c.beginPath();
+    c.moveTo(118, 136);
+    c.quadraticCurveTo(200, 96, 284, 142);
+    c.quadraticCurveTo(282, 164, 272, 170);
+    c.quadraticCurveTo(200, 124, 128, 166);
+    c.quadraticCurveTo(120, 152, 118, 136);
+    c.closePath();
+    c.fill();
+    // fold shadows in the wrap
+    c.strokeStyle = "rgba(10,18,42,0.55)";
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(140, 92);
+    c.quadraticCurveTo(200, 60, 262, 96);
+    c.stroke();
+    c.beginPath();
+    c.moveTo(130, 118);
+    c.quadraticCurveTo(198, 84, 272, 122);
+    c.stroke();
+    // a lit ridge on the crown
+    c.strokeStyle = "rgba(122,152,214,0.75)";
+    c.lineWidth = 6;
+    c.beginPath();
+    c.moveTo(150, 74);
+    c.quadraticCurveTo(202, 50, 254, 80);
+    c.stroke();
+
+    // the gold tail, falling behind the far shoulder
+    const gt = c.createLinearGradient(250, 120, 320, 300);
+    gt.addColorStop(0, "#c79c3c");
+    gt.addColorStop(0.6, "#a57c28");
+    gt.addColorStop(1, "#6e4f17");
+    c.fillStyle = gt;
+    c.beginPath();
+    c.moveTo(262, 118);
+    c.quadraticCurveTo(306, 170, 300, 236);
+    c.quadraticCurveTo(296, 292, 312, 318);
+    c.lineTo(282, 326);
+    c.quadraticCurveTo(262, 286, 268, 232);
+    c.quadraticCurveTo(272, 172, 246, 136);
+    c.closePath();
+    c.fill();
+    c.strokeStyle = "rgba(60,40,10,0.5)";
+    c.lineWidth = 3.5;
+    c.beginPath();
+    c.moveTo(270, 150);
+    c.quadraticCurveTo(292, 210, 286, 300);
+    c.stroke();
+
+    // eyes — looking at the viewer over the shoulder
+    const eye = (x, y, w) => {
+      c.fillStyle = "#d9cdb4";
+      c.beginPath();
+      c.ellipse(x, y, w, w * 0.52, 0.06, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "#39291c";
+      c.beginPath();
+      c.arc(x + 1.5, y + 0.5, w * 0.52, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "#120d08";
+      c.beginPath();
+      c.arc(x + 1.5, y + 0.5, w * 0.26, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "#f6f3ea";
+      c.beginPath();
+      c.arc(x - 1.2, y - 2.2, 1.7, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = "#4a331f";
+      c.lineWidth = 2.6;
+      c.beginPath();
+      c.ellipse(x, y - 1, w + 1, w * 0.58, 0.06, Math.PI * 1.05, Math.PI * 1.95);
+      c.stroke();
+    };
+    eye(180, 196, 11);
+    eye(232, 200, 10);
+    // brows
+    c.strokeStyle = "rgba(110,80,50,0.7)";
+    c.lineWidth = 3;
+    c.beginPath(); c.moveTo(166, 180); c.quadraticCurveTo(180, 173, 194, 179); c.stroke();
+    c.beginPath(); c.moveTo(220, 184); c.quadraticCurveTo(233, 178, 245, 184); c.stroke();
+
+    // the nose — shadow only, like the original
+    c.strokeStyle = "rgba(130,84,48,0.6)";
+    c.lineWidth = 3.4;
+    c.beginPath();
+    c.moveTo(201, 200);
+    c.quadraticCurveTo(197, 222, 200, 236);
+    c.stroke();
+    c.fillStyle = "rgba(104,62,34,0.72)";
+    c.beginPath();
+    c.ellipse(204, 240, 5.5, 3.4, 0.2, 0, Math.PI * 2);
+    c.fill();
+
+    // the mouth — parted, caught mid-breath
+    c.fillStyle = "#b25f4c";
+    c.beginPath();
+    c.ellipse(208, 262, 15, 6.2, 0.04, Math.PI, Math.PI * 2);
+    c.fill();
+    c.fillStyle = "#c97f66";
+    c.beginPath();
+    c.ellipse(208, 265, 13, 6.4, 0.04, 0, Math.PI);
+    c.fill();
+    c.strokeStyle = "#5e3326";
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.moveTo(194, 262);
+    c.quadraticCurveTo(208, 266, 223, 261);
+    c.stroke();
+    c.fillStyle = "rgba(246,238,224,0.9)";
+    c.fillRect(203, 262, 9, 2.2);
+
+    // the pearl — in the jaw's shadow, mostly reflected light
+    c.fillStyle = "#5d6673";
+    c.beginPath();
+    c.ellipse(258, 282, 9.5, 11.5, 0, 0, Math.PI * 2);
+    c.fill();
+    const pr = c.createRadialGradient(255, 277, 1, 258, 282, 12);
+    pr.addColorStop(0, "rgba(220,228,238,0.9)");
+    pr.addColorStop(0.5, "rgba(130,142,158,0.4)");
+    pr.addColorStop(1, "rgba(40,46,58,0.5)");
+    c.fillStyle = pr;
+    c.beginPath();
+    c.ellipse(258, 282, 9.5, 11.5, 0, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = "rgba(196,206,220,0.85)"; // reflected light from the collar
+    c.beginPath();
+    c.ellipse(258, 290, 6.5, 3.4, 0, 0, Math.PI);
+    c.fill();
+    c.fillStyle = "#fbfdff"; // the glint — this will be reserved paper
+    c.beginPath();
+    c.arc(254.5, 276.5, 3.1, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+  drawModel();
+
+  // ---- the analysis: luma, Sobel, edge tangent flow, value planes ----
+  const AW = 120, AH = 150;
+  let A = null; // {L, mag, tx, ty, rgb}
+  function analyze(srcCanvas) {
+    const oc = document.createElement("canvas");
+    oc.width = AW; oc.height = AH;
+    const o = oc.getContext("2d");
+    o.drawImage(srcCanvas, 0, 0, AW, AH);
+    const d = o.getImageData(0, 0, AW, AH).data;
+    const L = new Float32Array(AW * AH);
+    const rgb = new Uint8ClampedArray(AW * AH * 3);
+    for (let i = 0; i < AW * AH; i++) {
+      const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
+      L[i] = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      rgb[i * 3] = r; rgb[i * 3 + 1] = g; rgb[i * 3 + 2] = b;
+    }
+    // Sobel
+    const mag = new Float32Array(AW * AH);
+    const tx = new Float32Array(AW * AH);
+    const ty = new Float32Array(AW * AH);
+    const at = (x, y) =>
+      L[Math.min(AH - 1, Math.max(0, y)) * AW + Math.min(AW - 1, Math.max(0, x))];
+    for (let y = 0; y < AH; y++)
+      for (let x = 0; x < AW; x++) {
+        const gx =
+          at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) -
+          at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1);
+        const gy =
+          at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) -
+          at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1);
+        const i = y * AW + x;
+        mag[i] = Math.hypot(gx, gy);
+        // the tangent: the gradient rotated 90° — strokes run ALONG edges
+        tx[i] = -gy; ty[i] = gx;
+      }
+    // ETF-lite (Kang et al.): a few passes of magnitude-weighted
+    // neighborhood averaging aligns the tangents into a coherent flow
+    for (let pass = 0; pass < 2; pass++) {
+      const ntx = new Float32Array(tx), nty = new Float32Array(ty);
+      for (let y = 0; y < AH; y++)
+        for (let x = 0; x < AW; x++) {
+          const i = y * AW + x;
+          let sx = 0, sy = 0;
+          for (let dy = -2; dy <= 2; dy++)
+            for (let dx = -2; dx <= 2; dx++) {
+              const xx = x + dx, yy = y + dy;
+              if (xx < 0 || yy < 0 || xx >= AW || yy >= AH) continue;
+              const j = yy * AW + xx;
+              const w = mag[j];
+              // flip neighbours pointing the other way before averaging
+              const dot = tx[i] * tx[j] + ty[i] * ty[j];
+              const f = dot < 0 ? -1 : 1;
+              sx += tx[j] * w * f; sy += ty[j] * w * f;
+            }
+          const m = Math.hypot(sx, sy);
+          if (m > 1e-6) { ntx[i] = sx / m; nty[i] = sy / m; }
+        }
+      tx.set(ntx); ty.set(nty);
+    }
+    let mmax = 0;
+    for (let i = 0; i < mag.length; i++) if (mag[i] > mmax) mmax = mag[i];
+    for (let i = 0; i < mag.length; i++) mag[i] /= mmax || 1;
+    A = { L, mag, tx, ty, rgb };
+  }
+
+  // ---- the palette: Vermeer from the measured library ----
+  // Channel order is fixed; recipes are per-stroke weights.
+  const PIGS = [
+    "hansa-yellow", "brilliant-orange", "cadmium-red", "quinacridone-rose",
+    "burnt-umber", "indian-red", "french-ultramarine", "cerulean-blue",
+    "phthalo-green", "interference-lilac", "cadmium-yellow", "hookers-green",
+  ];
+  const IX = {};
+  PIGS.forEach((s, i) => { IX[s] = i; });
+  // rgb (0..255) → [channel, weight][] — hue-bucketed Vermeer recipes
+  function recipe(r, g, b) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const v = mx / 255, sat = mx ? (mx - mn) / mx : 0;
+    let h = 0;
+    if (mx !== mn) {
+      if (mx === r) h = ((g - b) / (mx - mn)) % 6;
+      else if (mx === g) h = (b - r) / (mx - mn) + 2;
+      else h = (r - g) / (mx - mn) + 4;
+      h = (h * 60 + 360) % 360;
+    }
+    if (v < 0.16) // the dark field
+      return [[IX["burnt-umber"], 0.5], [IX["french-ultramarine"], 0.38], [IX["phthalo-green"], 0.16]];
+    if (h >= 190 && h <= 262 && sat > 0.18) // the turban
+      return v > 0.5
+        ? [[IX["french-ultramarine"], 0.7], [IX["cerulean-blue"], 0.3]]
+        : [[IX["french-ultramarine"], 0.82], [IX["burnt-umber"], 0.2]];
+    if (h >= 36 && h < 62 && sat > 0.3) // the gold tail (umber-led in shade)
+      return v > 0.42
+        ? [[IX["cadmium-yellow"], 0.5], [IX["brilliant-orange"], 0.2], [IX["burnt-umber"], 0.3]]
+        : [[IX["burnt-umber"], 0.5], [IX["cadmium-yellow"], 0.22], [IX["french-ultramarine"], 0.14]];
+    if (h < 22 && sat > 0.42) // lips, the warm corner of the mouth
+      return [[IX["cadmium-red"], 0.45], [IX["quinacridone-rose"], 0.35], [IX["burnt-umber"], 0.12]];
+    if (sat < 0.14) // collar whites and the pearl's grays
+      return v > 0.6
+        ? [[IX["burnt-umber"], 0.14], [IX["french-ultramarine"], 0.1]]
+        : [[IX["french-ultramarine"], 0.36], [IX["burnt-umber"], 0.36]];
+    // skin — rose over yellow over a little earth
+    return v > 0.62
+      ? [[IX["quinacridone-rose"], 0.3], [IX["hansa-yellow"], 0.34], [IX["burnt-umber"], 0.12]]
+      : [[IX["quinacridone-rose"], 0.32], [IX["burnt-umber"], 0.24], [IX["brilliant-orange"], 0.16]];
+  }
+
+  // ---- the sheet ----
+  let wc;
+  try {
+    wc = await Washes.createAsync($("sheet"), {
+      pigments: PIGS,
+      pointer: false,
+      opaque: true,
+      loader: false,
+      scale: 2.2,
+      layering: "glaze",
+    });
+  } catch (err) {
+    status("the engine could not boot here: " + err.message);
+    throw err;
+  }
+  wc.paperColor("#fffcf4");
+  if (wc.layering && wc.layering() !== "glaze") wc.layering("glaze");
+  wc.edgeDarkening(true);
+  wc.maskTint(false);
+  wc.evaporation(10); // a workmanlike dry — each glaze sets before the next
+
+  const sheetEl = $("sheet");
+  const cssW = () => sheetEl.clientWidth || 432;
+  const cssH = () => sheetEl.clientHeight || 540;
+  const clearMask = () => {
+    if (typeof wc.removeMask === "function") wc.removeMask();
+    else if (typeof wc.unmaskRect === "function")
+      wc.unmaskRect(0, 0, cssW(), cssH());
+  };
+
+  // ---- masks from planes ----
+  // Paintable where L < thresh; the lights (L ≥ LIGHT) are frozen in
+  // every pass — the glint is never painted.
+  const LIGHT = 0.88;
+  function maskForPlane(thresh) {
+    const mcv = document.createElement("canvas");
+    mcv.width = AW; mcv.height = AH;
+    const g = mcv.getContext("2d");
+    const img = g.createImageData(AW, AH);
+    for (let i = 0; i < AW * AH; i++) {
+      const frozen = thresh == null
+        ? A.L[i] >= LIGHT
+        : !(A.L[i] < thresh) || A.L[i] >= LIGHT;
+      img.data[i * 4 + 3] = frozen ? 255 : 0;
+    }
+    g.putImageData(img, 0, 0);
+    clearMask();
+    wc.maskImage(mcv, { threshold: 0.5 });
+    wc.maskTint(false);
+  }
+
+  // ---- strokes: along the flow, clipped at edges (Litwinowicz) ----
+  const THRESHES = [1.01, 0.72, 0.42, 0.24];
+  const stroke = (ax, ay, nr, strengthMul, maxLen, planeThresh, raw) => {
+    const i0 = (ay | 0) * AW + (ax | 0);
+    const rec = recipe(A.rgb[i0 * 3], A.rgb[i0 * 3 + 1], A.rgb[i0 * 3 + 2]);
+    if (!raw) {
+      // glazes stack: divide each pass's deposit by how many passes
+      // will cover this cell, so five covers land on the value one would
+      let covers = 0;
+      for (const t of THRESHES) if (A.L[i0] < t) covers++;
+      strengthMul *= 1.45 / Math.max(1, covers);
+    }
+    let x = ax, y = ay;
+    let dx = A.tx[i0], dy = A.ty[i0];
+    {
+      // where the model is flat the flow is noise — lean the stroke
+      // into a quiet downstroke instead (the shading hand)
+      const conf = Math.min(1, Math.max(0, A.mag[i0] - 0.09) * 7);
+      dx = dx * conf + 0.22 * (1 - conf);
+      dy = dy * conf + 0.98 * (1 - conf);
+      const m0 = Math.hypot(dx, dy) || 1;
+      dx /= m0; dy /= m0;
+    }
+    const conf0 = Math.min(1, Math.max(0, A.mag[i0] - 0.09) * 7);
+    maxLen = Math.max(3, Math.round(maxLen * (0.45 + 0.55 * conf0)));
+    if (!raw && A.L[i0] < 0.16 && conf0 < 0.35) {
+      nr *= 2.3; // the field: broad and quiet
+      strengthMul = Math.max(strengthMul, 0.1); // and properly dark
+    }
+    const pts = [[x / AW, y / AH]];
+    for (let s = 0; s < maxLen; s++) {
+      // wobble — Rosin & Lai: the tremor of a hand, not a plotter
+      const wob = (Math.random() - 0.5) * (0.25 + 0.5 * conf0);
+      const nx2 = dx - dy * wob, ny2 = dy + dx * wob;
+      const m = Math.hypot(nx2, ny2) || 1;
+      x += (nx2 / m) * 1.6; y += (ny2 / m) * 1.6;
+      if (x < 1 || y < 1 || x >= AW - 1 || y >= AH - 1) break;
+      const j = (y | 0) * AW + (x | 0);
+      if (A.mag[j] > 0.32) break;           // clip at a strong edge
+      if (planeThresh != null && A.L[j] >= planeThresh) break; // stay in the mass
+      // follow the flow, keeping direction continuity
+      let jx = A.tx[j], jy = A.ty[j];
+      if (jx * dx + jy * dy < 0) { jx = -jx; jy = -jy; }
+      if (Math.hypot(jx, jy) > 1e-4) { dx = jx; dy = jy; }
+      pts.push([x / AW, y / AH]);
+    }
+    if (pts.length < 2) {
+      for (const [ch, w] of rec)
+        wc.paint(ax / AW, ay / AH, nr, ch, 0.5 * strengthMul * w);
+      return;
+    }
+    for (let p = 1; p < pts.length; p++)
+      for (const [ch, w] of rec)
+        wc.line(pts[p - 1][0], pts[p - 1][1], pts[p][0], pts[p][1], {
+          pigment: ch,
+          nradius: nr,
+          strength: strengthMul * w,
+        });
+  };
+
+  // ---- the sitting: six passes ----
+  const PASSES = [
+    // [label, plane-threshold, stroke nradius, strength, stride, maxLen]
+    ["I — the grand wash", 1.01, 0.035, 0.15, 4, 16],
+    ["II — the halftone glaze", 0.72, 0.024, 0.18, 3, 12],
+    ["III — the shadow glaze", 0.42, 0.018, 0.21, 3, 10],
+    ["IV — the core darks", 0.24, 0.013, 0.26, 2, 8],
+    ["V — the drawing pass", "edges", 0.009, 0.5, 2, 7],
+  ];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let sitting = 0; // generation token — "paint it again" cancels the old one
+
+  const setPass = (n, state) => {
+    const li = document.querySelector('#passes li[data-p="' + n + '"]');
+    if (li) li.className = state;
+  };
+
+  async function paintPortrait() {
+    const my = ++sitting;
+    document.querySelectorAll("#passes li").forEach((li) => (li.className = ""));
+    clearMask();
+    wc.clearPaint();
+    analyze(model);
+    drawBones();
+
+    // pass 0 — reserve the lights (they are never unfrozen)
+    setPass(0, "doing");
+    status("reserving the lights — the glint will stay paper");
+    maskForPlane(null);
+    await sleep(700);
+    if (my !== sitting) return;
+    setPass(0, "done");
+
+    for (let p = 0; p < PASSES.length; p++) {
+      if (my !== sitting) return;
+      const [label, thresh, nr, str, stride, maxLen] = PASSES[p];
+      setPass(p + 1, "doing");
+      status(label + " — masked to its tonal mass");
+      const edgePass = thresh === "edges";
+      maskForPlane(edgePass ? 0.75 : thresh);
+      // visit the pass's cells in a jittered grid, coarse to fine
+      const cells = [];
+      for (let y = 2; y < AH - 2; y += stride)
+        for (let x = 2; x < AW - 2; x += stride) {
+          const i = y * AW + x;
+          if (A.L[i] >= LIGHT) continue;
+          if (edgePass) {
+            // the drawing pass lives on the model's lines
+            if (A.mag[i] > 0.2 && A.L[i] < 0.62) cells.push([x, y]);
+          } else if (A.L[i] < thresh) cells.push([x, y]);
+        }
+      for (let i = cells.length - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0;
+        [cells[i], cells[j]] = [cells[j], cells[i]];
+      }
+      const batch = Math.max(6, (cells.length / 46) | 0);
+      for (let i = 0; i < cells.length; i++) {
+        if (my !== sitting) return;
+        const [x, y] = cells[i];
+        stroke(
+          x + (Math.random() - 0.5) * stride,
+          y + (Math.random() - 0.5) * stride,
+          nr, str, maxLen, edgePass ? 0.8 : thresh, edgePass,
+        );
+        if (i % batch === batch - 1) await sleep(60);
+      }
+      await sleep(1300); // let the glaze move a little
+      if (my !== sitting) return;
+      wc.dry();
+      setPass(p + 1, "done");
+    }
+    status("sat, painted, dried — the glint is still the paper");
+  }
+
+  // ---- the bones overlay: edges, flow, plane boundaries ----
+  const bones = $("bones");
+  function drawBones() {
+    bones.width = cssW() * 2; bones.height = cssH() * 2;
+    const g = bones.getContext("2d");
+    const sx = bones.width / AW, sy = bones.height / AH;
+    g.clearRect(0, 0, bones.width, bones.height);
+    g.fillStyle = "rgba(250,245,236,0.82)";
+    g.fillRect(0, 0, bones.width, bones.height);
+    // plane boundaries
+    g.strokeStyle = "rgba(156,59,46,0.5)";
+    g.lineWidth = 1.5;
+    for (const t of [0.62, 0.42, 0.24, 0.13])
+      for (let y = 1; y < AH - 1; y++)
+        for (let x = 1; x < AW - 1; x++) {
+          const i = y * AW + x;
+          if ((A.L[i] < t) !== (A.L[i + 1] < t))
+            g.strokeRect(x * sx, y * sy, 0.5, sy);
+        }
+    // the flow
+    g.strokeStyle = "rgba(43,38,32,0.55)";
+    g.lineWidth = 1;
+    for (let y = 2; y < AH; y += 5)
+      for (let x = 2; x < AW; x += 5) {
+        const i = y * AW + x;
+        if (A.mag[i] < 0.08) continue;
+        g.beginPath();
+        g.moveTo((x - A.tx[i] * 1.8) * sx, (y - A.ty[i] * 1.8) * sy);
+        g.lineTo((x + A.tx[i] * 1.8) * sx, (y + A.ty[i] * 1.8) * sy);
+        g.stroke();
+      }
+    // the reserved lights
+    g.fillStyle = "rgba(156,59,46,0.25)";
+    for (let y = 0; y < AH; y++)
+      for (let x = 0; x < AW; x++)
+        if (A.L[y * AW + x] >= LIGHT) g.fillRect(x * sx, y * sy, sx, sy);
+  }
+
+  // ---- studio controls ----
+  $("again").addEventListener("click", () => paintPortrait());
+  $("bonesBtn").addEventListener("click", (e) => {
+    const on = $("easel").classList.toggle("show-bones");
+    e.currentTarget.classList.toggle("on", on);
+  });
+  $("photo").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      // center-crop the photo to the model's 4:5
+      const want = MW / MH;
+      let sw = img.width, sh = img.height, sx0 = 0, sy0 = 0;
+      if (sw / sh > want) { sw = sh * want; sx0 = (img.width - sw) / 2; }
+      else { sh = sw / want; sy0 = (img.height - sh) / 2; }
+      mctx.clearRect(0, 0, MW, MH);
+      mctx.drawImage(img, sx0, sy0, sw, sh, 0, 0, MW, MH);
+      URL.revokeObjectURL(img.src);
+      paintPortrait();
+    };
+    img.src = URL.createObjectURL(f);
+  });
+
+  window.__PEARL = {
+    wc,
+    repaint: paintPortrait,
+    analysis: () => A,
+    lightAt: (nx, ny) => A.L[((ny * AH) | 0) * AW + ((nx * AW) | 0)],
+    LIGHT,
+  };
+  paintPortrait();
+})();
+</script>
+</body>
+</html>
