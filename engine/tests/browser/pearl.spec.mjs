@@ -21,6 +21,9 @@ test("the pearl sits, paints, and keeps its glint as paper", async ({ page }) =>
   await page.goto("file://" + demoPath);
   await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
   expect(errors, "no boot errors").toEqual([]);
+  // the shelf model is random — pin the hand-drawn study so the
+  // sampled positions below mean what they say
+  await page.evaluate(() => window.__PEARL.model("study"));
 
   // the full watercolour sitting: every pass checks off
   await page.waitForFunction(
@@ -43,12 +46,14 @@ test("the pearl sits, paints, and keeps its glint as paper", async ({ page }) =>
       const c = wc.grid.sample(nx * W, ny * H);
       return c.channels.reduce((a, b) => a + b, 0);
     };
-    // hunt the reserved lights (the pearl's glint sits in the lower
-    // right quarter of the model) and measure paint there vs the field
+    // hunt the ACTUAL reserve map (the pearl's glint sits in the
+    // lower right quarter) and measure paint there vs the field
     let glint = null;
-    for (let ny = 0.55; ny < 0.72 && !glint; ny += 0.01)
-      for (let nx = 0.6; nx < 0.8; nx += 0.01)
-        if (P.lightAt(nx, ny) >= P.LIGHT) { glint = [nx, ny]; break; }
+    const A = P.analysis();
+    const AW = 120, AH = 150;
+    for (let gy = (0.55 * AH) | 0; gy < 0.72 * AH && !glint; gy++)
+      for (let gx = (0.6 * AW) | 0; gx < 0.8 * AW; gx++)
+        if (A.light[gy * AW + gx]) { glint = [(gx + 0.5) / AW, (gy + 0.5) / AH]; break; }
     return {
       glintFound: !!glint,
       glintPig: glint ? pig(glint[0], glint[1]) : -1,
@@ -135,5 +140,44 @@ test("the trichrome sitting prints from exactly three pigments", async ({ page }
   });
   expect(report.inTri, "the three plates carry the image").toBeGreaterThan(3);
   expect(report.outTri, "no other pigment ever touches the sheet").toBeLessThan(0.01);
+  expect(errors, "no errors during the printing").toEqual([]);
+});
+
+test("the process print lives on exactly four pigment channels", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("file://" + demoPath);
+  await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.evaluate(() => window.__PEARL.model("study", false));
+  await page.click("#tpro");
+  await page.waitForFunction(
+    () => {
+      const lis = document.querySelectorAll("#passes li");
+      return (
+        lis.length === 5 &&
+        document.querySelectorAll("#passes li.done").length === 5
+      );
+    },
+    null,
+    { timeout: 200000 },
+  );
+  const report = await page.evaluate(() => {
+    const wc = window.__PEARL.wc;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    const plates = [0, 1, 2, 3].map(
+      (k) => +document.getElementById("tri" + k).value,
+    );
+    let inP = 0, outP = 0;
+    for (let i = 0; i < 160; i++) {
+      const c = wc.grid.sample(Math.random() * W, Math.random() * H);
+      c.channels.forEach((v, k) => {
+        if (plates.includes(k)) inP += v;
+        else outP += v;
+      });
+    }
+    return { inP, outP };
+  });
+  expect(report.inP, "the four plates carry the print").toBeGreaterThan(3);
+  expect(report.outP, "no fifth pigment ever prints").toBeLessThan(0.01);
   expect(errors, "no errors during the printing").toEqual([]);
 });
