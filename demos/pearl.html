@@ -166,7 +166,10 @@
       plans its passages for whatever it is handed: colour clusters
       found by k-means, light to dark, with every two-pigment recipe
       solved from the image against the pigment library. Or switch to
-      the hand-drawn study, or hand it a photo of your own.
+      the hand-drawn study, or hand it a photo of your own. <em>The
+      vermeer card</em> swaps the solved passages for this page's
+      original hand-tuned reading — collar, skin, lips, gold, turban,
+      field — recipes written by hand for the girl herself.
     </p>
   </header>
 
@@ -197,6 +200,10 @@
           <button id="toil">oil</button>
           <button id="ttri">trichrome</button>
           <button id="tpro">process</button>
+        </div>
+        <div class="controls" style="margin-bottom:0.45rem">
+          <button id="psolved" class="on" title="passages by k-means, recipes solved from the model">solved recipes</button>
+          <button id="pcard" title="the original hand-tuned six-passage Vermeer reading">the vermeer card</button>
         </div>
         <div class="controls" id="triRow" style="margin-bottom:0.45rem">
           <select id="tri0" title="the first plate"></select>
@@ -670,6 +677,47 @@
       else if (n > 2) names[k] += " \u00d7" + n;
     }
     A = { L, mag, tx, ty, rgb, fam, famMid, light, K, meanL, broad, names, recs, dead, glaze };
+    if (palette === "vermeer") vermeerCard();
+  }
+
+  // swap the solved passages for the original hand-tuned reading —
+  // the sittings downstream only ever see A, so the card plugs in
+  function vermeerCard() {
+    const { L, rgb } = A;
+    const K = FAMS6.length;
+    const N = AW * AH;
+    const fam = new Uint8Array(N);
+    for (let i = 0; i < N; i++)
+      fam[i] = familyOf(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+    for (let pass = 0; pass < 2; pass++) {
+      const f2 = new Uint8Array(fam);
+      for (let y = 1; y < AH - 1; y++) for (let x = 1; x < AW - 1; x++) {
+        const cnt = new Array(K).fill(0);
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
+          cnt[fam[(y + dy) * AW + x + dx]]++;
+        let best = fam[y * AW + x];
+        for (let k = 0; k < K; k++) if (cnt[k] > cnt[best]) best = k;
+        f2[y * AW + x] = best;
+      }
+      fam.set(f2);
+    }
+    const famMid = [], meanL = [];
+    for (let k = 0; k < K; k++) {
+      const lums = [];
+      for (let i = 0; i < N; i++) if (fam[i] === k) lums.push(L[i]);
+      lums.sort();
+      famMid.push(lums.length ? lums[(lums.length / 2) | 0] : 0.5);
+      meanL.push(lums.length ? lums.reduce((a, b) => a + b, 0) / lums.length : 0.5);
+    }
+    A.fam = fam;
+    A.famMid = famMid;
+    A.meanL = meanL;
+    A.K = K;
+    A.names = FAMS6.map((n) => "the " + n);
+    A.broad = FAMS6.map((n) => n === "field");
+    A.recs = WC_REC6;
+    A.dead = OIL_DEAD6;
+    A.glaze = OIL_GLAZE6;
   }
 
   // ---- the palette: Vermeer from the measured library ----
@@ -756,6 +804,62 @@
       h < 320 ? "violets" : "roses";
     return "the " + depth + word;
   }
+
+  // ---- THE VERMEER CARD: the page's original, hand-tuned reading.
+  // Six named passages — collar, skin, lips, gold, turban, field —
+  // cut by hue rules written for the girl herself, with every recipe
+  // mixed by hand rather than solved. Toggle it in the studio.
+  const FAMS6 = ["collar", "skin", "lips", "gold", "turban", "field"];
+  const F6 = {};
+  FAMS6.forEach((n, i) => { F6[n] = i; });
+  function familyOf(r, g, b) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const v = mx / 255, sat = mx ? (mx - mn) / mx : 0;
+    let h = 0;
+    if (mx !== mn) {
+      if (mx === r) h = ((g - b) / (mx - mn)) % 6;
+      else if (mx === g) h = (b - r) / (mx - mn) + 2;
+      else h = (r - g) / (mx - mn) + 4;
+      h = (h * 60 + 360) % 360;
+    }
+    if (v < 0.16) return F6.field;
+    if (v < 0.32 && h >= 20 && h < 70) return F6.field; // dark warm browns
+    if (h >= 190 && h <= 262 && sat > 0.18) return F6.turban;
+    if (h >= 36 && h < 62 && sat > 0.3) return F6.gold;
+    if (h < 22 && sat > 0.42) return F6.lips;
+    if (sat < 0.14) return v > 0.55 ? F6.collar : F6.field;
+    return F6.skin;
+  }
+  const WC_REC6 = [
+    [[[IX["burnt-umber"], 0.5], [IX["french-ultramarine"], 0.4]],          // collar light (whisper via strength)
+     [[IX["french-ultramarine"], 0.55], [IX["burnt-umber"], 0.45]]],       // collar shade
+    [[[IX["quinacridone-rose"], 0.45], [IX["hansa-yellow"], 0.55]],        // skin light
+     [[IX["quinacridone-rose"], 0.5], [IX["burnt-umber"], 0.5]]],          // skin shade
+    [[[IX["cadmium-red"], 0.6], [IX["quinacridone-rose"], 0.4]],           // lips
+     [[IX["cadmium-red"], 0.55], [IX["burnt-umber"], 0.45]]],
+    [[[IX["cadmium-yellow"], 0.62], [IX["burnt-umber"], 0.38]],            // gold
+     [[IX["burnt-umber"], 0.62], [IX["cadmium-yellow"], 0.38]]],
+    [[[IX["french-ultramarine"], 0.72], [IX["cerulean-blue"], 0.28]],      // turban
+     [[IX["french-ultramarine"], 0.78], [IX["burnt-umber"], 0.22]]],
+    [[[IX["burnt-umber"], 0.55], [IX["french-ultramarine"], 0.45]],        // field
+     [[IX["french-ultramarine"], 0.5], [IX["burnt-umber"], 0.5]]],
+  ];
+  const OIL_DEAD6 = [
+    [[IX["burnt-umber"], 0.5], [IX["french-ultramarine"], 0.5]],
+    [[IX["burnt-umber"], 0.4], [IX["quinacridone-rose"], 0.35], [IX["cadmium-yellow"], 0.25]],
+    [[IX["cadmium-red"], 0.55], [IX["burnt-umber"], 0.45]],
+    [[IX["burnt-umber"], 0.6], [IX["cadmium-yellow"], 0.4]],
+    [[IX["french-ultramarine"], 0.6], [IX["burnt-umber"], 0.4]],
+    [[IX["burnt-umber"], 0.55], [IX["french-ultramarine"], 0.45]],
+  ];
+  const OIL_GLAZE6 = [
+    [[IX["cerulean-blue"], 0.5], [IX["burnt-umber"], 0.5]],
+    [[IX["quinacridone-rose"], 0.6], [IX["cadmium-yellow"], 0.4]],
+    [[IX["cadmium-red"], 0.65], [IX["quinacridone-rose"], 0.35]],
+    [[IX["cadmium-yellow"], 0.6], [IX["brilliant-orange"], 0.4]],
+    [[IX["french-ultramarine"], 0.75], [IX["cerulean-blue"], 0.25]],
+    [[IX["french-ultramarine"], 0.55], [IX["burnt-umber"], 0.45]],
+  ];
 
   // universal oil furniture — every atelier mixes these the same way
   const UMBER = [[IX["burnt-umber"], 0.82], [IX["french-ultramarine"], 0.18]];
@@ -888,6 +992,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let sitting = 0; // generation token — a new sitting cancels the old
   let technique = "watercolour";
+  let palette = "solved"; // or "vermeer" — the original hand-tuned card
 
   async function runStage(my, o) {
     // o: {include, rec, nr, str (num|fn of L), stride, maxLen, stop,
@@ -1381,6 +1486,14 @@
   $("toil").addEventListener("click", () => pickTech("oil"));
   $("ttri").addEventListener("click", () => pickTech("trichrome"));
   $("tpro").addEventListener("click", () => pickTech("process"));
+  const pickPalette = (pm) => {
+    palette = pm;
+    $("psolved").classList.toggle("on", pm === "solved");
+    $("pcard").classList.toggle("on", pm === "vermeer");
+    paintPortrait();
+  };
+  $("psolved").addEventListener("click", () => pickPalette("solved"));
+  $("pcard").addEventListener("click", () => pickPalette("vermeer"));
   // the three plates — swap a pigment and the same separations print
   // in a different key
   [0, 1, 2].forEach((k) => {
@@ -1442,6 +1555,7 @@
     lightAt: (nx, ny) => A.L[((ny * AH) | 0) * AW + ((nx * AW) | 0)],
     LIGHT,
     model: (m, repaint) => setModel(m, repaint !== false),
+    palette: (pm) => { if (pm) palette = pm; return palette; },
     refs: REFS.map((r) => r.name),
     ref: (i, repaint) => {
       refIdx = i;

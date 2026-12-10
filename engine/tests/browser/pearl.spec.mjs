@@ -181,3 +181,37 @@ test("the process print lives on exactly four pigment channels", async ({ page }
   expect(report.outP, "no fifth pigment ever prints").toBeLessThan(0.01);
   expect(errors, "no errors during the printing").toEqual([]);
 });
+
+test("the vermeer card sits with the original hand-tuned passages", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("file://" + demoPath);
+  await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.evaluate(() => window.__PEARL.model("study", false));
+  await page.click("#pcard");
+  await page.waitForFunction(
+    () => {
+      const lis = document.querySelectorAll("#passes li");
+      return (
+        lis.length === 8 &&
+        document.querySelectorAll("#passes li.done").length === 8
+      );
+    },
+    null,
+    { timeout: 200000 },
+  );
+  const report = await page.evaluate(() => {
+    const wc = window.__PEARL.wc;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    const labels = [...document.querySelectorAll("#passes li")].map((l) => l.textContent);
+    const c = wc.grid.sample(0.5 * W, 0.16 * H).channels;
+    const ultramarine = 6; // the card's turban recipe leads with it
+    const maxCh = c.indexOf(Math.max(...c));
+    return { labels: labels.join("|"), turbanUltra: c[ultramarine], maxCh };
+  });
+  expect(report.labels, "the six named passages sit").toContain("the turban");
+  expect(report.labels).toContain("the collar");
+  expect(report.turbanUltra, "the turban carries ultramarine").toBeGreaterThan(0.05);
+  expect(report.maxCh, "ultramarine leads the turban").toBe(6);
+  expect(errors, "no errors during the card sitting").toEqual([]);
+});
