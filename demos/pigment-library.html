@@ -57,7 +57,7 @@
 <div id="app">
   <aside id="side">
     <h1>Pigment library — <code class="api">pigmentLibrary()</code></h1>
-    <p class="sub">All 12 measured watercolor formulae of Curtis&nbsp;et&nbsp;al. (1997), Figure&nbsp;5 — real Kubelka-Munk absorption/scattering per channel plus density&nbsp;ρ, staining&nbsp;ω and granulation&nbsp;γ. v2.6: the palette's <em>length</em> sets the simultaneous channel count — add slots, or load all 12 at once (the engine simulates every channel; GPU paths decline ≠3 and the CPU carries it). Every control is labelled with the call it makes.</p>
+    <p class="sub">All 12 measured watercolor formulae of Curtis&nbsp;et&nbsp;al. (1997), Figure&nbsp;5, plus two derived from the LBNL Pigment Database (Levinson&nbsp;et&nbsp;al. 2005) — real Kubelka-Munk absorption/scattering per channel plus density&nbsp;ρ, staining&nbsp;ω and granulation&nbsp;γ. The LBNL pair brings the library its first true black and body-color white. v2.6: the palette's <em>length</em> sets the simultaneous channel count — add slots, or load all 14 at once (the engine simulates every channel; GPU paths decline ≠3 and the CPU carries it). Every control is labelled with the call it makes.</p>
 
     <div class="grp">
       <div class="lab">Palette slots — <code class="api">palette([…])</code> · <code class="api">channels()</code>: <span id="chCount">3</span></div>
@@ -68,7 +68,8 @@
       </div>
       <div class="row" style="margin-top:8px;">
         <button class="pill" id="load">palette([…])</button>
-        <button class="pill" id="loadAll">load all 12</button>
+        <button class="pill" id="loadAll">load all 14</button>
+        <button class="pill" id="loadLbnl">the LBNL pair</button>
         <button class="pill" id="restore">palette(null)</button>
       </div>
       <div class="mini">Slots take library <em>slugs</em> — strings resolve straight in <code class="api">palette()</code>, and the list's length IS the channel count. The armed slot (outlined) receives the next swatch click. Shrinking drops the removed channels' paint (the engine warns in the console). <code class="api">palette(null)</code> restores the stock trio.</div>
@@ -214,6 +215,10 @@
   });
   $('loadAll').addEventListener('click', () => {
     loadSlots(lib.map((p) => p.slug));
+  });
+  $('loadLbnl').addEventListener('click', () => {
+    // rows m–n: the LBNL-derived records follow the Curtis dozen
+    loadSlots(lib.slice(12).map((p) => p.slug));
   });
   $('restore').addEventListener('click', () => {
     wc.palette(null);
