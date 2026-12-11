@@ -2591,7 +2591,7 @@ function initGpuSim(gl, GW, GH, CH) {
     // Rows a–l: all 12 pigments of Curtis et al. (1997) Figure 5,
     // transcribed verbatim: K/S per RGB channel, ρ (density), ω (staining
     // power), γ (granulation). Row letters (a–l) are the figure's swatch
-    // labels. Rows m–q (v2.7): five pigments derived from the LBNL
+    // labels. Rows m–n (v2.7): two pigments derived from the LBNL
     // Pigment Database — see the LBNL extension block below.
     // These are *measured* Kubelka-Munk watercolor formulae — the same
     // physical lineage as Mixbox (Sochorová & Jamriška 2021), whose own
@@ -2723,38 +2723,30 @@ function initGpuSim(gl, GW, GH, CH) {
         granulation: 0.08,
       },
       // ── v2.7 — LBNL extension ────────────────────────────────────────
-      // Five pigments derived from the LBNL Pigment Database (Levinson,
+      // Two pigments derived from the LBNL Pigment Database (Levinson,
       // Berdahl & Akbari, "Solar spectral optical properties of pigments",
       // Solar Energy Materials & Solar Cells 89(4), 2005; database at
-      // coolcolors.lbl.gov). Method: the database's per-pigment spectral
-      // charts publish measured Kubelka-Munk absorption K(λ) and back-
-      // scattering S(λ) in mm⁻¹; we extracted the curves from the chart
-      // PDFs' vector paths, band-averaged them per RGB channel (geometric
-      // mean over R 595–680 nm, G 515–580, B 435–490), and multiplied by
-      // the measured masstone film thickness to land in the same
-      // dimensionless per-layer units as the Curtis records above (the
-      // cross-check: LBNL's cobalt chromite R/B channels come out
-      // K=[1.76,·,0.28] vs Curtis's cerulean [1.52,·,0.25] — independent
-      // measurements, same scale). K and S are therefore *measured*;
-      // ρ/ω/γ are NOT in the LBNL data and are assigned here from each
-      // pigment's documented watercolor behavior. The blacks' S sits
-      // below the charts' 10⁻¹ mm⁻¹ axis floor across most of the
-      // visible — the 0.002 floor keeps the "S > 0" invariant without
-      // inventing scattering the measurement didn't see.
-      { // m — LBNL B01, amorphous carbon black (PBk 7), 0.5% PVC, 19 μm.
-        // The most absorbing pigment LBNL measured; K rises toward blue,
-        // so thin washes tint a slightly warm gray (a lamp-black trait).
-        slug: "carbon-black",
-        name: "Carbon Black",
-        K: [2.99, 3.50, 4.16],
-        S: [0.002, 0.002, 0.006],
-        density: 0.05,
-        staining: 1.3,
-        granulation: 0.45,
-      },
-      { // n — LBNL B02, charred-bone carbon (PBk 9), 18.4% PVC, 16 μm.
+      // coolcolors.lbl.gov): the library's first true black and its
+      // first body-color white. Method: the database's per-pigment
+      // spectral charts publish measured Kubelka-Munk absorption K(λ)
+      // and backscattering S(λ) in mm⁻¹; we extracted the curves from
+      // the chart PDFs' vector paths, band-averaged them per RGB channel
+      // (geometric mean over R 595–680 nm, G 515–580, B 435–490), and
+      // multiplied by the measured masstone film thickness to land in
+      // the same dimensionless per-layer units as the Curtis records
+      // above (cross-check: digitized the same way, LBNL's cobalt
+      // chromite blue lands at K=[1.76,·,0.28] vs Curtis's cerulean
+      // [1.52,·,0.25] — independent measurements, same scale). K and S
+      // are therefore *measured*; ρ/ω/γ are NOT in the LBNL data and
+      // are assigned from each pigment's documented watercolor
+      // behavior. Ivory black's S sits below the charts' 10⁻¹ mm⁻¹
+      // axis floor across most of the visible — the 0.002 floor keeps
+      // the "S > 0" invariant without inventing scattering the
+      // measurement didn't see.
+      { // m — LBNL B02, charred-bone carbon (PBk 9), 18.4% PVC, 16 μm.
         // Bone black ≈ 10% carbon + 84% calcium phosphate: weaker K than
-        // B01 (a softer, warmer black), granulating in watercolor.
+        // carbon black proper (a softer, warmer black), granulating in
+        // watercolor.
         slug: "ivory-black",
         name: "Ivory Black",
         K: [2.20, 2.51, 2.89],
@@ -2763,7 +2755,7 @@ function initGpuSim(gl, GW, GH, CH) {
         staining: 1.5,
         granulation: 0.55,
       },
-      { // o — LBNL W03, rutile titanium dioxide (PW 6), 22.8% PVC, 24 μm.
+      { // n — LBNL W03, rutile titanium dioxide (PW 6), 22.8% PVC, 24 μm.
         // The library's first true body-color white: K ≈ 0 across the
         // visible with enormous blue-heavy scattering (S_B ≈ 21 per
         // film — an order of magnitude past every Curtis pigment, and
@@ -2777,36 +2769,6 @@ function initGpuSim(gl, GW, GH, CH) {
         density: 0.12,
         staining: 1.0,
         granulation: 0.30,
-      },
-      { // p — LBNL U06, cobalt chromite blue (PB 36), 13.3% PVC, 23 μm.
-        // LBNL also files this as "Cerulean Blue" — PB 36 is what many
-        // artist cerulean tubes actually contain. A bluer, less green
-        // sample than Curtis's cerulean (K_G 1.80 vs 0.32; R and B
-        // channels nearly coincide), with the higher scattering of the
-        // real thing's famous chalky opacity. Granulating non-stainer.
-        slug: "cerulean-blue-chromium",
-        name: "Cerulean Blue Chromium",
-        K: [1.76, 1.80, 0.28],
-        S: [0.39, 0.46, 0.92],
-        density: 0.05,
-        staining: 1.0,
-        granulation: 0.65,
-      },
-      { // q — LBNL P06, mica coated w/ TiO₂ interference orange, 9.4%
-        // PVC, 17 μm. Interference Lilac's orange sibling, and the same
-        // effective-KM trick: the color lives in S (strongest in red),
-        // K is negligible, so it reads as an orange shimmer over dark
-        // grounds and nearly vanishes over white. (True angle-dependent
-        // interference is outside the two-flux model — see the LBNL
-        // database, which withholds pigment datasheets for its P series
-        // for exactly that reason; these are its paint-film fit.)
-        slug: "interference-orange",
-        name: "Interference Orange",
-        K: [0.016, 0.024, 0.040],
-        S: [1.58, 0.84, 0.70],
-        density: 0.06,
-        staining: 1.0,
-        granulation: 0.08,
       },
     ];
 

@@ -60,15 +60,12 @@ const ok = (msg) => { passed++; console.log('  ok — ' + msg); };
     ['interference-lilac', 'Interference Lilac', [0.08, 0.11, 0.07], [1.25, 0.42, 1.43],   0.06, 1.0, 0.08],
   ];
 
-  // v2.7 — five LBNL-derived records follow the Curtis dozen (K/S
+  // v2.7 — two LBNL-derived records follow the Curtis dozen (K/S
   // band-averaged from the LBNL Pigment Database's measured spectra,
   // × masstone film thickness; ρ/ω/γ assigned, not measured).
   const LBNL = [
-    ['carbon-black',           'Carbon Black',           [2.99, 3.50, 4.16],    [0.002, 0.002, 0.006], 0.05, 1.3, 0.45],
-    ['ivory-black',            'Ivory Black',            [2.20, 2.51, 2.89],    [0.002, 0.002, 0.003], 0.07, 1.5, 0.55],
-    ['titanium-white',         'Titanium White',         [0.010, 0.009, 0.008], [11.5, 15.2, 20.8],    0.12, 1.0, 0.30],
-    ['cerulean-blue-chromium', 'Cerulean Blue Chromium', [1.76, 1.80, 0.28],    [0.39, 0.46, 0.92],    0.05, 1.0, 0.65],
-    ['interference-orange',    'Interference Orange',    [0.016, 0.024, 0.040], [1.58, 0.84, 0.70],    0.06, 1.0, 0.08],
+    ['ivory-black',    'Ivory Black',    [2.20, 2.51, 2.89],    [0.002, 0.002, 0.003], 0.07, 1.5, 0.55],
+    ['titanium-white', 'Titanium White', [0.010, 0.009, 0.008], [11.5, 15.2, 20.8],    0.12, 1.0, 0.30],
   ];
   const ALL = FIGURE5.concat(LBNL);
 
@@ -94,7 +91,7 @@ const ok = (msg) => { passed++; console.log('  ok — ' + msg); };
     assert.ok(p.granulation >= 0 && p.granulation <= 1, `${slug} γ in [0,1]`);
     assert.ok(p.density > 0 && p.staining >= 1, `${slug} ρ > 0, ω ≥ 1`);
   }
-  ok('all 12 Figure 5 records verbatim + 5 LBNL records, slugs unique and well-formed');
+  ok('all 12 Figure 5 records verbatim + 2 LBNL records, slugs unique and well-formed');
 
   // The three stock pigments must agree with the library on K/S (the
   // stock set IS Figure 5 for these — only cerulean's ω/γ deviates).

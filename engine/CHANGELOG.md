@@ -4,36 +4,29 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [Unreleased]
 
-**The LBNL five — the library's first blacks, white, and second
-interference pigment.** `pigmentLibrary()` grows from 12 records to 17:
-five pigments derived from the LBNL Pigment Database (Levinson, Berdahl
-& Akbari, *Solar Energy Materials & Solar Cells* 89(4), 2005;
-coolcolors.lbl.gov). K and S are the database's measured Kubelka-Munk
-spectra, band-averaged per RGB channel and scaled by each masstone's
-film thickness so they land in the same per-layer units as the Curtis
-records (cross-check: LBNL's cobalt chromite R/B channels come out
-within ~15% of Curtis's cerulean). ρ/ω/γ are not in the LBNL data and
-are assigned from documented watercolor behavior.
+**The LBNL pair — the library's first true black and body-color
+white.** `pigmentLibrary()` grows from 12 records to 14: two pigments
+derived from the LBNL Pigment Database (Levinson, Berdahl & Akbari,
+*Solar Energy Materials & Solar Cells* 89(4), 2005; coolcolors.lbl.gov).
+K and S are the database's measured Kubelka-Munk spectra, band-averaged
+per RGB channel and scaled by each masstone's film thickness so they
+land in the same per-layer units as the Curtis records (cross-check:
+digitized the same way, LBNL's cobalt chromite blue lands within ~15%
+of Curtis's cerulean on the shared channels). ρ/ω/γ are not in the
+LBNL data and are assigned from documented watercolor behavior.
 
 ### Added
-- **`carbon-black`** (PBk 7, LBNL B01) — the most absorbing pigment LBNL
-  measured; near-zero scattering, K rising toward blue (warm-gray tints).
-- **`ivory-black`** (PBk 9 bone black, LBNL B02) — the softer, warmer,
-  granulating black.
+- **`ivory-black`** (PBk 9 bone black, LBNL B02) — a soft, warm,
+  granulating black; near-zero scattering, K rising toward blue, so
+  thin washes tint warm gray.
 - **`titanium-white`** (PW 6 rutile, LBNL W03) — the library's first true
   body-color white: K ≈ 0, S an order of magnitude past every Curtis
   pigment (blue-heavy, Mie-real). On dark paper it is the light source.
-- **`cerulean-blue-chromium`** (PB 36 cobalt chromite, LBNL U06) — the
-  bluer, chalkier sibling of Curtis's greenish `cerulean-blue`; what many
-  artist cerulean tubes actually contain.
-- **`interference-orange`** (mica + TiO₂, LBNL P06) — Interference
-  Lilac's orange sibling: color carried by S (strongest in red), K
-  negligible; shimmers over dark grounds, fades over white.
 
 The Curtis dozen (rows a–l) is untouched — slugs, order, values — so
 existing palettes, goldens and saved states are unaffected. The
-pigment-library lab (`demos/pigment-library.html`) shows the full 17 and
-gains a "the LBNL five" preset.
+pigment-library lab (`demos/pigment-library.html`) shows the full 14 and
+gains a "the LBNL pair" preset.
 
 **`stirLine()` — velocity along a segment.** Velocity injection was
 per-region only (`stir()` one dab at a time); a stroke or a marbling comb
