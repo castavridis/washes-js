@@ -144,7 +144,8 @@
       muddy it. Two pigments per passage, never more; mud is three
       pigments meeting wet. In <em>oil</em>, nothing is reserved and
       nothing blooms (<code>edgeDarkening(false)</code>): a toned ground,
-      the umber block-in, dead colour, then transparent colour glazes
+      the umber block-in, dead colour cut with titanium white, then
+      transparent colour glazes
       passage by passage — <code>layering('glaze')</code> playing linseed
       instead of gum arabic. And in <em>trichrome</em>, the whole image
       is printed from just three pigments of your choosing — three
@@ -768,6 +769,9 @@
     "brilliant-orange", "cadmium-red", "burnt-umber", "indian-red",
     "cerulean-blue", "phthalo-green", "interference-lilac",
     "cadmium-yellow", "hookers-green",
+    // the LBNL pair (v2.6): a true black and the library's first
+    // body-colour white — appended so no existing channel moves
+    "ivory-black", "titanium-white",
   ];
   const IX = {};
   PIGS.forEach((s, i) => { IX[s] = i; });
@@ -787,6 +791,8 @@
     "interference-lilac": [201, 168, 216],
     "cadmium-yellow": [242, 178, 0],
     "hookers-green": [47, 94, 58],
+    "ivory-black": [40, 36, 30],
+    "titanium-white": [251, 251, 251],
   };
   const lumaOf = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
   // weighted geometric mean — a decent stand-in for how paint mixes
@@ -824,7 +830,7 @@
     // yellow-led mix. Neutral targets may search the whole box.
     let leads = [];
     for (let i = 0; i < PIGS.length; i++) {
-      if (PIGS[i] === "interference-lilac") continue;
+      if (PIGS[i] === "interference-lilac" || PIGS[i] === "titanium-white") continue;
       if (sT > 0.08) {
         const [hP] = hueSat(SWATCH[PIGS[i]]);
         const dh = Math.min(Math.abs(hT - hP), 360 - Math.abs(hT - hP));
@@ -835,7 +841,7 @@
     let best = null, bestScore = Infinity;
     for (const [, i] of leads) {
       for (let j = 0; j < PIGS.length; j++) {
-        if (PIGS[j] === "interference-lilac") continue;
+        if (PIGS[j] === "interference-lilac" || PIGS[j] === "titanium-white") continue;
         // the lead keeps the majority of the brush
         for (const t of i === j ? [0] : [0.25, 0.35, 0.5]) {
           const mix = mixRGB(SWATCH[PIGS[i]], SWATCH[PIGS[j]], t);
@@ -975,6 +981,8 @@
   const UMBER = [[IX["burnt-umber"], 0.82], [IX["french-ultramarine"], 0.18]];
   const GROUND = [[IX["burnt-umber"], 0.62], [IX["cadmium-yellow"], 0.38]];
   const VEIL = [[IX["cadmium-yellow"], 0.55], [IX["quinacridone-rose"], 0.45]];
+  // oil paints its lights: titanium white warmed with a drop of orange
+  const LIGHTS = [[IX["titanium-white"], 0.85], [IX["brilliant-orange"], 0.15]];
 
   // ---- the sheet ----
   let wc;
@@ -1351,7 +1359,9 @@
     status("II — dead colour: muted local colour over the values");
     if (!(await runStage(my, {
       include: null,
-      rec: (i) => A.dead[A.fam[i]],
+      // dead colour proper: the solved local colour cut with white
+      rec: (i) => A.dead[A.fam[i]].map(([c, w]) => [c, w * 0.78])
+        .concat([[IX["titanium-white"], 0.22]]),
       nr: 0.026, nrEdge: 0.014,
       str: (L, i) => 0.16 * tintBoost(A.dead[A.fam[i]]) * (0.5 + (1 - L)),
       stride: 4, maxLen: 9,
@@ -1377,12 +1387,14 @@
     setPass(3, "done");
 
     setPass(4, "doing");
-    status("IV — the lights: a warm veil where the light falls");
+    status("IV — the lights: warm white bodycolour where the light falls");
     if (!(await runStage(my, {
       include: (i) => A.L[i] > 0.68 &&
         !(A.broad[A.fam[i]] && A.meanL[A.fam[i]] < 0.4), // not the dark field
-      rec: () => VEIL,
-      nr: 0.02, str: 0.05, stride: 3, maxLen: 8,
+      rec: () => LIGHTS,
+      nr: 0.02,
+      str: (L) => (L > 0.86 ? 0.4 : 0.09), // impasto on the glints
+      stride: 3, maxLen: 8,
       mask: { ignoreLights: true },
     }))) return;
     setPass(4, "done");
@@ -1494,7 +1506,7 @@
   // lives in its own simulation channel (assay the grid and you can
   // read the plates back apart), and each is ruled at its own
   // halftone screen angle: Y 0\u00b0, C 15\u00b0, K 45\u00b0, M 75\u00b0.
-  let KEY = IX["burnt-umber"];
+  let KEY = IX["ivory-black"]; // a true key at last — swap it in the studio
   async function sitProcess(my) {
     const cyName = (k) => PIGS[TRI[k]].replace(/-/g, " ");
     setPassList([
@@ -1556,7 +1568,9 @@
       include: (i) => keyD(i) > 0.32,
       rec: () => [[KEY, 1]],
       nr: 0.034, nrEdge: 0.015,
-      str: (L, i) => 0.4 * Math.pow(keyD(i), 2),
+      // a true black key bites harder than the old umber one did —
+      // back the press off so the colour plates still breathe
+      str: (L, i) => 0.3 * Math.pow(keyD(i), 2),
       stride: 3, maxLen: 10,
       stop: (j) => keyD(j) < 0.26,
       dir: ang(45),
