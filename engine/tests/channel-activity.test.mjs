@@ -66,7 +66,10 @@ const lib = (() => {
   wc.destroy();
   return l;
 })();
-const slugs = lib.map((p) => p.slug);
+// The scripted scenarios here are pinned to a 12-channel palette (the
+// Curtis dozen). v2.7 grew the library past 12 (LBNL records), so slice —
+// the scenario and its bit-exactness claims stay byte-identical.
+const slugs = lib.map((p) => p.slug).slice(0, 12);
 
 // ── the sparse scenario: 12 channels, 3 of them painted ──────────────
 function runScenario(extraOpts) {

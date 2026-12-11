@@ -120,6 +120,19 @@ assert.equal(wc.exportPNG, undefined, 'exportPNG retired from v2');
 assert.equal(typeof wc.exportImage(), 'string', 'exportImage works');
 assert.equal(compat.exportPNG(), wc.exportImage(), 'compat exportPNG ≡ v2 exportImage');
 
+// --- v2.4.0 stirLine: normalized, chains, and injects velocity along a line ---
+assert.equal(typeof wc.stirLine, 'function', 'stirLine exists on v2');
+assert.equal(wc.stirLine(0.2, 0.5, 0.8, 0.5, 0.4, 0, 0.04), wc, 'stirLine chains');
+{
+  const before = wc.sample(0.5, 0.5).velocity.x;
+  wc.stirLine(0.2, 0.5, 0.8, 0.5, 0.6, 0, 0.05);
+  const after = wc.sample(0.5, 0.5).velocity.x;
+  assert.ok(after > before, 'stirLine injects rightward velocity along the segment');
+}
+assert.equal(typeof wc.grid.stirLine, 'function', 'grid.stirLine exists');
+assert.equal(wc.grid.stirLine(2, 4, 10, 4, 0.3, 0, 3), wc, 'grid.stirLine chains to v2');
+assert.equal(wc.stirLineNorm, undefined, 'no stirLineNorm leak on v2');
+
 // --- the hidden bridge is invisible to enumeration ---
 assert.ok(!Object.keys(wc).some((k) => k.includes('v1internal')), 'symbol bridge not enumerable');
 assert.throws(() => Washes.compat1({}), /2\.x instance/, 'compat1 of a foreign object throws');

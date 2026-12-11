@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Washes — The Distillery (watercolor chromatography)</title>
+<style>
+  :root {
+    --paper: #faf5ec;
+    --plate: #fffcf4;
+    --ink: #2b2620;
+    --dim: #8a7f6e;
+    --line: #e3d9c6;
+    --accent: #9c3b2e;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.55 Georgia, "Iowan Old Style", "Times New Roman", serif;
+  }
+  main { max-width: 62rem; margin: 0 auto; padding: 2.2rem 1.2rem 4rem; }
+  header h1 {
+    font-size: clamp(1.7rem, 4vw, 2.4rem);
+    font-style: italic;
+    font-weight: 400;
+    margin: 0 0 0.35rem;
+  }
+  header p { max-width: 46rem; color: var(--dim); margin: 0 0 0.4rem; }
+  header p strong { color: var(--ink); font-weight: 600; }
+  code {
+    font: 0.82em/1.4 ui-monospace, Menlo, Consolas, monospace;
+    background: #f1ead9;
+    padding: 0.05em 0.35em;
+    border-radius: 4px;
+  }
+  a { color: var(--accent); }
+
+  .bench { margin-top: 1.6rem; }
+  .vessel {
+    position: relative;
+    border: 1px solid var(--line);
+    background: var(--plate);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .vessel .sim { position: absolute; inset: 0; }
+  .vessel .sim canvas { width: 100%; height: 100%; display: block; }
+  .vessel .tag {
+    position: absolute;
+    top: 7px;
+    left: 10px;
+    z-index: 3;
+    font: 600 0.62rem/1 ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dim);
+    pointer-events: none;
+  }
+  .vessel .tag em { color: var(--accent); font-style: normal; }
+  #stillBox { height: 150px; cursor: crosshair; }
+  .fractions { display: grid; grid-template-columns: 1fr 1fr; gap: 4.5%; }
+  .fractions .vessel { height: 150px; }
+  #wellsBox { height: 190px; }
+
+  /* the plumbing between vessels */
+  .pipes { display: block; width: 100%; height: 46px; }
+  .pipes path {
+    fill: none;
+    stroke: var(--line);
+    stroke-width: 2;
+  }
+  .pipes.flowing path {
+    stroke: var(--accent);
+    stroke-dasharray: 3 6;
+    animation: drip 0.5s linear infinite;
+  }
+  @keyframes drip { to { stroke-dashoffset: -9; } }
+
+  .well-labels {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    margin-top: 0.3rem;
+  }
+  .well-labels span {
+    font: 0.56rem/1.25 ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dim);
+    text-align: center;
+    padding: 0 2px;
+  }
+
+  /* the assay ledger */
+  #ledger {
+    margin-top: 1.4rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+    gap: 0.45rem 1.2rem;
+  }
+  .assay { display: flex; align-items: center; gap: 0.55rem; }
+  .assay .sw {
+    width: 14px; height: 14px; border-radius: 50%;
+    border: 1px solid rgba(0,0,0,0.15);
+    flex: none;
+  }
+  .assay .nm {
+    font: 0.68rem/1.2 ui-monospace, Menlo, Consolas, monospace;
+    color: var(--ink);
+    width: 7.5rem;
+    flex: none;
+  }
+  .assay .bar { flex: 1; height: 5px; background: #efe7d4; border-radius: 3px; }
+  .assay .bar i { display: block; height: 100%; width: 0; border-radius: 3px; transition: width 0.4s; }
+
+  .controls {
+    margin-top: 1.5rem;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+  .controls button {
+    font: 0.78rem/1 ui-monospace, Menlo, Consolas, monospace;
+    letter-spacing: 0.05em;
+    padding: 0.55em 1em;
+    background: var(--plate);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .controls button.on { border-color: var(--accent); color: var(--accent); }
+  .controls button:active { transform: translateY(1px); }
+  #status {
+    font: 0.72rem/1.4 ui-monospace, Menlo, Consolas, monospace;
+    color: var(--dim);
+    margin-left: auto;
+  }
+
+  footer { margin-top: 2.4rem; color: var(--dim); font-size: 0.85rem; }
+  @media (max-width: 40rem) {
+    .well-labels span { font-size: 0.42rem; }
+    #status { margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>The Distillery</h1>
+    <p>
+      <strong>Watercolor chromatography.</strong> One muddy ink is poured
+      into the still — all twelve measured pigments of
+      <a href="https://doi.org/10.1145/258734.258896">Curtis et&nbsp;al. Figure&nbsp;5</a>
+      riding one stroke (<code>pigmentLibrary()</code>, the palette's length
+      <em>is</em> the channel count). Real paint can never be unmixed. This
+      paint can: every wash carries its channels forever, so the plumbing
+      below separates the mud back into its twelve pure pigments.
+    </p>
+    <p>
+      Four independent sims are piped together —
+      <code>grid.sample()</code> reads what gravity brings down
+      each column, a <code>'lift'</code> dab takes it off the sheet, and
+      <code>grid.paint()</code> lays <em>only the routed channels</em> down
+      on the next one. Each vessel keeps its own physics. Drag on the still
+      to pour more mud.
+    </p>
+  </header>
+
+  <div class="bench">
+    <div class="vessel" id="stillBox">
+      <div class="tag">the still — <em>twelve pigments, one mud</em></div>
+      <div class="sim" id="still"></div>
+    </div>
+
+    <svg class="pipes" id="pipesA" viewBox="0 0 960 46" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M300 0 L300 14 L229 32 L229 46" />
+      <path d="M660 0 L660 14 L731 32 L731 46" />
+    </svg>
+
+    <div class="fractions">
+      <div class="vessel">
+        <div class="tag">the warm fraction — <em>yellows · reds · earths</em></div>
+        <div class="sim" id="warm"></div>
+      </div>
+      <div class="vessel">
+        <div class="tag">the cool fraction — <em>violets · blues · greens</em></div>
+        <div class="sim" id="cool"></div>
+      </div>
+    </div>
+
+    <svg class="pipes" id="pipesB" viewBox="0 0 960 46" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M229 0 L229 12 L40 30 L40 46" />
+      <path d="M229 0 L229 12 L420 30 L420 46" />
+      <path d="M731 0 L731 12 L540 30 L540 46" />
+      <path d="M731 0 L731 12 L920 30 L920 46" />
+    </svg>
+
+    <div class="vessel" id="wellsBox">
+      <div class="tag">the collection — <em>twelve wells, one pigment each</em></div>
+      <div class="sim" id="wells"></div>
+    </div>
+    <div class="well-labels" id="wellLabels"></div>
+  </div>
+
+  <div id="ledger"></div>
+
+  <div class="controls">
+    <button id="drip" class="on">auto-drip</button>
+    <button id="pour">pour a dollop</button>
+    <button id="dry">dry everything</button>
+    <button id="reset">start over</button>
+    <span id="status">waking the four sheets…</span>
+  </div>
+
+  <footer>
+    The same engine, four instances, four temperaments: the still runs
+    <code>edgeMode('closed-gravity')</code> with a hard pull, the fractions
+    drain gently, the collection has no gravity at all — just twelve
+    <code>maskPath()</code> wells where each pigment pools, granulates, and
+    dries with a rim. And the wells fill unevenly on purpose: the library's
+    pigments travel at their own speeds — hansa and phthalo lift freely,
+    the cadmiums drag — so the collection behaves like a real
+    R<sub>f</sub> column. &larr; <a href="../index.html">back to the salon</a>
+  </footer>
+</main>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const status = (t) => { $("status").textContent = t; };
+
+  // One palette, shared by every vessel, so channel k means the same
+  // pigment everywhere. Warm fraction = channels 0–5, cool = 6–11, and
+  // the collection wells sit in this exact order.
+  const WARM = [
+    "cadmium-yellow", "hansa-yellow", "brilliant-orange",
+    "cadmium-red", "indian-red", "burnt-umber",
+  ];
+  const COOL = [
+    "quinacridone-rose", "interference-lilac", "french-ultramarine",
+    "cerulean-blue", "phthalo-green", "hookers-green",
+  ];
+  const ORDER = WARM.concat(COOL);
+  const SHORT = [
+    "cad yellow", "hansa", "orange", "cad red", "indian red", "umber",
+    "rose", "lilac", "ultramarine", "cerulean", "phthalo", "hooker's",
+  ];
+
+  const mk = (host, extra) =>
+    Washes.createAsync(host, Object.assign({
+      pigments: ORDER,
+      pointer: false,
+      opaque: true,
+      loader: false,
+      scale: 2.6,
+    }, extra || {}));
+
+  let still, warm, cool, wells;
+  try {
+    [still, warm, cool, wells] = await Promise.all([
+      mk($("still"), { scale: 3.4 }),
+      mk($("warm"), { scale: 3.4 }),
+      mk($("cool"), { scale: 3.4 }),
+      mk($("wells"), { scale: 2.6 }),
+    ]);
+  } catch (err) {
+    status("the engine could not boot here: " + err.message);
+    throw err;
+  }
+
+  for (const wc of [still, warm, cool]) {
+    wc.paperColor("#fffcf4");
+    wc.edgeMode("closed-gravity");
+    wc.gravityVector(0, 1);
+    wc.evaporation(7); // slow dry — the transit must survive the trip
+    wc.edgeDarkening(true);
+    wc.maskTint(false);
+    // keep gravity working between pours (older bundles lack the verb;
+    // there the steady drip/pump traffic keeps the sims awake anyway)
+    if (typeof wc.keepSimulating === "function") wc.keepSimulating(true);
+    else if (typeof wc.run === "function") wc.run("until-dry");
+  }
+  // ~2 is where runs visibly travel (>=3 thins everything to a smear)
+  still.gravityStrength(2.2);
+  warm.gravityStrength(1.7);
+  cool.gravityStrength(1.7);
+  for (const wc of [still, warm, cool]) {
+    if (typeof wc.runs === "function") wc.runs(true);
+    if (typeof wc.runFront === "function") wc.runFront(0.6);
+  }
+
+  // The collection: no gravity, faster dry — pigment pools in its well,
+  // granulates, and dries into a rim. Everything outside the wells is
+  // frozen paper.
+  wells.paperColor("#fffcf4");
+  wells.evaporation(3);
+  wells.edgeDarkening(true);
+  {
+    let d = "";
+    for (let k = 0; k < 12; k++) {
+      const cx = ((k + 0.5) / 12) * 960, cy = 95, r = 31;
+      d += "M" + (cx + r) + " " + cy +
+        " A" + r + " " + r + " 0 1 0 " + (cx - r) + " " + cy +
+        " A" + r + " " + r + " 0 1 0 " + (cx + r) + " " + cy + " Z ";
+    }
+    wells.maskPath(d, { viewBox: [960, 190], invert: true });
+    wells.maskTint(false);
+  }
+
+  // well labels + assay ledger
+  const swatches = ORDER.map((s) => wells.pigmentColor(s));
+  $("wellLabels").innerHTML = SHORT
+    .map((n) => "<span>" + n + "</span>").join("");
+  $("ledger").innerHTML = ORDER
+    .map((s, k) =>
+      '<div class="assay"><span class="sw" style="background:' +
+      swatches[k] + '"></span><span class="nm">' + SHORT[k] +
+      '</span><span class="bar"><i id="bar' + k +
+      '" style="background:' + swatches[k] + '"></i></span></div>')
+    .join("");
+
+  // ---- the mud: all twelve channels in one dab ----
+  const mud = (nx, ny, r, s) => {
+    for (let k = 0; k < 12; k++)
+      still.paint(nx, ny, r * (0.8 + Math.random() * 0.4), k,
+        s * (0.7 + Math.random() * 0.6));
+    // the carrier: extra water so the mud keeps travelling
+    const { gx, gy } = still.grid.fromNorm(nx, ny);
+    still.grid.paint(gx, gy, still.grid.width * r * 1.6, "water", 0.5);
+    if (typeof still.keepSimulating !== "function" &&
+        typeof still.run === "function")
+      still.run("until-dry"); // re-arm the clock on older bundles
+  };
+  const dollop = () => mud(0.2 + Math.random() * 0.6, 0.15 + Math.random() * 0.25, 0.06, 0.3);
+
+  // ---- the junctions ----
+  // Read the strip the closed-gravity edge banks paint into, lift what's
+  // there, and lay each channel down on the vessel its route names.
+  const collected = new Array(12).fill(0);
+  const drain = (src, route) => {
+    const { gridWidth: W, gridHeight: H } = src.grid.size();
+    const rad = Math.max(2, W * 0.018);
+    const NS = 44;
+    let flow = 0;
+    for (let i = 0; i < NS; i++) {
+      const gx = ((i + 0.5) / NS) * W;
+      // scan the sump — the bottom reach of the column — for the first
+      // cell carrying pigment, and drink from there
+      let yE = -1, c = null;
+      for (let gy = H - 2; gy > H * 0.3; gy -= 2) {
+        const probe = src.grid.sample(gx, gy);
+        if (probe.wetness < 0.02) continue;
+        let tot = 0;
+        for (let k = 0; k < 12; k++) tot += probe.channels[k];
+        if (tot < 0.03) continue;
+        yE = gy; c = probe;
+        break;
+      }
+      if (yE < 0) continue;
+      let moved = 0, watered = null;
+      for (let k = 0; k < 12; k++) {
+        const amt = c.channels[k];
+        if (amt < 0.012) continue;
+        const take = Math.min(0.9, amt * 2.2);
+        if (take < 0.012) continue;
+        const t = route(k, gx / W);
+        if (!t) continue;
+        const dr = Math.max(2, t.wc.grid.width * 0.012);
+        t.wc.grid.paint(t.gx, t.gy, dr, k, take);
+        if (t.collect) collected[k] += take;
+        if (watered !== t.wc) {
+          // carry some of the source's water across with the pigment
+          t.wc.grid.paint(t.gx, t.gy, dr * 1.5, "water",
+            Math.min(0.6, c.wetness * 0.4));
+          watered = t.wc;
+        }
+        moved += take;
+      }
+      if (moved) {
+        src.grid.paint(gx, yE, rad * 1.2, "lift", 1);
+        flow += moved;
+      }
+    }
+    return flow;
+  };
+
+  // still → fractions: warm channels left, cool channels right, keeping
+  // the source's horizontal position
+  const routeA = (k, frac) => {
+    const dst = k < 6 ? warm : cool;
+    const { gridWidth: W, gridHeight: H } = dst.grid.size();
+    // the pipe reaches a hand's width into the vessel
+    return { wc: dst, gx: frac * W, gy: 0.38 * H };
+  };
+  // fraction → its six wells: each channel rains into its own circle
+  const routeWell = (k) => {
+    const { gridWidth: W, gridHeight: H } = wells.grid.size();
+    return {
+      wc: wells, collect: true,
+      gx: ((k + 0.5) / 12) * W,
+      gy: 0.42 * H,
+    };
+  };
+
+  // a gentle downward stir wherever the sheet is wet — the same
+  // viscous-fingering verb a brush stroke uses, here playing the
+  // column's pull so the suspension travels with the water
+  const agitate = (wc) => {
+    if (typeof wc.stir !== "function") return;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    for (let i = 0; i < 6; i++) {
+      const nx = Math.random(), ny = 0.15 + Math.random() * 0.75;
+      const c = wc.grid.sample(nx * W, ny * H);
+      if (c.wetness < 0.05) continue;
+      wc.stir(nx, ny, 0, 1, 0.05);
+    }
+  };
+
+  let flowA = 0, flowB = 0;
+  setInterval(() => {
+    agitate(still); agitate(warm); agitate(cool);
+    flowA = drain(still, routeA);
+    flowB = drain(warm, routeWell) + drain(cool, routeWell);
+    $("pipesA").classList.toggle("flowing", flowA > 0.05);
+    $("pipesB").classList.toggle("flowing", flowB > 0.05);
+    const top = Math.max(0.8, ...collected);
+    for (let k = 0; k < 12; k++)
+      $("bar" + k).style.width = (100 * collected[k] / top).toFixed(1) + "%";
+    status(
+      "still → fractions " + flowA.toFixed(2) +
+      " · fractions → wells " + flowB.toFixed(2) +
+      " · collected " + collected.reduce((a, b) => a + b, 0).toFixed(1),
+    );
+  }, 110);
+
+  // ---- pouring: drag on the still, or let it drip ----
+  const box = $("stillBox");
+  let pouring = false;
+  const toN = (e) => {
+    const r = box.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  };
+  box.addEventListener("pointerdown", (e) => {
+    pouring = true;
+    box.setPointerCapture(e.pointerId);
+    const [x, y] = toN(e);
+    mud(x, y, 0.05, 0.3);
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!pouring) return;
+    const [x, y] = toN(e);
+    mud(x, y, 0.032, 0.16);
+  });
+  const stop = () => { pouring = false; };
+  box.addEventListener("pointerup", stop);
+  box.addEventListener("pointercancel", stop);
+
+  let dripOn = true, dripT = 0;
+  setInterval(() => {
+    if (!dripOn || document.hidden) return;
+    dripT += 1;
+    dollop();
+  }, 550);
+
+  $("drip").addEventListener("click", (e) => {
+    dripOn = !dripOn;
+    e.currentTarget.classList.toggle("on", dripOn);
+  });
+  $("pour").addEventListener("click", dollop);
+  $("dry").addEventListener("click", () => {
+    for (const wc of [still, warm, cool, wells]) wc.dry();
+  });
+  $("reset").addEventListener("click", () => {
+    for (const wc of [still, warm, cool, wells]) wc.clearPaint();
+    collected.fill(0);
+  });
+
+  window.__DISTILLERY = { still, warm, cool, wells, collected }; // for specs
+  // first charge so the plumbing is visibly at work on arrival
+  dollop(); dollop(); dollop();
+  status("distilling — twelve pigments on their way home");
+})();
+</script>
+</body>
+</html>
