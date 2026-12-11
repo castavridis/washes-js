@@ -60,13 +60,22 @@ const ok = (msg) => { passed++; console.log('  ok — ' + msg); };
     ['interference-lilac', 'Interference Lilac', [0.08, 0.11, 0.07], [1.25, 0.42, 1.43],   0.06, 1.0, 0.08],
   ];
 
-  assert.equal(lib.length, 12, 'exactly 12 library pigments');
+  // v2.7 — two LBNL-derived records follow the Curtis dozen (K/S
+  // band-averaged from the LBNL Pigment Database's measured spectra,
+  // × masstone film thickness; ρ/ω/γ assigned, not measured).
+  const LBNL = [
+    ['ivory-black',    'Ivory Black',    [2.20, 2.51, 2.89],    [0.002, 0.002, 0.003], 0.07, 1.5, 0.55],
+    ['titanium-white', 'Titanium White', [0.010, 0.009, 0.008], [11.5, 15.2, 20.8],    0.12, 1.0, 0.30],
+  ];
+  const ALL = FIGURE5.concat(LBNL);
+
+  assert.equal(lib.length, ALL.length, `exactly ${ALL.length} library pigments (12 Curtis + ${LBNL.length} LBNL)`);
   const slugs = lib.map((p) => p.slug);
-  assert.equal(new Set(slugs).size, 12, 'slugs are unique');
+  assert.equal(new Set(slugs).size, ALL.length, 'slugs are unique');
   for (const s of slugs) assert.match(s, /^[a-z]+(-[a-z]+)*$/, `slug '${s}' is lowercase-hyphen`);
 
-  for (let i = 0; i < 12; i++) {
-    const [slug, name, K, S, rho, omega, gamma] = FIGURE5[i];
+  for (let i = 0; i < ALL.length; i++) {
+    const [slug, name, K, S, rho, omega, gamma] = ALL[i];
     const p = lib[i];
     assert.equal(p.slug, slug, `row ${i} slug`);
     assert.equal(p.name, name, `row ${i} name`);
@@ -82,7 +91,7 @@ const ok = (msg) => { passed++; console.log('  ok — ' + msg); };
     assert.ok(p.granulation >= 0 && p.granulation <= 1, `${slug} γ in [0,1]`);
     assert.ok(p.density > 0 && p.staining >= 1, `${slug} ρ > 0, ω ≥ 1`);
   }
-  ok('all 12 Figure 5 records verbatim, slugs unique and well-formed');
+  ok('all 12 Figure 5 records verbatim + 2 LBNL records, slugs unique and well-formed');
 
   // The three stock pigments must agree with the library on K/S (the
   // stock set IS Figure 5 for these — only cerulean's ω/γ deviates).

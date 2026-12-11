@@ -4,6 +4,30 @@ All notable changes to **washes** are documented here. Dates are ISO 8601.
 
 ## [Unreleased]
 
+**The LBNL pair — the library's first true black and body-color
+white.** `pigmentLibrary()` grows from 12 records to 14: two pigments
+derived from the LBNL Pigment Database (Levinson, Berdahl & Akbari,
+*Solar Energy Materials & Solar Cells* 89(4), 2005; coolcolors.lbl.gov).
+K and S are the database's measured Kubelka-Munk spectra, band-averaged
+per RGB channel and scaled by each masstone's film thickness so they
+land in the same per-layer units as the Curtis records (cross-check:
+digitized the same way, LBNL's cobalt chromite blue lands within ~15%
+of Curtis's cerulean on the shared channels). ρ/ω/γ are not in the
+LBNL data and are assigned from documented watercolor behavior.
+
+### Added
+- **`ivory-black`** (PBk 9 bone black, LBNL B02) — a soft, warm,
+  granulating black; near-zero scattering, K rising toward blue, so
+  thin washes tint warm gray.
+- **`titanium-white`** (PW 6 rutile, LBNL W03) — the library's first true
+  body-color white: K ≈ 0, S an order of magnitude past every Curtis
+  pigment (blue-heavy, Mie-real). On dark paper it is the light source.
+
+The Curtis dozen (rows a–l) is untouched — slugs, order, values — so
+existing palettes, goldens and saved states are unaffected. The
+pigment-library lab (`demos/pigment-library.html`) shows the full 14 and
+gains a "the LBNL pair" preset.
+
 **`stirLine()` — velocity along a segment.** Velocity injection was
 per-region only (`stir()` one dab at a time); a stroke or a marbling comb
 meant interpolating dabs by hand in host code. `stirLine()` does the
