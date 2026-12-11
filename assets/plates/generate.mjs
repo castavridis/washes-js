@@ -57,6 +57,8 @@ const S = {
   phth: "phthalo-green",
   ultra: "french-ultramarine",
   lilac: "interference-lilac",
+  blk: "ivory-black",
+  wht: "titanium-white",
 };
 const bloomKit = (D, L, ar) => {
   const stem = (bx, topY, sway) => {
@@ -315,6 +317,49 @@ const RECIPES = {
       L(0.47, 0.18, 0.47, 0.86, 0, 0.065, 0.5); // the focused column
       D(0.3, 0.37, 0.024, 1, 0.8); // pain-point flags
       D(0.68, 0.53, 0.024, 1, 0.8);
+    },
+  },
+  "cookie-tin": {
+    // four cookies off the demo's tray: chip, crinkle, jam star, sugar tree
+    pigments: ["hansa", "umb", "rose", "phth", "blk", "wht", "cr"],
+    bake: { wait: 9000 },
+    paint(wc, D, L, ar) {
+      const disc = (cx, cy, R, body) => {
+        body(cx, cy, R);
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2 + cx * 9; // wobbled edge
+          body(cx + Math.cos(a) * R * 0.62 * ar, cy + Math.sin(a) * R * 0.62, R * 0.45);
+        }
+      };
+      // chocolate chip
+      disc(0.22, 0.34, 0.16, (x, y, r) => { D(x, y, r, 0, 0.6); D(x, y, r * 0.9, 1, 0.26); });
+      for (const [a, d] of [[0.3, 0.5], [2.2, 0.6], [3.9, 0.35], [5.1, 0.55]])
+        D(0.22 + Math.cos(a) * 0.16 * d * ar, 0.34 + Math.sin(a) * 0.16 * d, 0.022, 4, 0.8);
+      // crinkle: dark dough, white coat, cracked back open
+      disc(0.62, 0.3, 0.15, (x, y, r) => { D(x, y, r, 1, 0.5); D(x, y, r * 0.9, 4, 0.3); });
+      disc(0.62, 0.3, 0.12, (x, y, r) => D(x, y, r, 5, 1.2));
+      L(0.57, 0.24, 0.65, 0.33, 1, 0.012, 0.9);
+      L(0.65, 0.33, 0.6, 0.4, 4, 0.008, 0.7);
+      L(0.6, 0.19, 0.64, 0.27, 4, 0.008, 0.6);
+      // jam star
+      disc(0.42, 0.72, 0.16, (x, y, r) => {
+        D(x, y, r, 0, 0.35); D(x, y, r, 5, 0.3); D(x, y, r * 0.95, 1, 0.12);
+      });
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+        D(0.42 + Math.cos(a) * 0.07 * ar, 0.72 + Math.sin(a) * 0.07, 0.03, 2, 1.1);
+      }
+      D(0.42, 0.72, 0.045, 2, 1.2);
+      D(0.42, 0.72, 0.03, 6, 0.6);
+      // the iced tree slice
+      disc(0.84, 0.64, 0.16, (x, y, r) => { D(x, y, r, 5, 0.5); D(x, y, r, 0, 0.16); });
+      let sign = 1, lx = 0.84, ly = 0.55;
+      for (let r2 = 1; r2 <= 4; r2++) {
+        const t = r2 / 4, x2 = 0.84 + sign * 0.075 * t * ar, y2 = 0.55 + 0.2 * t;
+        L(lx, ly, x2, y2, 3, 0.012, 0.85);
+        lx = x2; ly = y2; sign = -sign;
+      }
+      L(0.84, 0.75, 0.84, 0.79, 1, 0.012, 0.7);
     },
   },
   // ---- the bloom suite: three separate clickable plates ----
