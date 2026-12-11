@@ -48,6 +48,9 @@
     transform:translate(-50%,-50%); border:2px solid #fff;
     box-shadow:0 0 0 1.5px rgba(0,0,0,.45), inset 0 0 0 1.5px rgba(0,0,0,.25); z-index:3; }
   .dropRing{ width:26px; height:26px; }
+  .toolRing{ position:absolute; border-radius:50%; pointer-events:none; display:none; z-index:3;
+    transform:translate(-50%,-50%); border:2px solid #fff;
+    box-shadow:0 0 0 1px rgba(0,0,0,.3), inset 0 0 0 1px rgba(0,0,0,.2); }
   .dropMark{ width:22px; height:22px; }
   .dropMark.miss{ background:transparent !important; border-style:dashed; }
   .dropMark.pop{ animation:dropPop .45s ease-out; }
@@ -74,7 +77,7 @@
 <div id="app">
   <aside id="side">
     <h1>Mixing palette — <code class="api">sample(nx, ny)</code></h1>
-    <p class="sub">A porcelain mixing dish that IS a second live sim (<code class="api">layering: 'mixed'</code>, all 12 library pigments as channels). Click a paint dab on the rim to switch pigment mode, smear pools together in the dish, then take the <em>eyedropper</em>: it reads the true per-channel mixture under the tip — <code class="api">sample(nx, ny).channels</code> — and the brush paints the sheet with that blend. Every control is labelled with the call it makes.</p>
+    <p class="sub">A porcelain mixing dish that IS a second live sim (<code class="api">layering: 'mixed'</code>, the whole pigment library as channels). Click a paint dab on the rim to switch pigment mode, smear pools together in the dish, then take the <em>eyedropper</em>: it reads the true per-channel mixture under the tip — <code class="api">sample(nx, ny).channels</code> — and the brush paints the sheet with that blend. Every control is labelled with the call it makes.</p>
 
     <div class="grp">
       <div class="lab">Brush carries — <code class="api">pigmentColor({ K, S })</code></div>
@@ -111,6 +114,18 @@
       <div class="mini">waterLoad(<span id="wlV">1.0</span>) — split across a blend's channels so mixed strokes don't flood</div>
       <input type="range" id="pl" min="0.2" max="1" step="0.05" value="1">
       <div class="mini">paintLoad(<span id="plV">1.0</span>)</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Tilt the desk — <code class="api">gravityVector(x, y) · gravityStrength(g)</code></div>
+      <input type="range" id="gAngle" min="0" max="359" step="1" value="90">
+      <div class="mini">gravityVector(<span id="gVecV">0.00, 1.00</span>) — the downhill direction (90° points at the page bottom)</div>
+      <input type="range" id="gStr" min="0" max="0.15" step="0.005" value="0">
+      <div class="mini">gravityStrength(<span id="gStrV">0.000</span>) — 0 is a flat desk, ~0.10 a steep tilt. Both sims tip together: pools in the porcelain and wet washes on the sheet all creep downhill. A positive strength auto-promotes the closed edges to closed-gravity, so nothing drains off the canvas.</div>
+      <div class="row">
+        <button class="pill" id="runsPill">runs(true) — rivulets</button>
+      </div>
+      <div class="mini">With runs on, free surface water gathers into rivulets and streams down the tilt, dragging pigment into drips — load a wet stroke and watch it run.</div>
     </div>
 
     <div class="grp">
@@ -161,7 +176,7 @@
   const PAPER = '#fdf3ee';
   const PORCELAIN = '#f0ece1';
 
-  // ---- two live sims, both carrying all 12 library channels ---------------
+  // ---- two live sims, both carrying the whole library as channels ---------
   // the sheet: glaze layering, normal drying
   const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, layering: 'glaze', qualityHint: 'auto-mobile' });
   // the dish: mixed layering (pools shove into each other), slow evaporation
@@ -180,7 +195,8 @@
   let mode = { kind: 'pigment', i: slugs.indexOf('quinacridone-rose') };
   let tool = 'brush'; // 'brush' | 'dropper' (one-shot)
 
-  // ---- the rim: twelve paint dabs — clicking one switches pigment mode ----
+  // ---- the rim: one paint dab per library pigment — clicking one switches
+  // pigment mode (the library can grow; the rim simply follows it) ----------
   const dabEls = [];
   for (let i = 0; i < lib.length; i++) {
     const el = document.createElement('button');
@@ -320,12 +336,13 @@
     const chip = $('mixChip'), text = $('mixText');
     if (mode.kind === 'water') {
       chip.style.background = 'linear-gradient(135deg,#dfeef4,#b9cdd8)';
+      ringColor = '#9fc6d8';
       text.textContent = 'clean water';
     } else if (mode.kind === 'pigment') {
-      chip.style.background = wc.pigmentColor(slugs[mode.i], { thickness: 1.5, background: PAPER });
+      chip.style.background = ringColor = wc.pigmentColor(slugs[mode.i], { thickness: 1.5, background: PAPER });
       text.textContent = mode.i + " · " + lib[mode.i].name;
     } else {
-      chip.style.background = mixColor(mode.w);
+      chip.style.background = ringColor = mixColor(mode.w);
       const pal = wc.palette();
       text.textContent = 'mix: ' + mixParts(mode.w).slice(0, 4)
         .map(([i, v]) => chName(pal, i) + ' ' + v.toFixed(2)).join(' · ')
@@ -337,23 +354,41 @@
 
   // ---- eyedropper indicators: a ring that rides the armed dropper, and a
   // circle that marks the picked cell in the sampled blend's own color ------
+  let ringColor = '#fff'; // the carried color — refresh() keeps it current
   function makeIndicator(hostId) {
     const host = $(hostId);
     const ring = document.createElement('div');
     ring.className = 'dropRing';
+    const cursor = document.createElement('div');
+    cursor.className = 'toolRing';
     const mark = document.createElement('div');
     mark.className = 'dropMark';
     host.appendChild(ring);
+    host.appendChild(cursor);
     host.appendChild(mark);
     host.addEventListener('pointermove', (e) => {
-      if (tool !== 'dropper') { ring.style.display = 'none'; return; }
       const r = host.getBoundingClientRect();
-      ring.style.display = 'block';
-      ring.style.left = (100 * (e.clientX - r.left) / r.width) + '%';
-      ring.style.top = (100 * (e.clientY - r.top) / r.height) + '%';
+      const lx = (100 * (e.clientX - r.left) / r.width) + '%';
+      const ly = (100 * (e.clientY - r.top) / r.height) + '%';
+      if (tool === 'dropper') {
+        cursor.style.display = 'none';
+        ring.style.display = 'block';
+        ring.style.left = lx; ring.style.top = ly;
+      } else {
+        // the brush cursor: a ring the size of the stroke, tinted with
+        // whatever the brush carries (pigment, blend, or water)
+        ring.style.display = 'none';
+        const d = Math.max(10, Number($('size').value) * 2 * r.width);
+        cursor.style.width = d + 'px'; cursor.style.height = d + 'px';
+        cursor.style.borderColor = ringColor;
+        cursor.style.display = 'block';
+        cursor.style.left = lx; cursor.style.top = ly;
+      }
     });
-    host.addEventListener('pointerleave', () => { ring.style.display = 'none'; });
-    return { ring, mark, missTimer: 0 };
+    host.addEventListener('pointerleave', () => {
+      ring.style.display = 'none'; cursor.style.display = 'none';
+    });
+    return { ring, cursor, mark, missTimer: 0 };
   }
   const indicators = { dish: makeIndicator('dish'), sheet: makeIndicator('stage') };
   function hideRings() {
@@ -479,6 +514,30 @@
   });
   $('wl').addEventListener('input', (e) => { $('wlV').textContent = Number(e.target.value).toFixed(2); });
   $('pl').addEventListener('input', (e) => { $('plV').textContent = Number(e.target.value).toFixed(2); });
+
+  // ---- tilt the desk: one gravity for both sims ---------------------------
+  function applyTilt() {
+    const a = Number($('gAngle').value) * Math.PI / 180;
+    const gx = Math.cos(a), gy = Math.sin(a);
+    const g = Number($('gStr').value);
+    wc.gravityVector(gx, gy).gravityStrength(g);
+    dish.gravityVector(gx, gy).gravityStrength(g);
+    $('gVecV').textContent = gx.toFixed(2) + ', ' + gy.toFixed(2);
+    $('gStrV').textContent = g.toFixed(3);
+    status('gravityVector(' + gx.toFixed(2) + ', ' + gy.toFixed(2)
+      + ') · gravityStrength(' + g.toFixed(3) + ') — both sims'
+      + (g > 0 ? ' (closed-gravity: the tilt pulls, the edges hold)' : ''));
+  }
+  $('gAngle').addEventListener('input', applyTilt);
+  $('gStr').addEventListener('input', applyTilt);
+  let runsOn = false;
+  $('runsPill').addEventListener('click', () => {
+    runsOn = !runsOn;
+    wc.runs(runsOn); dish.runs(runsOn);
+    $('runsPill').classList.toggle('on', runsOn);
+    status('runs(' + runsOn + ') — both sims'
+      + (runsOn ? ': free water gathers into rivulets and streams down the tilt' : ''));
+  });
   $('rinse').addEventListener('click', () => { dish.clearPaint(); hideMarks(); status('dish.clearPaint() — porcelain rinsed'); });
   $('dishDry').addEventListener('click', () => { dish.dry(); status('dish.dry() — pools fixed to a glaze; water re-wets them'); });
   $('dryNow').addEventListener('click', () => { wc.dry(); status('dry() — sheet'); });
@@ -512,7 +571,7 @@
   window.__mixlab = { wc, dish, lib, pick, mode: () => mode, tool: () => tool, premixOn: () => premixOn };
 
   refresh();
-  status("two sims up — palette(all 12), channels() = " + wc.channels()
+  status("two sims up — palette(all " + lib.length + "), channels() = " + wc.channels()
     + " · click a rim dab, smear the dish, then eyedropper the violet middle: sample().channels becomes the brush");
 })();
 </script>

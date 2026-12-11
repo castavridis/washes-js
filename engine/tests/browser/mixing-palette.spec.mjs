@@ -21,12 +21,16 @@ test("mixing palette: dabs switch mode, eyedropper lifts a blend, blend paints",
   await page.waitForTimeout(1200); // the dressed pools settle
   expect(errors, "no boot errors").toEqual([]);
 
-  // both sims carry the full library as channels
+  // both sims carry the full library as channels — however big it is today
+  const libN = await page.evaluate(() => window.__mixlab.lib.length);
+  expect(libN, "a real library").toBeGreaterThanOrEqual(12);
   const ch = await page.evaluate(() => ({
     sheet: window.__mixlab.wc.channels(),
     dish: window.__mixlab.dish.channels(),
+    dabs: document.querySelectorAll("#rim .dab").length,
   }));
-  expect(ch, "12 channels on both sims").toEqual({ sheet: 12, dish: 12 });
+  expect(ch, "one channel and one rim dab per library pigment")
+    .toEqual({ sheet: libN, dish: libN, dabs: libN });
 
   // 1) clicking a rim dab switches pigment mode
   await page.locator("#rim .dab").nth(2).click();
@@ -116,9 +120,9 @@ test("mixing palette: dabs switch mode, eyedropper lifts a blend, blend paints",
     idx: window.__mixlab.mode().premixIdx,
   }));
   expect(pm.on, "premix mode on").toBe(true);
-  expect(pm.channels, "palette grew by one premix channel").toBe(13);
-  expect(pm.dishChannels, "dish palette stays in step").toBe(13);
-  expect(pm.idx, "the carried blend premixed as channel 12").toBe(12);
+  expect(pm.channels, "palette grew by one premix channel").toBe(libN + 1);
+  expect(pm.dishChannels, "dish palette stays in step").toBe(libN + 1);
+  expect(pm.idx, "the carried blend premixed as the new channel").toBe(libN);
   await stage.scrollIntoViewIfNeeded(); // the pill click scrolled the column layout
   const sb2 = await stage.boundingBox();
   await page.mouse.move(sb2.x + sb2.width * 0.3, sb2.y + sb2.height * 0.72);
@@ -126,16 +130,40 @@ test("mixing palette: dabs switch mode, eyedropper lifts a blend, blend paints",
   await page.mouse.move(sb2.x + sb2.width * 0.6, sb2.y + sb2.height * 0.72, { steps: 10 });
   await page.mouse.up();
   await page.waitForTimeout(600);
-  const uniform = await page.evaluate(() => {
+  const uniform = await page.evaluate((n) => {
     const lab = window.__mixlab;
     const rose = lab.lib.findIndex((p) => p.slug === "quinacridone-rose");
     const s = lab.wc.sample(0.45, 0.72);
-    return { premix: s.channels[12], rose: s.channels[rose] };
-  });
+    return { premix: s.channels[n], rose: s.channels[rose] };
+  }, libN);
   expect(uniform.premix, "the premix channel carries the stroke").toBeGreaterThan(0.001);
   expect(uniform.rose, "no per-base deposit in premix mode").toBeLessThan(0.0005);
   await expect(page.locator("#status"), "single-channel echo").toContainText("premixed blend");
   await page.locator("#depSplit").click(); // back to optical mixing for the rinse step
+
+  // 4.6) the brush cursor: a carried-color ring rides the pointer on both
+  // surfaces whenever the dropper is NOT armed
+  await stage.scrollIntoViewIfNeeded();
+  const sb3 = await stage.boundingBox();
+  await page.mouse.move(sb3.x + sb3.width * 0.5, sb3.y + sb3.height * 0.3);
+  await expect(page.locator("#stage .toolRing"), "brush cursor on the sheet").toBeVisible();
+  await expect(page.locator("#stage .dropRing"), "dropper ring stays hidden").toBeHidden();
+
+  // 4.7) tilt the desk: gravity reaches BOTH sims through one control
+  await page.evaluate(() => {
+    const g = document.getElementById("gStr");
+    g.value = "0.1";
+    g.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const grav = await page.evaluate(() => ({
+    sheet: window.__mixlab.wc.gravityStrength(),
+    dish: window.__mixlab.dish.gravityStrength(),
+    vec: window.__mixlab.wc.gravityVector(),
+  }));
+  expect(grav.sheet, "sheet tilted").toBeCloseTo(0.1, 5);
+  expect(grav.dish, "dish tilted the same").toBeCloseTo(0.1, 5);
+  expect(grav.vec.y, "90° points downhill at the page bottom").toBeGreaterThan(0.9);
+  await expect(page.locator("#status"), "gravity echo").toContainText("gravityStrength(0.100)");
 
   // 5) rinsing the dish empties every channel
   await page.locator("#rinse").click();
