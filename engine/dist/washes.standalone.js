@@ -2599,9 +2599,11 @@ function initGpuSim(gl, GW, GH, CH) {
       },
     ];
     // ── v2.5 — Named pigment library ───────────────────────────────────
-    // All 12 pigments of Curtis et al. (1997) Figure 5, transcribed
-    // verbatim: K/S per RGB channel, ρ (density), ω (staining power),
-    // γ (granulation). Row letters (a–l) are the figure's swatch labels.
+    // Rows a–l: all 12 pigments of Curtis et al. (1997) Figure 5,
+    // transcribed verbatim: K/S per RGB channel, ρ (density), ω (staining
+    // power), γ (granulation). Row letters (a–l) are the figure's swatch
+    // labels. Rows m–n (v2.7): two pigments derived from the LBNL
+    // Pigment Database — see the LBNL extension block below.
     // These are *measured* Kubelka-Munk watercolor formulae — the same
     // physical lineage as Mixbox (Sochorová & Jamriška 2021), whose own
     // data is CC BY-NC and therefore not included in this MIT library.
@@ -2730,6 +2732,54 @@ function initGpuSim(gl, GW, GH, CH) {
         density: 0.06,
         staining: 1.0,
         granulation: 0.08,
+      },
+      // ── v2.7 — LBNL extension ────────────────────────────────────────
+      // Two pigments derived from the LBNL Pigment Database (Levinson,
+      // Berdahl & Akbari, "Solar spectral optical properties of pigments",
+      // Solar Energy Materials & Solar Cells 89(4), 2005; database at
+      // coolcolors.lbl.gov): the library's first true black and its
+      // first body-color white. Method: the database's per-pigment
+      // spectral charts publish measured Kubelka-Munk absorption K(λ)
+      // and backscattering S(λ) in mm⁻¹; we extracted the curves from
+      // the chart PDFs' vector paths, band-averaged them per RGB channel
+      // (geometric mean over R 595–680 nm, G 515–580, B 435–490), and
+      // multiplied by the measured masstone film thickness to land in
+      // the same dimensionless per-layer units as the Curtis records
+      // above (cross-check: digitized the same way, LBNL's cobalt
+      // chromite blue lands at K=[1.76,·,0.28] vs Curtis's cerulean
+      // [1.52,·,0.25] — independent measurements, same scale). K and S
+      // are therefore *measured*; ρ/ω/γ are NOT in the LBNL data and
+      // are assigned from each pigment's documented watercolor
+      // behavior. Ivory black's S sits below the charts' 10⁻¹ mm⁻¹
+      // axis floor across most of the visible — the 0.002 floor keeps
+      // the "S > 0" invariant without inventing scattering the
+      // measurement didn't see.
+      { // m — LBNL B02, charred-bone carbon (PBk 9), 18.4% PVC, 16 μm.
+        // Bone black ≈ 10% carbon + 84% calcium phosphate: weaker K than
+        // carbon black proper (a softer, warmer black), granulating in
+        // watercolor.
+        slug: "ivory-black",
+        name: "Ivory Black",
+        K: [2.20, 2.51, 2.89],
+        S: [0.002, 0.002, 0.003],
+        density: 0.07,
+        staining: 1.5,
+        granulation: 0.55,
+      },
+      { // n — LBNL W03, rutile titanium dioxide (PW 6), 22.8% PVC, 24 μm.
+        // The library's first true body-color white: K ≈ 0 across the
+        // visible with enormous blue-heavy scattering (S_B ≈ 21 per
+        // film — an order of magnitude past every Curtis pigment, and
+        // physically real: TiO₂'s S roughly matches Mie theory). Covers
+        // and lightens anything beneath it; on dark paper it IS the
+        // light source. Heavy, settles fast, wipes clean.
+        slug: "titanium-white",
+        name: "Titanium White",
+        K: [0.010, 0.009, 0.008],
+        S: [11.5, 15.2, 20.8],
+        density: 0.12,
+        staining: 1.0,
+        granulation: 0.30,
       },
     ];
 
