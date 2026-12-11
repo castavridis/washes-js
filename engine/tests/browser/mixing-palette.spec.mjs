@@ -106,6 +106,37 @@ test("mixing palette: dabs switch mode, eyedropper lifts a blend, blend paints",
   expect(landed.rose, "rose channel on the sheet").toBeGreaterThan(0.001);
   expect(landed.ultra, "ultramarine channel on the sheet").toBeGreaterThan(0.001);
 
+  // 4.5) pre-mixed deposit: the blend becomes ONE new channel and paints
+  // as a single uniform pigment — no per-base separation
+  await page.locator("#depPremix").click();
+  const pm = await page.evaluate(() => ({
+    on: window.__mixlab.premixOn(),
+    channels: window.__mixlab.wc.channels(),
+    dishChannels: window.__mixlab.dish.channels(),
+    idx: window.__mixlab.mode().premixIdx,
+  }));
+  expect(pm.on, "premix mode on").toBe(true);
+  expect(pm.channels, "palette grew by one premix channel").toBe(13);
+  expect(pm.dishChannels, "dish palette stays in step").toBe(13);
+  expect(pm.idx, "the carried blend premixed as channel 12").toBe(12);
+  await stage.scrollIntoViewIfNeeded(); // the pill click scrolled the column layout
+  const sb2 = await stage.boundingBox();
+  await page.mouse.move(sb2.x + sb2.width * 0.3, sb2.y + sb2.height * 0.72);
+  await page.mouse.down();
+  await page.mouse.move(sb2.x + sb2.width * 0.6, sb2.y + sb2.height * 0.72, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  const uniform = await page.evaluate(() => {
+    const lab = window.__mixlab;
+    const rose = lab.lib.findIndex((p) => p.slug === "quinacridone-rose");
+    const s = lab.wc.sample(0.45, 0.72);
+    return { premix: s.channels[12], rose: s.channels[rose] };
+  });
+  expect(uniform.premix, "the premix channel carries the stroke").toBeGreaterThan(0.001);
+  expect(uniform.rose, "no per-base deposit in premix mode").toBeLessThan(0.0005);
+  await expect(page.locator("#status"), "single-channel echo").toContainText("premixed blend");
+  await page.locator("#depSplit").click(); // back to optical mixing for the rinse step
+
   // 5) rinsing the dish empties every channel
   await page.locator("#rinse").click();
   await page.waitForTimeout(300);

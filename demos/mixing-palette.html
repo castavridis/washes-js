@@ -91,7 +91,16 @@
         <button class="pill" id="waterPill">water</button>
         <button class="pill" id="dropperPill">eyedropper — <code class="api">sample(nx, ny)</code></button>
       </div>
-      <div class="mini">The rim dabs up top are the pigment modes — click one and both the dish and the sheet paint that single channel. <em>water</em> is the clean wet brush (it re-suspends and pushes what's already there — use it to swirl two pools into each other). The eyedropper arms a one-shot pick: click anywhere on the dish <em>or</em> the sheet, and whatever mixture lives in that cell becomes the brush. A ring rides the armed dropper, and a circle stays on the picked cell, filled with the lifted blend; a dashed ring means the cell was bare.</div>
+      <div class="mini" id="pigmodeNote">The rim dabs up top are the pigment modes — click one and both the dish and the sheet paint that single channel. <em>water</em> is the clean wet brush (it re-suspends and pushes what's already there — use it to swirl two pools into each other). The eyedropper arms a one-shot pick: click anywhere on the dish <em>or</em> the sheet, and whatever mixture lives in that cell becomes the brush. A ring rides the armed dropper, and a circle stays on the picked cell, filled with the lifted blend; a dashed ring means the cell was bare.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Blend deposit — <code class="api">palette([…bases, blend])</code></div>
+      <div class="row">
+        <button class="pill on" id="depSplit">per-channel ×N</button>
+        <button class="pill" id="depPremix">pre-mixed — one channel</button>
+      </div>
+      <div class="mini">Two honest ways to lay a blend down. <em>Per-channel</em> is optical mixing: one <code class="api">stroke()</code> per base pigment, each keeping its own ρ/ω/γ — the water separates them and the wash mottles, like a real multi-pigment wash. <em>Pre-mixed</em> builds a single new pigment from the blend (K, S and the physicals weighted by share), grows the palette by one channel to hold it — <code class="api">palette([…bases, blend])</code>, the list's length IS the channel count — and every stroke deposits that ONE color, uniform like tube paint. Six premix slots; past that the oldest channel is re-inked, and its existing strokes repaint (channels are slots, not history).</div>
     </div>
 
     <div class="grp">
@@ -165,7 +174,6 @@
   dish.paperColor(PORCELAIN).evaporation(3).brushSize(0.03);
   wc.dry();  // both start damp; the sheet wants a dry base for glazes
   dish.dry();
-  const recs = wc.palette(); // full records: K/S for the mix chip
 
   // ---- state ---------------------------------------------------------------
   // mode: what the brush carries — one channel, clean water, or a sampled blend
@@ -218,6 +226,8 @@
   $('waterPill').addEventListener('click', setWater);
   rimDrop.addEventListener('click', armDropper);
   $('dropperPill').addEventListener('click', armDropper);
+  $('depSplit').addEventListener('click', () => setDeposit(false));
+  $('depPremix').addEventListener('click', () => setDeposit(true));
 
   // ---- the mix chip: KM-true color of whatever the brush carries ----------
   function mixParts(w) {
@@ -226,13 +236,77 @@
     parts.sort((a, b) => b[1] - a[1]);
     return parts;
   }
+  // live records — the palette can GROW premix channels, so never cache it
+  function chName(pal, i) { return (pal[i] && (pal[i].name || pal[i].slug)) || ('ch ' + i); }
   function mixColor(w, bg) {
+    const pal = wc.palette();
     const K = [0, 0, 0], S = [0, 0, 0];
     for (let i = 0; i < w.length; i++) {
       if (w[i] <= 0) continue;
-      for (let c = 0; c < 3; c++) { K[c] += recs[i].K[c] * w[i]; S[c] += recs[i].S[c] * w[i]; }
+      for (let c = 0; c < 3; c++) { K[c] += pal[i].K[c] * w[i]; S[c] += pal[i].S[c] * w[i]; }
     }
     return wc.pigmentColor({ K, S }, { thickness: 1.5, background: bg || PAPER });
+  }
+
+  // ---- pre-mixed deposit: the blend becomes ONE new pigment ---------------
+  // Per-channel deposit is optical mixing: every base pigment keeps its own
+  // ρ/ω/γ and the wet sim separates them. Pre-mixing builds a single
+  // PigmentSpec — K, S and the physicals weighted by share — and palette()
+  // GROWS by one channel to hold it (v2.6: the list's length is the channel
+  // count), so a blend stroke deposits one uniform color, like tube paint.
+  let premixOn = false;
+  const premixes = []; // {key, idx} — idx is the same channel in both sims
+  const PREMIX_CAP = 6;
+  function blendSpec(w) {
+    const pal = wc.palette();
+    const K = [0, 0, 0], S = [0, 0, 0];
+    let density = 0, staining = 0, granulation = 0;
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] <= 0) continue;
+      for (let c = 0; c < 3; c++) { K[c] += pal[i].K[c] * w[i]; S[c] += pal[i].S[c] * w[i]; }
+      density += (pal[i].density || 0) * w[i];
+      staining += (pal[i].staining || 0) * w[i];
+      granulation += (pal[i].granulation || 0) * w[i];
+    }
+    const name = 'Premix · ' + mixParts(w).slice(0, 3)
+      .map(([i, v]) => chName(pal, i) + ' ' + v.toFixed(2)).join(' + ');
+    return { name, K, S, density, staining, granulation };
+  }
+  function ensurePremix(w) {
+    const key = w.map((v) => v.toFixed(2)).join(',');
+    const have = premixes.find((p) => p.key === key);
+    if (have) return have.idx;
+    const spec = blendSpec(w);
+    if (premixes.length < PREMIX_CAP) {
+      wc.palette([...wc.palette(), spec]);
+      dish.palette([...dish.palette(), spec]);
+      const idx = wc.channels() - 1;
+      premixes.push({ key, idx });
+      status('palette([…, blend]) — the mix is now its own channel ' + idx
+        + ' (' + wc.channels() + ' channels); strokes deposit it as ONE pigment');
+      return idx;
+    }
+    // slots full: re-ink the oldest premix channel — channels are slots,
+    // not history, so its existing strokes repaint in the new blend
+    const old = premixes.shift();
+    const pal = wc.palette(); pal[old.idx] = spec; wc.palette(pal);
+    const dp = dish.palette(); dp[old.idx] = spec; dish.palette(dp);
+    premixes.push({ key, idx: old.idx });
+    status('// ' + PREMIX_CAP + ' premix slots full — channel ' + old.idx
+      + ' re-inked: its old strokes repaint (channels are slots, not history)');
+    return old.idx;
+  }
+  function setDeposit(on) {
+    premixOn = on;
+    if (mode.kind === 'mix') {
+      if (on) mode.premixIdx = ensurePremix(mode.w);
+      else { delete mode.premixIdx; status('// per-channel deposit — one stroke() per base pigment; the wet sim separates them'); }
+    } else {
+      status(on
+        ? '// pre-mixed deposit armed — the next eyedropper blend becomes its own palette channel'
+        : '// per-channel deposit — blends paint as one stroke() per base pigment');
+    }
+    refresh();
   }
   function refresh() {
     document.body.classList.toggle('dropper', tool === 'dropper');
@@ -252,9 +326,13 @@
       text.textContent = mode.i + " · " + lib[mode.i].name;
     } else {
       chip.style.background = mixColor(mode.w);
+      const pal = wc.palette();
       text.textContent = 'mix: ' + mixParts(mode.w).slice(0, 4)
-        .map(([i, v]) => slugs[i] + ' ' + v.toFixed(2)).join(' · ');
+        .map(([i, v]) => chName(pal, i) + ' ' + v.toFixed(2)).join(' · ')
+        + (premixOn && mode.premixIdx != null ? ' → premixed, ch ' + mode.premixIdx : '');
     }
+    $('depSplit').classList.toggle('on', !premixOn);
+    $('depPremix').classList.toggle('on', premixOn);
   }
 
   // ---- eyedropper indicators: a ring that rides the armed dropper, and a
@@ -322,10 +400,13 @@
     for (let i = 0; i < w.length; i++) w[i] /= kept;          // renormalize
     mode = { kind: 'mix', w };
     tool = 'brush'; // one shot: picked, back to painting
+    if (premixOn) mode.premixIdx = ensurePremix(w); // its status yields to the echo below
     // the circle marks WHERE the blend came from, in the blend's own color
     placeMark(which, nx, ny, mixColor(w, which === 'dish' ? PORCELAIN : PAPER));
+    const pal = wc.palette();
     status(which + ".sample(" + nx.toFixed(2) + ", " + ny.toFixed(2) + ").channels → mix: "
-      + mixParts(w).slice(0, 3).map(([i, v]) => slugs[i] + ' ' + v.toFixed(2)).join(' · ')
+      + mixParts(w).slice(0, 3).map(([i, v]) => chName(pal, i) + ' ' + v.toFixed(2)).join(' · ')
+      + (mode.premixIdx != null ? ' · premixed as channel ' + mode.premixIdx : '')
       + ' — the brush carries the blend');
     refresh();
     return true;
@@ -348,6 +429,17 @@
       target.stroke(p.nx, p.ny, { pigment: mode.i, strength: base, nradius: nr });
       if (announce) status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: " + mode.i + " })"
         + (p.press !== WashesMobile.FALLBACK_PRESS ? '  // press ' + p.press.toFixed(2) : ''));
+    } else if (premixOn && mode.premixIdx != null) {
+      // pre-mixed: the blend IS a pigment of its own — one stroke, one
+      // channel, one uniform color (no per-base separation in the water)
+      target.waterLoad(wl);
+      target.stroke(p.nx, p.ny, { pigment: mode.premixIdx, strength: base, nradius: nr });
+      const now = performance.now();
+      if (announce || now - strokeEchoAt > 500) {
+        strokeEchoAt = now;
+        status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: "
+          + mode.premixIdx + " }) — the premixed blend: one channel, one uniform color");
+      }
     } else {
       const parts = mixParts(mode.w);
       target.waterLoad(wl / Math.max(1, parts.length)); // each stroke stamps water
@@ -417,7 +509,7 @@
   dish.penUp();
 
   // test / console hook
-  window.__mixlab = { wc, dish, lib, pick, mode: () => mode, tool: () => tool };
+  window.__mixlab = { wc, dish, lib, pick, mode: () => mode, tool: () => tool, premixOn: () => premixOn };
 
   refresh();
   status("two sims up — palette(all 12), channels() = " + wc.channels()
