@@ -56,7 +56,19 @@ test("mixing palette: dabs switch mode, eyedropper lifts a blend, blend paints",
   await page.locator("#rim .rimtools .pill", { hasText: "eyedropper" }).click();
   expect(await page.evaluate(() => window.__mixlab.tool()), "dropper armed").toBe("dropper");
   const db2 = await dish.boundingBox(); // re-measure: layout may have scrolled
+  // the armed dropper shows a ring that rides the pointer
+  await page.mouse.move(db2.x + db2.width * 0.5, db2.y + db2.height * 0.5);
+  await expect(page.locator("#dish .dropRing"), "ring follows the armed dropper").toBeVisible();
   await page.mouse.click(db2.x + db2.width * 0.5, db2.y + db2.height * 0.5);
+  // the picked cell keeps a circle, parked at (50%, 50%) in the blend's color
+  await expect(page.locator("#dish .dropMark"), "circle marks the sampled cell").toBeVisible();
+  const markPos = await page.evaluate(() => {
+    const m = document.querySelector("#dish .dropMark");
+    return { left: m.style.left, top: m.style.top, miss: m.classList.contains("miss") };
+  });
+  expect(markPos.left, "mark x at the click").toBe("50%");
+  expect(markPos.top, "mark y at the click").toBe("50%");
+  expect(markPos.miss, "a hit, not a dashed miss").toBe(false);
   const m2 = await page.evaluate(() => {
     const lab = window.__mixlab;
     const m = lab.mode();

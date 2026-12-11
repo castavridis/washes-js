@@ -37,10 +37,22 @@
   .rimtools{ margin-left:auto; display:flex; gap:6px; }
   .rimtools .pill{ background:#e4ddcb; color:#3a342a; border-color:#cfc6ae; }
   .rimtools .pill.on{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); color:#201a12; }
-  #dish{ height:230px; background:#f0ece1; touch-action:none; overscroll-behavior:none; }
+  #dish{ height:230px; background:#f0ece1; touch-action:none; overscroll-behavior:none; position:relative; }
   .dropper #dish, .dropper #stage{ cursor:crosshair; }
   .stage{ width:100%; aspect-ratio:2/1; background:#fdf3ee; border:1px solid var(--line);
-    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; position:relative; }
+  /* eyedropper indicators: a ring follows the armed dropper, and a circle
+     marks the picked cell, filled with the sampled blend. Percent-positioned,
+     so they stay on their cell when the layout resizes. */
+  .dropRing,.dropMark{ position:absolute; border-radius:50%; pointer-events:none; display:none;
+    transform:translate(-50%,-50%); border:2px solid #fff;
+    box-shadow:0 0 0 1.5px rgba(0,0,0,.45), inset 0 0 0 1.5px rgba(0,0,0,.25); z-index:3; }
+  .dropRing{ width:26px; height:26px; }
+  .dropMark{ width:22px; height:22px; }
+  .dropMark.miss{ background:transparent !important; border-style:dashed; }
+  .dropMark.pop{ animation:dropPop .45s ease-out; }
+  @keyframes dropPop{ from{ transform:translate(-50%,-50%) scale(1.9); opacity:.25; }
+    to{ transform:translate(-50%,-50%) scale(1); opacity:1; } }
   #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
     min-height:18px; word-break:break-word; }
   /* the brush-carries readout */
@@ -79,7 +91,7 @@
         <button class="pill" id="waterPill">water</button>
         <button class="pill" id="dropperPill">eyedropper — <code class="api">sample(nx, ny)</code></button>
       </div>
-      <div class="mini">The rim dabs up top are the pigment modes — click one and both the dish and the sheet paint that single channel. <em>water</em> is the clean wet brush (it re-suspends and pushes what's already there — use it to swirl two pools into each other). The eyedropper arms a one-shot pick: click anywhere on the dish <em>or</em> the sheet, and whatever mixture lives in that cell becomes the brush.</div>
+      <div class="mini">The rim dabs up top are the pigment modes — click one and both the dish and the sheet paint that single channel. <em>water</em> is the clean wet brush (it re-suspends and pushes what's already there — use it to swirl two pools into each other). The eyedropper arms a one-shot pick: click anywhere on the dish <em>or</em> the sheet, and whatever mixture lives in that cell becomes the brush. A ring rides the armed dropper, and a circle stays on the picked cell, filled with the lifted blend; a dashed ring means the cell was bare.</div>
     </div>
 
     <div class="grp">
@@ -224,6 +236,8 @@
   }
   function refresh() {
     document.body.classList.toggle('dropper', tool === 'dropper');
+    if (tool !== 'dropper') hideRings();
+    if (mode.kind !== 'mix') hideMarks(); // the mark belongs to the carried blend
     rimDrop.classList.toggle('on', tool === 'dropper');
     $('dropperPill').classList.toggle('on', tool === 'dropper');
     rimWater.classList.toggle('on', mode.kind === 'water');
@@ -243,6 +257,53 @@
     }
   }
 
+  // ---- eyedropper indicators: a ring that rides the armed dropper, and a
+  // circle that marks the picked cell in the sampled blend's own color ------
+  function makeIndicator(hostId) {
+    const host = $(hostId);
+    const ring = document.createElement('div');
+    ring.className = 'dropRing';
+    const mark = document.createElement('div');
+    mark.className = 'dropMark';
+    host.appendChild(ring);
+    host.appendChild(mark);
+    host.addEventListener('pointermove', (e) => {
+      if (tool !== 'dropper') { ring.style.display = 'none'; return; }
+      const r = host.getBoundingClientRect();
+      ring.style.display = 'block';
+      ring.style.left = (100 * (e.clientX - r.left) / r.width) + '%';
+      ring.style.top = (100 * (e.clientY - r.top) / r.height) + '%';
+    });
+    host.addEventListener('pointerleave', () => { ring.style.display = 'none'; });
+    return { ring, mark, missTimer: 0 };
+  }
+  const indicators = { dish: makeIndicator('dish'), sheet: makeIndicator('stage') };
+  function hideRings() {
+    for (const k in indicators) indicators[k].ring.style.display = 'none';
+  }
+  function hideMarks() {
+    for (const k in indicators) {
+      indicators[k].mark.style.display = 'none';
+      indicators[k].mark.classList.remove('miss', 'pop');
+    }
+  }
+  // the picked-spot circle: pops in at (nx, ny); a hit keeps it (filled with
+  // the blend), a miss shows a brief dashed ring and fades
+  function placeMark(which, nx, ny, fill) {
+    hideMarks(); // one sampled spot at a time, across both canvases
+    const ind = indicators[which];
+    const mark = ind.mark;
+    clearTimeout(ind.missTimer);
+    mark.style.left = (nx * 100) + '%';
+    mark.style.top = (ny * 100) + '%';
+    mark.style.background = fill || 'transparent';
+    mark.classList.toggle('miss', !fill);
+    mark.style.display = 'block';
+    void mark.offsetWidth; // restart the pop
+    mark.classList.add('pop');
+    if (!fill) ind.missTimer = setTimeout(() => { mark.style.display = 'none'; }, 800);
+  }
+
   // ---- the eyedropper: the sampled cell's channel mixture becomes the brush
   function pick(target, which, nx, ny) {
     const s = target.sample(nx, ny);
@@ -250,6 +311,7 @@
     let tot = 0;
     for (const v of w) tot += v;
     if (tot < 0.002) {
+      placeMark(which, nx, ny, null); // a dashed miss ring, briefly
       status(which + ".sample(" + nx.toFixed(2) + ", " + ny.toFixed(2) + ") → Σ channels ≈ 0 — bare " + (which === 'dish' ? 'porcelain' : 'paper') + ', nothing to lift');
       return false;
     }
@@ -260,6 +322,8 @@
     for (let i = 0; i < w.length; i++) w[i] /= kept;          // renormalize
     mode = { kind: 'mix', w };
     tool = 'brush'; // one shot: picked, back to painting
+    // the circle marks WHERE the blend came from, in the blend's own color
+    placeMark(which, nx, ny, mixColor(w, which === 'dish' ? PORCELAIN : PAPER));
     status(which + ".sample(" + nx.toFixed(2) + ", " + ny.toFixed(2) + ").channels → mix: "
       + mixParts(w).slice(0, 3).map(([i, v]) => slugs[i] + ' ' + v.toFixed(2)).join(' · ')
       + ' — the brush carries the blend');
@@ -323,10 +387,10 @@
   });
   $('wl').addEventListener('input', (e) => { $('wlV').textContent = Number(e.target.value).toFixed(2); });
   $('pl').addEventListener('input', (e) => { $('plV').textContent = Number(e.target.value).toFixed(2); });
-  $('rinse').addEventListener('click', () => { dish.clearPaint(); status('dish.clearPaint() — porcelain rinsed'); });
+  $('rinse').addEventListener('click', () => { dish.clearPaint(); hideMarks(); status('dish.clearPaint() — porcelain rinsed'); });
   $('dishDry').addEventListener('click', () => { dish.dry(); status('dish.dry() — pools fixed to a glaze; water re-wets them'); });
   $('dryNow').addEventListener('click', () => { wc.dry(); status('dry() — sheet'); });
-  $('clear').addEventListener('click', () => { wc.clearPaint(); status('clearPaint() — sheet'); });
+  $('clear').addEventListener('click', () => { wc.clearPaint(); hideMarks(); status('clearPaint() — sheet'); });
 
   // ---- a dressed table: two pools and a smear, so the eyedropper has
   // something to find the moment the page opens ------------------------------
