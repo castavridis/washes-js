@@ -557,7 +557,7 @@
         <div class="hero-fallback" aria-hidden="true"></div>
         <div
           id="wash-hero"
-          aria-label="Live watercolor canvas — the engine is painting a bed of flowers; draw on it, or tap to splash"
+          aria-label="Live watercolor canvas — the engine presses a ground of flower stamps, then paints a bed of flowers over it; draw on it, or tap to splash"
         ></div>
         <div class="hero-badge">demo v1.0.25 · engine 2.6.2</div>
         <div class="hero-hint" id="hero-hint" hidden>
@@ -1225,9 +1225,11 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
       // in flight at once, each with a loaded heel and a flared tip. The
       // species vary the whorl plan — peony, ranunculus, poppy, wild iris —
       // and the hour's three premixes rotate roles (petals / accents /
-      // greens) each generation. Then: dry, dissolve (fadeStats-polled, a
-      // free byproduct of the fade pass), regrow. Never the same bloom
-      // twice.
+      // greens) each generation. Each bed grows over a STAMPED GROUND:
+      // a few ghost presses of the rubber-stamp demo's six-petal die,
+      // pressed instantly the way a stamp is, in the same hour's inks.
+      // Then: dry, dissolve (fadeStats-polled, a free byproduct of the
+      // fade pass), regrow. Never the same bloom twice.
       //
       // It yields while a human is painting, sleeps when offscreen, and
       // under prefers-reduced-motion stamps one still bloom instead of
@@ -1629,11 +1631,80 @@ wc.paint(0.5, 0.5, 0.06, 0, 0.8); <span class="c">// channel 0 — the ultramari
           };
           const SPECIES_NAMES = Object.keys(SPECIES);
 
+          // ---- the stamped ground ----
+          // The rubber-stamp demo's six-petal die (demos/stamp.html),
+          // rasterized once to carrier cells and pressed as ghost
+          // prints beneath every generation — the bed of blooms grows
+          // over a pale stamped wallpaper of itself. DIE 24 lands about
+          // one dab per grid cell at ghost-print size.
+          const dieCells = (() => {
+            const P = 224, DIE = 24, c = document.createElement("canvas");
+            c.width = c.height = P;
+            const g = c.getContext("2d", { willReadFrequently: true });
+            g.fillStyle = "#000";
+            g.translate(P / 2, P / 2);
+            for (let k = 0; k < 6; k++) {
+              g.save();
+              g.rotate((k / 6) * Math.PI * 2);
+              g.beginPath();
+              g.ellipse(0, -P * 0.27, P * 0.115, P * 0.24, 0, 0, Math.PI * 2);
+              g.fill();
+              g.restore();
+            }
+            g.globalCompositeOperation = "destination-out";
+            g.beginPath(); g.arc(0, 0, P * 0.115, 0, Math.PI * 2); g.fill();
+            g.globalCompositeOperation = "source-over";
+            g.beginPath(); g.arc(0, 0, P * 0.055, 0, Math.PI * 2); g.fill();
+            const img = g.getImageData(0, 0, P, P).data;
+            const cells = [];
+            let rs = 1234; // the rubber's tooth, stable per page load
+            const rnd = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+            const step = P / DIE;
+            for (let v = 0; v < DIE; v++)
+              for (let u = 0; u < DIE; u++) {
+                const px = Math.min(P - 1, ((u + 0.5) * step) | 0),
+                  py = Math.min(P - 1, ((v + 0.5) * step) | 0);
+                const a = img[(py * P + px) * 4 + 3] / 255;
+                if (a > 0.25)
+                  cells.push([
+                    (u + 0.5) / DIE - 0.5,
+                    (v + 0.5) / DIE - 0.5,
+                    a * (0.72 + 0.28 * rnd()),
+                  ]);
+              }
+            return cells;
+          })();
+          const pressFlower = (cx, cy, size, rot, mix, a, ar) => {
+            const cr = Math.cos(rot), sr = Math.sin(rot);
+            const nr = (size / 24) * 0.8;
+            for (const [u, v, w] of dieCells) {
+              const x = cx + (u * cr - v * sr) * size * ar;
+              const y = cy + (u * sr + v * cr) * size;
+              if (x < 0.02 || x > 0.98 || y < 0.02 || y > 0.98) continue;
+              mixDab(mix, x, y, nr, a * w);
+            }
+          };
+
           const spawnGen = () => {
             gen++;
             // local isotropic frame: offsets in units of height, mapped
             // through the aspect ratio so each bloom stays round
             const ar = host.clientHeight / Math.max(1, host.clientWidth);
+            // the stamped ground first: a few ghost presses of the
+            // six-petal die, rotated at random, in the hour's inks —
+            // instant, the way a press is
+            const nS = 4 + (Math.random() < 0.5 ? 1 : 0);
+            for (let i = 0; i < nS; i++)
+              pressFlower(
+                rand(0.07, 0.93),
+                rand(0.1, 0.88),
+                rand(0.09, 0.15),
+                rand(0, Math.PI * 2),
+                MIXES[palName][(gen + i) % 3],
+                rand(0.09, 0.14),
+                ar,
+              );
+            wc.dry(); // the ground sets crisp before anything wet arrives
             // a small bed: 2–4 flowers, each claiming its own column of
             // the sheet, smaller when in company
             const nF =
