@@ -102,6 +102,22 @@ const RECIPES = {
         D(0.2 + (i % 4) * 0.2, 0.27 + Math.floor(i / 4) * 0.23, 0.055, i, 0.85);
     },
   },
+  "cube-gravity": {
+    // a cube caught mid-tip: the faces get a moment to set, THEN the
+    // easel tips — a breath of gravity pulls true runs off the low
+    // edge and rights itself before everything streaks
+    pigments: ["hansa", "ultra", "cer", "umb"],
+    paint(wc, D, L) {
+      D(0.5, 0.26, 0.082, 0, 0.9); // lit top
+      D(0.43, 0.44, 0.075, 1, 0.9); // the two shaded faces
+      D(0.57, 0.43, 0.075, 2, 0.88);
+      L(0.46, 0.52, 0.43, 0.66, 1, 0.012, 0.75); // the pour off the low edge
+      L(0.52, 0.53, 0.5, 0.72, 2, 0.01, 0.65);
+      D(0.43, 0.7, 0.02, 1, 0.6); // where it lands
+      setTimeout(() => wc.gravityStrength(1.1), 7600);
+      setTimeout(() => wc.gravityStrength(0), 8800);
+    },
+  },
   "cube-mirror": {
     pigments: ["hansa", "cr", "ultra", "cer", "umb"],
     paint(wc, D, L) {

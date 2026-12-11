@@ -50,6 +50,44 @@ interpolation in the engine.
 - Strong sweeps (high `|vx,vy|`) still want `advectionMode('semilag')` to
   avoid the cardinal-cross artifact, exactly as with `stir()`.
 
+### Demos & pages
+- **The Pearl** (`demos/pearl.html`) grew from one hand-tuned portrait
+  into a studio: a reference shelf of models (Vermeer scan, Van Gogh,
+  LeWitt, a photograph, or one of yours), a generic painter that plans
+  passages by k-means and solves every two-pigment recipe from the
+  image — the solver dilutes each candidate toward paper to the
+  target's luma and the winning dilution rides along as the brush
+  load — five techniques (watercolour, oil, trichrome, a four-plate
+  CMYK process print, and a rubber-stamp press built on
+  `paintImage()`), tempo controls (the simulation always runs at full
+  rate; a faster sitting only shortens the painter's pauses), a
+  fine-tipped pen for the drawing pass that rides edge ridges instead
+  of breaking on them, and "the vermeer card" — the original
+  hand-tuned reading kept as a toggle. First demo to paint with the
+  LBNL pair: ivory-black keys the process print and anchors solved
+  darks; titanium-white cuts the oil dead colour and paints the oil
+  lights as bodycolour.
+- **The rubber stamp** (`demos/stamp.html`): a pad sim and a sheet
+  sim with a die between them — the rubber really carries sampled
+  pigment from pad to paper, prints ghost with every press, and blots
+  back onto the felt.
+- **The cookie tin** (`demos/cookies.html`): four seeded holiday
+  recipes on one 8-channel sheet; the star stencil is `maskPath()`
+  jam, a bite is `lift()`.
+- **The mixing palette** (`demos/mixing-palette.html`, plus the
+  paintbench's porcelain palette): wells, a rag, an eyedropper that
+  lifts blends back onto the brush, pre-mixed deposit, tilt-the-desk
+  gravity.
+- **The gravity cube** (`demos/cube-gravity.html`): six live sheets
+  are the faces of a cube; tip it and each face feels gravity in its
+  own frame, paint pouring over the edges onto the neighbour.
+- **The distillery** (`demos/distillery.html`): watercolor
+  chromatography.
+- **The landing page**: the hero now presses a ground of ghost
+  flower stamps (the rubber-stamp demo's six-petal die) beneath every
+  bloom generation; the gravity cube is seated in the Paintings wall
+  with its own engine-baked plate.
+
 ## [2.6.2] — 2026-12-08
 
 **The GPU sim goes N-channel — any palette length runs on the GPU**

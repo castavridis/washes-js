@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Washes v1.0.25 — live engine, after Curtis et al. 1997</title>
+<title>Washes v1.0.26 — live engine, after Curtis et al. 1997</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Crimson+Pro:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -2238,7 +2238,7 @@
     <div class="docs-grid">
       <aside class="docs-nav" aria-label="Documentation table of contents">
         <div class="docs-nav-title">Washes</div>
-        <div class="docs-nav-subtitle">v1.0.25</div>
+        <div class="docs-nav-subtitle">v1.0.26</div>
         <nav>
           <!-- v0.21 — accordion sections. Each .docs-nav-group has a
                button-styled header (.docs-nav-section) plus a list of
@@ -2420,6 +2420,7 @@
             </button>
             <div class="docs-nav-items">
               <a href="#changelog" class="docs-nav-item">All versions</a>
+              <a href="#cl-1-0-26" class="docs-nav-item">v1.0.26 — the demo shelf fills</a>
               <a href="#cl-1-0-25" class="docs-nav-item">v1.0.25 — engine 2.6, the full arc</a>
               <a href="#cl-1-0-24" class="docs-nav-item">v1.0.24 — engine 2.6 on tap</a>
               <a href="#cl-1-0-23" class="docs-nav-item">v1.0.23 — stage above the fold</a>
@@ -6065,6 +6066,44 @@ node washes-test-harness.js ./watercolor-lib.js all</pre>
           standalone <code>.html</code> file kept in <code>/mnt/user-data/outputs/</code>
           so you can always go back to a previous version's exact behavior.
         </p>
+
+        <!-- ===== v1.0.26 ===== -->
+        <h2 id="cl-1-0-26">v1.0.26 &mdash; the demo shelf fills</h2>
+        <p>
+          Docs-only for this page; the news is the shelf around it. The
+          engine gained its first true black and body-color white
+          (<code>ivory-black</code>, <code>titanium-white</code> &mdash;
+          the LBNL pair, library now 14 records) and
+          <code>stirLine()</code> for velocity along a segment; the
+          demos put both to work.
+        </p>
+        <h3>Added</h3>
+        <ul class="docs-list">
+          <li><span class="cl-tag cl-feature">demo</span>
+            <strong>The Pearl becomes a studio.</strong> A reference
+            shelf of models, passages planned by k-means with every
+            two-pigment recipe solved from the image (candidates are
+            diluted toward paper to the target's value, and the winning
+            dilution becomes the brush load), five techniques &mdash;
+            watercolour, oil, trichrome, a four-plate process print
+            keyed in ivory black, and a rubber-stamp press on
+            <code>paintImage()</code> &mdash; tempo controls, a
+            fine-tipped drawing pen, and the original hand-tuned
+            Vermeer reading kept as a card.</li>
+          <li><span class="cl-tag cl-feature">demo</span>
+            <strong>New rooms on the shelf.</strong> The rubber stamp
+            (a die that really carries pigment from pad to paper), the
+            cookie tin (four seeded recipes, bites are
+            <code>lift()</code>), the mixing palette (wells, rag,
+            eyedropper), the gravity cube (six live sheets are the
+            faces; paint pours over the edges), and the distillery
+            (watercolor chromatography).</li>
+          <li><span class="cl-tag cl-feature">landing</span>
+            <strong>A stamped ground under the hero.</strong> Every
+            bloom generation now grows over ghost presses of the stamp
+            demo's six-petal die, in the hour's own inks, dried crisp
+            the instant they land.</li>
+        </ul>
 
         <!-- ===== v1.0.25 ===== -->
         <h2 id="cl-1-0-25">v1.0.25 &mdash; engine 2.6, the full arc</h2>
