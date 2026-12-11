@@ -182,6 +182,15 @@
     </div>
 
     <div class="grp">
+      <div class="lab">Mixing palette — page state</div>
+      <div class="row">
+        <button class="pill" id="wipePalette">Wipe palette</button>
+      </div>
+      <div class="mini" id="paletteReadout">palette — clean porcelain</div>
+      <div class="mini">The porcelain slab right of the cakes holds four mixing wells. Swirl a loaded brush in one and it sheds pigment and water into a pool; keep swirling and pool and bristles trade until they hold the same mix — rose then blue in one well makes a violet the brush carries to the sheet. Pools are rendered with the engine's own Kubelka-Munk mixing (<code class="api">pigmentColor({ K, S })</code>), the same subtractive law as the strokes, and they dry to a glaze a wet brush re-wets. The linen rag beside the slab (or this button) wipes the porcelain clean. (No engine call — the wells live in the page; the mix reaches the engine as the brush's per-channel <code class="api">stroke()</code> strengths.)</div>
+    </div>
+
+    <div class="grp">
       <div class="lab">Sheet — <code class="api">clearPaint() · reset()</code></div>
       <div class="row">
         <button class="pill" id="clear">clearPaint()</button>
@@ -192,7 +201,7 @@
 
     <div class="grp">
       <div class="lab">How the bench maps to the API</div>
-      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code>, an inch of pigment each — the status line reads out how much is left under the brush, and a spot worked through to the pan stops giving · paper → <code class="api">stroke(nx, ny, { pigment })</code> · bristle squash → wider <code class="api">nradius</code> and stronger strokes · a parched brush fades — <code class="api">waterLoad(x)</code> and stroke strength sink to zero · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code> · masking fluid and its eraser → <code class="api">mask(nx, ny, w, h) · unmask(…)</code> (tap the amber jar or the crepe block by the brush rest) · the 🎨 cake drawer under the table swaps tray slots via <code class="api">palette([a, b, c])</code> — three cakes, always. The sheet in the scene is the engine's live canvas, textured onto the paper.</div>
+      <div class="mini">Glass → <code class="api">waterLoad(x)</code> · cakes → <code class="api">paintLoad(x)</code>, an inch of pigment each — the status line reads out how much is left under the brush, and a spot worked through to the pan stops giving · paper → <code class="api">stroke(nx, ny, { pigment })</code> · bristle squash → wider <code class="api">nradius</code> and stronger strokes · a parched brush fades — <code class="api">waterLoad(x)</code> and stroke strength sink to zero · a clean wet brush lifts paint — <code class="api">stroke(…, { pigment: 'water' })</code> · masking fluid and its eraser → <code class="api">mask(nx, ny, w, h) · unmask(…)</code> (tap the amber jar or the crepe block by the brush rest) · the mixing palette blends pools with the engine's own K/S math — <code class="api">pigmentColor({ K, S }, { thickness })</code> — and the brush carries the blend as per-channel stroke strengths · the 🎨 cake drawer under the table swaps tray slots via <code class="api">palette([a, b, c])</code> — three cakes, always. The sheet in the scene is the engine's live canvas, textured onto the paper.</div>
     </div>
   </aside>
 

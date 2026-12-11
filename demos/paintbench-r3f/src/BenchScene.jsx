@@ -42,6 +42,9 @@ export const L = {
     { slot: 1, x: -0.6 },
     { slot: 2, x: 2.6 },
   ],
+  // the porcelain mixing palette, right of the cake row; the rag beside it
+  palette: { x: 6.3, z: 4.9, w: 3.1, d: 2.3, h: 0.3, wellR: 0.55 },
+  rag: { x: 8.5, z: 6.4 },
   floorY: -9.05, // where things land after rolling off the table
 };
 
@@ -1090,6 +1093,136 @@ function Cake({ sim, targets, phys, slot, x }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// The porcelain mixing palette: four wells on a knockable porcelain slab.
+// A loaded brush swirled in a well sheds pigment and water into a POOL; pool
+// and bristles trade until they hold the same mix (sim.swirlWell), so a few
+// circles blend rose and blue into one violet the brush carries off. Pools
+// dry to a glaze (sim.age) a wet brush re-wets; the linen rag beside the
+// slab wipes the whole palette clean on a tap.
+const WELL_POS = [[-0.72, -0.52], [0.72, -0.52], [-0.72, 0.52], [0.72, 0.52]];
+
+function MixingPalette({ sim, targets, phys, hover }) {
+  const P = L.palette;
+  const body = useRef();
+  const ragBody = useRef();
+  const poolMats = useRef([]);
+  const poolMeshes = useRef([]);
+  const rimMats = useRef([]);
+  const ragMat = useRef();
+
+  useEffect(() => {
+    // resetBench stands both back where they started, like any other prop
+    phys.propBodies.palette = { body, home: [P.x, 0.02, P.z], rot: [0, 0, 0] };
+    phys.propBodies.rag = { body: ragBody, home: [L.rag.x, 0.02, L.rag.z], rot: [0, 0.4, 0] };
+    phys.wellWorldPos = (i) => { // where a well sits NOW — smoke tests aim here
+      const m = targets['well_' + i];
+      if (!m) return null;
+      const v = new THREE.Vector3();
+      m.getWorldPosition(v);
+      return [v.x, v.y, v.z];
+    };
+  }, [phys, targets, P]);
+
+  useFrame(() => {
+    if (body.current) capSpeed(body.current, 25, 25);
+    if (ragBody.current) capSpeed(ragBody.current, 25, 25);
+    const tNow = performance.now();
+    for (let i = 0; i < WELL_POS.length; i++) {
+      const mat = poolMats.current[i], mesh = poolMeshes.current[i];
+      if (!mat || !mesh) continue;
+      const info = sim.wellInfo(i); // KM-true pool color, cached in the sim
+      const vol = Math.min(1, info.tot + info.water);
+      mesh.visible = vol > 0.02;
+      if (mesh.visible) {
+        mesh.scale.setScalar(0.45 + 0.55 * vol); // fuller pools reach the rim
+        if (info.rgb) {
+          // the KM render is already "pigment over porcelain": show it near
+          // opaque, or the pool pales twice
+          setRGB255(mat.color, info.rgb);
+          mat.opacity = clamp(0.35 + info.tot * 2.2, 0.35, 0.95);
+        } else { // pure water: a glassy sheen on the porcelain
+          mat.color.setRGB(0.78, 0.85, 0.9);
+          mat.opacity = 0.16 + 0.2 * info.water;
+        }
+        mat.roughness = lerp(0.65, 0.05, clamp(info.water * 3, 0, 1)); // dries matte
+      }
+      const rm = rimMats.current[i];
+      if (rm) {
+        rm.emissiveIntensity = (hover.visible && hover.zone === 'well' && hover.well === i)
+          ? 0.22 + 0.1 * Math.sin(tNow / 200)
+          : idleGlow(tNow / 320, 0.05);
+      }
+    }
+    if (ragMat.current) {
+      ragMat.current.emissiveIntensity = (hover.visible && hover.zone === 'rag')
+        ? 0.3 + 0.1 * Math.sin(tNow / 200)
+        : idleGlow(tNow / 320, 0.06);
+    }
+  });
+
+  return (
+    <group>
+      <RigidBody ref={body} name="palette" position={[P.x, 0.02, P.z]} colliders={false}
+        friction={1.0} restitution={0.08} linearDamping={1.1} angularDamping={1.1}>
+        <CuboidCollider args={[P.w / 2, P.h / 2, P.d / 2]} position={[0, P.h / 2, 0]} density={1.6} />
+        {/* the porcelain slab */}
+        <mesh position={[0, P.h / 2, 0]} castShadow receiveShadow
+          ref={(m) => { targets.paletteSlab = m; if (m) m.userData.zone = 'bench'; }}>
+          <boxGeometry args={[P.w, P.h, P.d]} />
+          <meshStandardMaterial color="#f4f0e6" roughness={0.3} />
+        </mesh>
+        {WELL_POS.map(([wx, wz], i) => (
+          <group key={i} position={[wx, P.h, wz]}>
+            {/* raised porcelain rim; glows under the pointer */}
+            <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} castShadow>
+              <torusGeometry args={[P.wellR, 0.05, 10, 28]} />
+              <meshStandardMaterial color="#efe9db" roughness={0.35}
+                emissive="#7fb7e8" emissiveIntensity={0}
+                ref={(m) => { rimMats.current[i] = m; }} />
+            </mesh>
+            {/* the well's floor, a shade deeper than the slab */}
+            <mesh position={[0, 0.006, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[P.wellR, 24]} />
+              <meshStandardMaterial color="#e9e3d4" roughness={0.5} />
+            </mesh>
+            {/* the pool: colored by the sim's Kubelka-Munk mix */}
+            <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}
+              visible={false} renderOrder={2}
+              ref={(m) => { poolMeshes.current[i] = m; }}>
+              <circleGeometry args={[P.wellR * 0.88, 24]} />
+              <meshStandardMaterial transparent opacity={0} depthWrite={false}
+                ref={(m) => { poolMats.current[i] = m; }} />
+            </mesh>
+            {/* generous, LOW pick volume (the brush presses to its top face) */}
+            <mesh visible={false} position={[0, 0.05, 0]}
+              ref={(m) => { targets['well_' + i] = m; if (m) { m.userData.zone = 'well'; m.userData.well = i; } }}>
+              <cylinderGeometry args={[P.wellR + 0.12, P.wellR + 0.12, 0.1, 12]} />
+              <meshBasicMaterial />
+            </mesh>
+          </group>
+        ))}
+      </RigidBody>
+      {/* the folded linen rag: tap it to wipe every pool off the porcelain */}
+      <RigidBody ref={ragBody} name="rag" position={[L.rag.x, 0.02, L.rag.z]}
+        rotation={[0, 0.4, 0]} colliders={false}
+        friction={1.2} restitution={0.1} linearDamping={1.0} angularDamping={1.0}>
+        <CuboidCollider args={[0.5, 0.1, 0.36]} position={[0, 0.1, 0]} density={0.3} />
+        <mesh position={[0, 0.1, 0]} castShadow receiveShadow
+          ref={(m) => { targets.rag = m; if (m) m.userData.zone = 'rag'; }}>
+          <boxGeometry args={[1.0, 0.2, 0.72]} />
+          <meshStandardMaterial color="#efe8d8" roughness={0.95}
+            emissive="#7fb7e8" emissiveIntensity={0} ref={ragMat} />
+        </mesh>
+        <mesh position={[0.1, 0.24, -0.07]} rotation={[0, -0.3, 0]} castShadow>
+          <boxGeometry args={[0.62, 0.1, 0.46]} />
+          <meshStandardMaterial color="#e7dfcc" roughness={0.95} />
+        </mesh>
+      </RigidBody>
+    </group>
+  );
+}
+
 // Brush collider arming uses collision groups, not setEnabled: on this rapier
 // build a collider disabled mid-contact kept colliding (observed: the glass
 // "stuck" to the exiting brush), while group changes always take effect.
@@ -1561,7 +1694,7 @@ function BrushRig({ sim, hover, phys, targets }) {
     const zone = hover.zone;
     let hasSurf = false;
     nrm.set(0, 1, 0);
-    if (zone === 'paper' || zone === 'bench' || zone === 'cake') {
+    if (zone === 'paper' || zone === 'bench' || zone === 'cake' || zone === 'well' || zone === 'rag') {
       hasSurf = true;
       sPt.copy(hover.point);
       if (zone === 'paper' && targets.paper) {
@@ -1774,7 +1907,7 @@ function PointerRig({ sim, targets, hover, phys }) {
   const ndc = useMemo(() => new THREE.Vector2(), []);
   const gpos = useMemo(() => new THREE.Vector3(), []);
   const gup = useMemo(() => new THREE.Vector3(), []);
-  const flow = useRef({ prevPaper: null, prevCake: null, frameDrag: null }).current;
+  const flow = useRef({ prevPaper: null, prevCake: null, prevWell: null, frameDrag: null }).current;
   const fdV1 = useMemo(() => new THREE.Vector3(), []);
   const fdN = useMemo(() => new THREE.Vector3(), []);
   const fdQ = useMemo(() => new THREE.Quaternion(), []);
@@ -1804,6 +1937,7 @@ function PointerRig({ sim, targets, hover, phys }) {
         out.pig = h.object.userData.pig;
         if (h.uv) { out.cu = h.uv.x; out.cv = 1 - h.uv.y; } // where on the slab
       }
+      if (zone === 'well') out.well = h.object.userData.well;
       if (zone === 'brushpick') out.brushId = h.object.userData.brushId;
       if (zone === 'drawercake') { out.slug = h.object.userData.slug; out.label = h.object.userData.label; }
       if (zone === 'toolpick') out.toolId = h.object.userData.toolId;
@@ -1822,6 +1956,7 @@ function PointerRig({ sim, targets, hover, phys }) {
     function leaveZone(zone) {
       if (zone === 'paper') { sim.wc.penUp(); flow.prevPaper = null; }
       if (zone === 'cake') flow.prevCake = null;
+      if (zone === 'well') flow.prevWell = null;
       if (zone === 'glass') sim.endDip();
     }
 
@@ -1834,6 +1969,7 @@ function PointerRig({ sim, targets, hover, phys }) {
       hover.upright = c.upright !== false;
       hover.brushId = c.brushId;
       hover.toolId = c.toolId;
+      hover.well = c.well;
       sim.hoverPig = c.pig || null;
       // pen pressure as reported; real touch force (iOS) or contact width
       // (Android) where the device gives one; the familiar 0.7 for a mouse
@@ -1882,6 +2018,10 @@ function PointerRig({ sim, targets, hover, phys }) {
         phys.cakeDrawer.selectSlot(sim.PIGS.indexOf(c.pig));
         return;
       }
+      if (c.zone === 'rag') {
+        sim.wipeWells(); // the linen rag wipes every pool off the porcelain
+        return;
+      }
       if (c.zone === 'pitcher') {
         // the porcelain pitcher pours: fresh water, goblet righted and refilled
         if (phys.startPour && phys.startPour()) {
@@ -1906,6 +2046,8 @@ function PointerRig({ sim, targets, hover, phys }) {
         sim.dabAt(c.nx, c.ny, true);
       } else if (c.zone === 'cake') {
         flow.prevCake = c.point.clone();
+      } else if (c.zone === 'well') {
+        flow.prevWell = c.point.clone();
       } else if (c.zone === 'glass' && sim.glass.spilled) {
         sim.status('// the glass is empty — Fresh water refills it');
       }
@@ -1947,6 +2089,7 @@ function PointerRig({ sim, targets, hover, phys }) {
         sim.brush.zone = c.zone;
         if (c.zone === 'paper') { flow.prevPaper = { nx: c.nx, ny: c.ny }; sim.dabAt(c.nx, c.ny, true); return; }
         if (c.zone === 'cake') { flow.prevCake = c.point.clone(); return; }
+        if (c.zone === 'well') { flow.prevWell = c.point.clone(); return; }
       }
       if (c.zone === 'paper' && flow.prevPaper) {
         const dist = Math.hypot(c.nx - flow.prevPaper.nx, c.ny - flow.prevPaper.ny);
@@ -1956,6 +2099,9 @@ function PointerRig({ sim, targets, hover, phys }) {
       } else if (c.zone === 'cake' && flow.prevCake && c.pig) {
         sim.swirlCake(c.pig, c.point.distanceTo(flow.prevCake), c.cu, c.cv);
         flow.prevCake = c.point.clone();
+      } else if (c.zone === 'well' && flow.prevWell && c.well != null) {
+        sim.swirlWell(c.well, c.point.distanceTo(flow.prevWell));
+        flow.prevWell = c.point.clone();
       }
     }
 
@@ -2085,6 +2231,7 @@ export function BenchScene({ sim, fx = true, lite = false }) {
             <Glass sim={sim} targets={targets} phys={phys} hover={hover} />
             <Puddle sim={sim} phys={phys} />
             {L.cakes.map((c) => <Cake key={c.slot} sim={sim} targets={targets} phys={phys} slot={c.slot} x={c.x} />)}
+            <MixingPalette sim={sim} targets={targets} phys={phys} hover={hover} />
             <Props sim={sim} phys={phys} targets={targets} hover={hover} lite={lite} />
             <BrushRack sim={sim} targets={targets} hover={hover} />
             <CakeDrawer3D sim={sim} targets={targets} phys={phys} hover={hover} />

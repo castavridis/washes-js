@@ -172,6 +172,7 @@ $('fresh').addEventListener('click', function () {
   sim.freshWater();
   if (sim.phys) sim.phys.rightGlass(); // a refilled glass is an upright glass
 });
+$('wipePalette').addEventListener('click', function () { sim.wipeWells(); });
 $('clear').addEventListener('click', function () {
   wc.clearPaint(); wc.dry();
   status('clearPaint() → dry()');
@@ -230,4 +231,4 @@ setInterval(function () {
     + Math.max(0.35, mk.alpha).toFixed(2) + ')';
 }, 250);
 
-status("create({ layering: 'glaze' }) · dry() — dip the glass, swirl a cake, paint. Mind the glass: the bench is rigid-body physics now, and it tips.");
+status("create({ layering: 'glaze' }) · dry() — dip the glass, swirl a cake, mix a pool on the porcelain palette, paint. Mind the glass: the bench is rigid-body physics now, and it tips.");

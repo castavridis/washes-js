@@ -22,6 +22,12 @@ export const T = {
   CAKE_DEPTH: 1.0,          // a fresh slab holds a full INCH of pigment (1.0 = 1")
   CAKE_ERODE: 0.12,         // inches carved at the swirl's centre per unit of grinding
   CAKE_SUPPLY_FADE: 0.2,    // pickups only thin over the last fifth-inch above the pan
+  WELL_COUNT: 4,            // mixing wells on the porcelain palette
+  WELL_WATER_CAP: 1.0,      // a well pool holds about one brushful
+  WELL_SHED: 0.5,           // per world unit swirled: brush load shed into the pool
+  WELL_PICK: 0.55,          // per world unit swirled: pool pigment climbing back up
+  WELL_WATER_XFER: 1.2,     // per world unit: water seeking its level, brush <-> pool
+  WELL_EVAP: 0.012,         // pool water lost per second — a pool dries in a minute or so
 };
 
 // the depth field: how much of the inch is left under each spot of a slab
@@ -238,6 +244,12 @@ export function createSim(hostEl, statusFn) {
     return false;
   }
   const cakes = Object.fromEntries(PIGS.map((k) => [k, freshCake()]));
+  // the porcelain mixing palette: a row of wells, each holding a POOL — so
+  // much water and so much of each pigment. The brush and a pool exchange both
+  // ways (mixing IS the exchange reaching equilibrium); pools dry out slowly,
+  // leaving a glaze of pigment a wet brush can re-wet, exactly like the lid
+  // of a real paintbox.
+  const wells = Array.from({ length: T.WELL_COUNT }, () => ({ pigs: zeroByPig(), water: 0 }));
   const dip = { active: false, maxDepth: 0, gained: 0 };
   const wisps = [];   // {dx, dz, y01, r, a, vy, color} — glass-local; y01: 1 surface → 0 bottom
   const ripples = []; // {dx, dz, r, a} — on the water surface
@@ -540,6 +552,122 @@ export function createSim(hostEl, statusFn) {
     try { return wc.wetDarken() * 0.3; } catch (e) { return 0.165; }
   }
 
+  // ---- the mixing palette ---------------------------------------------------
+  let wellEchoAt = 0;
+  function wellTotal(idx) {
+    let t = 0;
+    for (const k of PIGS) t += wells[idx].pigs[k];
+    return t;
+  }
+  // Swirl the brush in a well: water seeks its level between bristles and
+  // pool, the brush sheds its load into the pool, and the pool climbs back
+  // into the bristles — a few circles and brush and pool hold the same mix.
+  function swirlWell(idx, dist) {
+    if (tool !== 'brush') return; // the masking kit stays off the porcelain
+    const w = wells[idx];
+    if (!w) return;
+    const d = Math.min(dist, 0.6); // one pointer event's worth of swirl
+    // water: the wetter side gives to the drier (the ferrule holds more than
+    // one pool, so the brush pays out less than the pool receives)
+    const xf = Math.min(1, d * T.WELL_WATER_XFER);
+    const dw = (brush.water - w.water) * 0.5 * xf;
+    if (dw > 0) {
+      const give = Math.min(dw, brush.water, T.WELL_WATER_CAP - w.water);
+      brush.water -= give * 0.5;
+      w.water += give;
+    } else if (dw < 0) {
+      const take = Math.min(-dw, w.water);
+      brush.water = Math.min(1, brush.water + take * 0.8);
+      w.water -= take * 0.5; // the pool clings to the porcelain
+    }
+    // pigment needs moisture to move: the pool's own water, or the brush
+    // re-wetting a dried glaze (paintbox-lid style)
+    const moist = clamp(w.water * 3, 0, 1);
+    const rewet = clamp(brush.water * 1.5, 0, 1);
+    // the brush sheds into the pool…
+    const shed = Math.min(0.9, d * T.WELL_SHED) * Math.min(1, 0.25 + brush.water);
+    for (const k of PIGS) {
+      const m = brush.pigs[k] * shed;
+      if (m > 0) { brush.pigs[k] -= m; w.pigs[k] = Math.min(1.5, w.pigs[k] + m); }
+    }
+    // …and the pool climbs back into the bristles
+    const pick = Math.min(0.8, d * T.WELL_PICK) * Math.max(moist, 0.5 * rewet);
+    for (const k of PIGS) {
+      const m = Math.min(w.pigs[k] * pick, Math.max(0, 1 - brush.pigs[k]));
+      if (m > 0) { w.pigs[k] -= m; brush.pigs[k] += m; }
+    }
+    const now = performance.now();
+    if (now - wellEchoAt > 350) {
+      wellEchoAt = now;
+      const tot = wellTotal(idx);
+      if (tot < 0.01 && w.water < 0.02) {
+        status('// well ' + (idx + 1) + ' — clean porcelain');
+      } else {
+        const parts = PIGS.filter((k) => tot > 0 && w.pigs[k] / Math.max(tot, 1e-6) > 0.1)
+          .map((k) => k + ' ' + w.pigs[k].toFixed(2));
+        status('// well ' + (idx + 1) + ' — ' + (parts.join(' · ') || 'a trace')
+          + ' · water ' + w.water.toFixed(2) + ' — the pool and the brush trade until they match');
+      }
+    }
+    updatePaletteReadout();
+  }
+  // what a well's pool looks like: the same Kubelka-Munk rendering as the
+  // brush tip, over white porcelain. Thickness follows the pigment AMOUNT
+  // alone — more water deepens the pool without changing pigment-per-area,
+  // so dilution doesn't pale the look (Beer-Lambert through a deeper pool).
+  const wellCache = Array.from({ length: T.WELL_COUNT }, () => ({ key: '', rgb: null }));
+  function wellInfo(idx) {
+    const w = wells[idx];
+    const tot = wellTotal(idx);
+    if (tot < 0.01) return { rgb: null, tot, water: w.water };
+    let rgb;
+    try {
+      const recs = wc.palette();
+      const K = [0, 0, 0], S = [0, 0, 0];
+      const t = Math.min(4, 0.3 + tot * 3.5);
+      let key = t.toFixed(2);
+      for (let i = 0; i < PIGS.length; i++) {
+        const wk = wells[idx].pigs[PIGS[i]] / tot;
+        key += '|' + wk.toFixed(2);
+        const rec = recs[i];
+        for (let c = 0; c < 3; c++) { K[c] += rec.K[c] * wk; S[c] += rec.S[c] * wk; }
+      }
+      const cache = wellCache[idx];
+      if (key !== cache.key) {
+        cache.key = key;
+        cache.rgb = hexRgb(wc.pigmentColor({ K, S }, { thickness: t, background: '#f6f3ea' }));
+      }
+      rgb = cache.rgb;
+    } catch (e) {
+      rgb = mixColor(w.pigs); // palette records without K/S: the old average
+    }
+    return { rgb, tot, water: w.water };
+  }
+  // the linen rag wipes every pool off the porcelain (page state, no engine call)
+  function wipeWells() {
+    for (const w of wells) {
+      for (const k of PIGS) w.pigs[k] = 0;
+      w.water = 0;
+    }
+    updatePaletteReadout();
+    status('// the rag wipes the palette — ' + T.WELL_COUNT + ' clean wells');
+  }
+  // the panel's live tally of what each well holds
+  let paletteEl = null;
+  function updatePaletteReadout() {
+    if (!paletteEl) paletteEl = document.getElementById('paletteReadout');
+    if (!paletteEl) return;
+    const lines = [];
+    for (let i = 0; i < wells.length; i++) {
+      const tot = wellTotal(i);
+      if (tot < 0.01 && wells[i].water < 0.02) continue;
+      const names = PIGS.filter((k) => tot > 0 && wells[i].pigs[k] / Math.max(tot, 1e-6) > 0.1);
+      lines.push('w' + (i + 1) + ' ' + (names.join('+') || 'water')
+        + ' Σ' + tot.toFixed(2) + (wells[i].water > 0.03 ? '' : ' (dry)'));
+    }
+    paletteEl.textContent = lines.length ? 'palette — ' + lines.join(' · ') : 'palette — clean porcelain';
+  }
+
   // ---- glass --------------------------------------------------------------
   // depth ∈ (0,1]: how far below the waterline the tip sits. dx ∈ [-1,1]: where
   // across the glass, for wisp/ripple placement. Called every frame while dipping.
@@ -641,7 +769,15 @@ export function createSim(hostEl, statusFn) {
       const c = cakes[k];
       if (c.damp > 0) c.damp = Math.max(0, c.damp - dt * 0.14);
     }
-    if (nowMs - murkReadAt > 250) { murkReadAt = nowMs; updateMurkReadout(); }
+    // palette pools evaporate slowly — the pigment stays as a dry glaze
+    for (const w of wells) {
+      if (w.water > 0) w.water = Math.max(0, w.water - dt * T.WELL_EVAP);
+    }
+    if (nowMs - murkReadAt > 250) {
+      murkReadAt = nowMs;
+      updateMurkReadout();
+      updatePaletteReadout();
+    }
   }
 
   // ---- the cake tray ------------------------------------------------------
@@ -672,11 +808,16 @@ export function createSim(hostEl, statusFn) {
     }
     PIGS[slot] = slug; // in place — every importer sees the live roster
     refreshColor(slug);
-    // the brush and the glass keep their channel contents under the new name…
+    // the brush, the glass, and the palette pools keep their channel contents
+    // under the new name…
     brush.pigs[slug] = brush.pigs[oldSlug] || 0;
     glass.murk[slug] = glass.murk[oldSlug] || 0;
     delete brush.pigs[oldSlug];
     delete glass.murk[oldSlug];
+    for (const w of wells) {
+      w.pigs[slug] = w.pigs[oldSlug] || 0;
+      delete w.pigs[oldSlug];
+    }
     // …but the cake itself is a fresh, dry, unstained slab: a new mini wash
     // for the swapped slot, and the other minis re-read the palette so their
     // stain channels recolor with it
@@ -696,7 +837,7 @@ export function createSim(hostEl, statusFn) {
 
   return {
     wc, T, PIGS, COLORS, BRUSH_R,
-    brush, glass, cakes, dip, wisps, ripples,
+    brush, glass, cakes, dip, wisps, ripples, wells,
     status, setupSheet,
     totalPigs, mixColor, murkColor, fadeFactor, dominantPig,
     dabAt, depleteOnPaper, swirlCake, dipTick, endDip, spillGlass, freshWater,
@@ -704,5 +845,6 @@ export function createSim(hostEl, statusFn) {
     BRUSHES, pickBrush, brushScale, activeBrushIndex, tipColor,
     DRAWER_CAKES, cakeStainInfo, dampFactor, setTool, activeTool, cakeWashCanvas,
     cakeDepth, cakeDepthAt,
+    swirlWell, wellInfo, wipeWells,
   };
 }

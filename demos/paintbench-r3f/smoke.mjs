@@ -379,6 +379,76 @@ await page.screenshot({ path: path.join(outDir, 'smoke-refilled.png') });
   await page.mouse.down(); await page.mouse.up();
 }
 
+// 15) the mixing palette: shed two pigments into one well, the pool holds the
+// mix, a rinsed brush picks the blend back up, and the rag wipes it all off
+{
+  // a swirl path inside a well, built around its live world position
+  const wellPts = async (i) => {
+    const c = await page.evaluate((j) => window.__bench.phys.wellWorldPos(j), i);
+    const o = [[0, 0], [0.25, 0.1], [0, 0.25], [-0.25, 0], [0, -0.25], [0.25, -0.1], [0, 0.2]];
+    return o.map(([dx, dz]) => [c[0] + dx, c[1] + 0.05, c[2] + dz]);
+  };
+  const dipGlass = async (ms) => {
+    const p = await pt(...GLASS_FRONT);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down(); await page.waitForTimeout(ms); await page.mouse.up();
+  };
+  // load the slot-0 cake, lay it into well 1
+  await dipGlass(900);
+  await dragWorld([
+    [-4.3, 0.9, 5.0], [-3.6, 0.9, 4.7], [-3.2, 0.9, 5.2], [-3.6, 0.9, 5.7],
+    [-4.3, 0.9, 5.3], [-3.4, 0.9, 4.8],
+  ]);
+  await dragWorld(await wellPts(0));
+  // rinse, load the slot-1 cake, and swirl the SAME well: the pool mixes
+  await dipGlass(1200);
+  await dragWorld([
+    [-1.1, 0.9, 5.0], [-0.4, 0.9, 4.7], [0, 0.9, 5.2], [-0.4, 0.9, 5.7],
+    [-1.1, 0.9, 5.3], [-0.2, 0.9, 4.8],
+  ]);
+  await dragWorld(await wellPts(0));
+  const pool = await page.evaluate(() => {
+    const b = window.__bench, w = b.wells[0];
+    return { p0: +w.pigs[b.PIGS[0]].toFixed(3), p1: +w.pigs[b.PIGS[1]].toFixed(3), water: +w.water.toFixed(3) };
+  });
+  console.log('well 1 pool after two pigments:', pool);
+  if (!(pool.p0 > 0.01)) fails.push(`the pool should hold the first pigment, got ${JSON.stringify(pool)}`);
+  if (!(pool.p1 > 0.01)) fails.push(`the pool should hold the second pigment too, got ${JSON.stringify(pool)}`);
+  if (!(pool.water > 0.02)) fails.push(`the pool should hold water, got ${JSON.stringify(pool)}`);
+  // rinse the brush, then swirl the pool: the brush comes away with the MIX
+  await dipGlass(1600);
+  const before = await page.evaluate(() => {
+    const b = window.__bench;
+    return { p0: b.brush.pigs[b.PIGS[0]], p1: b.brush.pigs[b.PIGS[1]] };
+  });
+  await dragWorld(await wellPts(0));
+  const picked = await page.evaluate(() => {
+    const b = window.__bench;
+    return { p0: +b.brush.pigs[b.PIGS[0]].toFixed(3), p1: +b.brush.pigs[b.PIGS[1]].toFixed(3) };
+  });
+  console.log('brush load before/after the pool pickup:', before, picked);
+  if (!(picked.p0 > before.p0 + 0.005 && picked.p1 > before.p1 + 0.005)) {
+    fails.push(`the brush should pick the two-pigment mix back up, before ${JSON.stringify(before)} after ${JSON.stringify(picked)}`);
+  }
+  // the linen rag wipes everything off the porcelain
+  const rag = await page.evaluate(() => {
+    const t = window.__bench.phys.propBodies.rag.body.current.translation();
+    return [t.x, t.y + 0.2, t.z];
+  });
+  const rp = await pt(...rag);
+  await page.mouse.move(rp.x, rp.y);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(200);
+  const wiped = await page.evaluate(() => {
+    const b = window.__bench;
+    let t = 0;
+    for (const w of b.wells) { t += w.water; for (const k of b.PIGS) t += w.pigs[k]; }
+    return +t.toFixed(3);
+  });
+  console.log('palette total after the rag:', wiped, '·', await page.locator('#paletteReadout').textContent());
+  if (wiped > 0.001) fails.push(`the rag should wipe the palette clean, total ${wiped}`);
+}
+
 if (fails.length) { console.error('PHYSICS FAILS:'); fails.forEach((f) => console.error(' -', f)); }
 
 // gauge sanity
@@ -411,7 +481,7 @@ const measureFps = () => page.evaluate(() => new Promise((res) => {
 }));
 const fpsFull = await measureFps();
 
-// 15) lite mode: minimal environment, the sim at full speed — still paints
+// 16) lite mode: minimal environment, the sim at full speed — still paints
 {
   await page.goto(`http://127.0.0.1:${port}/demos/paintbench.html?lite=1`);
   await page.waitForFunction(() => typeof window.__bench?.phys?.easelDeg === 'function', null, { timeout: 30000 });
