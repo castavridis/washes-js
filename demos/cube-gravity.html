@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — the gravity cube</title>
+<style>
+  :root{ --bg:#0c0e11; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32;
+    --accent:#5fa8d3; --chip:rgba(22,24,30,0.88); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial;
+    overflow:hidden; overscroll-behavior:none; }
+
+  #stage{ position:fixed; inset:0; touch-action:none; }
+  #stage canvas{ display:block; width:100%; height:100%; }
+
+  /* the six working sheets live off-screen; their canvases are the cube's textures */
+  #simbank{ position:fixed; left:-9999px; top:0; }
+
+  .hud{ position:absolute; display:flex; gap:10px; pointer-events:none; z-index:9; }
+  .hud > *{ pointer-events:auto; }
+  #status, #hint{ pointer-events:none; }
+
+  #hudTop{ top:0; left:0; right:0; padding:14px 16px; align-items:flex-start;
+    justify-content:space-between; }
+  #brand{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:9px 14px; backdrop-filter:blur(6px); max-width:560px; }
+  #brand h1{ font-size:14px; margin:0; letter-spacing:.2px; }
+  #brand .subline{ font-size:11px; color:var(--dim); }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+
+  button.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer;
+    backdrop-filter:blur(6px); }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+
+  #hudBottom{ left:0; right:0; bottom:0; padding:12px 16px 14px; align-items:flex-end;
+    justify-content:space-between; flex-wrap:wrap; }
+  .panel{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:10px 13px; backdrop-filter:blur(6px); display:flex; flex-direction:column; gap:7px; }
+  .row{ display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+  .gtag{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; }
+  input[type=range]{ accent-color:var(--accent); width:130px; }
+  .val{ font:12px/1 ui-monospace,Menlo,Consolas,monospace; color:var(--accent); min-width:34px; }
+  #status{ background:var(--chip); border:1px solid var(--line); border-radius:9px;
+    padding:7px 11px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--accent);
+    max-width:520px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #hint{ font-size:11px; color:var(--dim); padding:4px 2px; }
+
+  @media (max-width: 760px){
+    #brand{ max-width:72vw; }
+    #status{ max-width:92vw; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="simbank"></div>
+
+<div class="hud" id="hudTop">
+  <div id="brand">
+    <h1>Washes — the gravity cube</h1>
+    <div class="subline">six live sheets are the cube's faces, each born loaded with its own
+      pigment — tip the cube and the wet paint obeys the one true down:
+      <code class="api">gravityVector(g·u, g·v)</code> per face, every frame
+      (<code class="api">edgeMode('closed-gravity')</code>), and whatever gathers at a
+      downhill edge pours onto the neighbouring face — <code class="api">sample()</code>
+      reads the strip, a <code class="api">'lift'</code> dab takes it off,
+      <code class="api">grid.paint()</code> lays it down around the corner</div>
+  </div>
+</div>
+
+<div class="hud" id="hudBottom">
+  <div class="panel">
+    <div class="gtag">the cube</div>
+    <div class="row">
+      <button class="pill on" id="tumble" title="slow auto-tumble; drag to tip it yourself">tumble</button>
+      <button class="pill on" id="replenish" title="each face wells fresh home pigment up on its uphill side whenever it runs low">replenish</button>
+      <button class="pill on" id="runs" title="runs(true) + runFront(0.6) — fingered run fronts downhill">runs</button>
+      <button class="pill" id="reink" title="reload every face with its own pigment">re-ink</button>
+      <button class="pill" id="mist" title="rewet() all six — dried paint starts moving again">mist</button>
+      <button class="pill" id="dryall" title="dry() all six — freeze the painting where gravity left it">dry</button>
+    </div>
+    <div class="row">
+      <span class="gtag">gravityStrength</span>
+      <input type="range" id="gslider" min="0" max="0.3" step="0.01" value="0.16">
+      <span class="val" id="gval">0.16</span>
+      <span class="gtag">edge bleed</span>
+      <input type="range" id="bslider" min="0" max="1" step="0.05" value="0.70">
+      <span class="val" id="bval">0.70</span>
+      <span class="gtag" title="spin → centrifugal: whipping the cube flips faces to gravityDirection('radial') and the ink flies outward">ink throw</span>
+      <input type="range" id="tslider" min="0" max="1.5" step="0.05" value="0.70">
+      <span class="val" id="tval">0.70</span>
+    </div>
+    <div id="hint">drag = tip the cube (gravity stays world-down) · whip it = the spin throws ink outward · double-click a face = pour a dollop</div>
+  </div>
+  <div id="status">waking the six sheets…</div>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="cube-gravity.bundle.js"></script>
+</body>
+</html>
