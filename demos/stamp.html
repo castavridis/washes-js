@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — rubber stamp</title>
+<style>
+  :root{ --bg:#0c0e11; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32;
+    --accent:#5fa8d3; --chip:rgba(22,24,30,0.9); }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial;
+    overflow:hidden; overscroll-behavior:none; }
+
+  /* ── the desk ─────────────────────────────────────────────────── */
+  #desk{ position:fixed; inset:0; touch-action:none; cursor:none;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(255,255,255,0.05), rgba(0,0,0,0.35)),
+      repeating-linear-gradient(92deg, rgba(0,0,0,0.10) 0 2px, rgba(0,0,0,0) 2px 7px),
+      repeating-linear-gradient(88deg, rgba(255,246,224,0.05) 0 1px, rgba(0,0,0,0) 1px 11px),
+      linear-gradient(115deg,#4a3627,#5b4430 38%,#49352a 70%,#3c2b20);
+  }
+  @media (hover:none){ #desk{ cursor:auto; } }
+  .hud, .hud *{ cursor:auto; }
+  .hud button{ cursor:pointer; }
+
+  #bench{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    gap:clamp(18px,4vw,58px); padding:72px 20px 150px; flex-wrap:wrap; align-content:center; }
+
+  /* the tin of felt */
+  #tin{ position:relative; padding:12px; border-radius:16px;
+    background:linear-gradient(160deg,#9aa0a8,#5d636c 45%,#868d96 72%,#4c525a);
+    box-shadow:0 14px 34px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.5),
+      inset 0 -2px 4px rgba(0,0,0,0.45); }
+  #tin::after{ content:"PIGMENT · No.6"; position:absolute; left:50%; top:-22px;
+    transform:translateX(-50%); font:10px/1 ui-monospace,Menlo,monospace; letter-spacing:2.5px;
+    color:#c8ccd2; opacity:0.75; white-space:nowrap; }
+  #padSim{ position:relative; width:min(300px,38vw); height:min(200px,26vw); border-radius:7px;
+    overflow:hidden; background:#efe9df;
+    box-shadow:inset 0 3px 9px rgba(0,0,0,0.55), inset 0 -1px 2px rgba(0,0,0,0.3); }
+  #padSim canvas{ display:block; width:100%; height:100%; }
+
+  /* the sheet */
+  #sheet{ position:relative; border-radius:2px; background:#f7f0e6; overflow:hidden;
+    width:min(620px,54vw); aspect-ratio:4/3;
+    box-shadow:0 20px 55px rgba(0,0,0,0.55), 0 2px 10px rgba(0,0,0,0.45); }
+  #paperSim{ position:absolute; inset:0; }
+  #paperSim canvas{ display:block; width:100%; height:100%; }
+
+  /* ── the stamp that follows the hand ─────────────────────────── */
+  #stamp{ position:fixed; left:0; top:0; pointer-events:none; z-index:20; opacity:0;
+    transition:opacity .2s; will-change:transform; }
+  #stamp.seen{ opacity:1; }
+  /* footprint: where the die will land, tinted by its load */
+  #footprint{ position:absolute; transform:translate(-50%,-50%); opacity:0.5; }
+  #body{ position:absolute; left:0; top:0; transform:translate(-50%,-128%);
+    transition:transform .11s ease-out; filter:drop-shadow(0 16px 14px rgba(0,0,0,0.45)); }
+  #stamp.down #body{ transform:translate(-50%,-72%) scale(1.05,0.9); }
+  #stamp.down #footprint{ opacity:0.9; }
+  .knob{ width:34px; height:44px; margin:0 auto; border-radius:16px 16px 7px 7px;
+    background:linear-gradient(100deg,#7c5a38,#b98d5c 42%,#8a6540 70%,#5e421f);
+    box-shadow:inset 0 2px 2px rgba(255,255,255,0.35); }
+  .neck{ width:16px; height:9px; margin:0 auto;
+    background:linear-gradient(90deg,#6a4c2d,#a87f52 50%,#5e421f); }
+  .block{ width:84px; height:20px; margin:0 auto; border-radius:4px 4px 2px 2px;
+    background:linear-gradient(100deg,#8a6540,#c59a67 40%,#96714a 75%,#64482a);
+    box-shadow:inset 0 1px 1px rgba(255,255,255,0.3); }
+  .rubber{ width:80px; height:12px; margin:0 auto; border-radius:0 0 4px 4px;
+    background:linear-gradient(100deg,#8e3030,#c3524a 45%,#7c2a28);
+    box-shadow:inset 0 -2px 3px rgba(0,0,0,0.35); }
+
+  /* ── HUD ──────────────────────────────────────────────────────── */
+  .hud{ position:absolute; display:flex; gap:10px; pointer-events:none; z-index:30; }
+  .hud > *{ pointer-events:auto; }
+  #hudTop{ top:0; left:0; right:0; padding:14px 16px; align-items:flex-start;
+    justify-content:space-between; }
+  #brand{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:9px 14px; backdrop-filter:blur(6px); }
+  #brand h1{ font-size:14px; margin:0; letter-spacing:.2px; }
+  #brand .subline{ font-size:11px; color:var(--dim); max-width:430px; }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+
+  #hudBottom{ left:0; right:0; bottom:0; padding:12px 16px 14px; align-items:flex-end;
+    justify-content:space-between; flex-wrap:wrap; }
+  .panel{ background:var(--chip); border:1px solid var(--line); border-radius:12px;
+    padding:10px 13px; backdrop-filter:blur(6px); display:flex; flex-direction:column; gap:7px; }
+  .row{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .gtag{ font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.8px; }
+  button.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:6px 10px; font-size:13px; cursor:pointer;
+    display:inline-flex; align-items:center; gap:7px; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  .pill canvas{ width:26px; height:26px; background:#b24; border-radius:3px;
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,0.3); }
+  button.swatch{ width:26px; height:26px; border-radius:7px; border:1px solid rgba(0,0,0,0.4);
+    cursor:pointer; box-shadow:inset 0 2px 3px rgba(255,255,255,0.3), 0 1px 3px rgba(0,0,0,0.4); }
+  #textDie{ background:#101217; color:var(--ink); border:1px solid var(--line); border-radius:9px;
+    padding:6px 9px; font-size:13px; width:110px; text-transform:uppercase; }
+  #loadbar{ position:relative; height:5px; border-radius:3px; background:#101217; overflow:hidden;
+    border:1px solid var(--line); }
+  #loadfill{ position:absolute; inset:0; width:0%; background:linear-gradient(90deg,#b24a63,#5fa8d3); }
+  #status{ background:var(--chip); border:1px solid var(--line); border-radius:9px;
+    padding:7px 11px; font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--accent);
+    max-width:430px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #hint{ font-size:11px; color:var(--dim); padding:2px 2px; max-width:460px; }
+
+  @media (max-width:860px){
+    #bench{ padding:110px 12px 10px; gap:14px; align-content:flex-start; }
+    #padSim{ width:min(300px,44vw); height:min(200px,30vw); }
+    #sheet{ width:min(620px,92vw); }
+    #brand .subline{ display:none; }
+    #hint{ display:none; }
+    .panel{ padding:7px 9px; gap:5px; }
+    #status{ max-width:72vw; }
+    #hudBottom{ padding:8px 10px 10px; }
+  }
+</style>
+</head>
+<body>
+<div id="desk">
+  <div id="bench">
+    <div id="tin"><div id="padSim"></div></div>
+    <div id="sheet"><div id="paperSim"></div></div>
+  </div>
+
+  <div id="stamp">
+    <canvas id="footprint"></canvas>
+    <div id="body">
+      <div class="knob"></div><div class="neck"></div>
+      <div class="block"></div><div class="rubber"></div>
+    </div>
+  </div>
+
+  <div class="hud" id="hudTop">
+    <div id="brand">
+      <h1>Washes — rubber stamp</h1>
+      <div class="subline">the pad is a wet painting and the die really carries its pigment —
+        <code class="api">pad.sample()</code> loads the rubber, <code class="api">lift()+blot()</code>
+        scrub the felt, <code class="api">paper.grid.paint()</code> prints it</div>
+    </div>
+  </div>
+
+  <div class="hud" id="hudBottom">
+    <div class="panel">
+      <span class="gtag">die · swapping wipes the rubber clean</span>
+      <div class="row" id="dies"></div>
+      <span class="gtag">ink the pad · <code class="api">pad.grid.paint(band, ch, .9)</code> — each click lays the next stripe</span>
+      <div class="row" id="inks"></div>
+      <div class="row">
+        <span class="gtag">sheet:</span>
+        <button class="pill" id="mist" title="rewet() — stamp into the mist for blooming prints">mist</button>
+        <button class="pill" id="drysheet" title="dry() — set everything where it stands">dry</button>
+        <button class="pill" id="clearsheet" title="clearPaint() — a fresh sheet">clear</button>
+        <button class="pill" id="refelt" title="pad.clearPaint() — fresh felt, no ink">re-felt pad</button>
+      </div>
+      <span id="hint">the stamp follows your hand — hold it on the pad to drink ink (watch the felt
+        bruise), hold it on the sheet to print; linger for a heavier, squishier impression, and print
+        again without re-inking for a ghost</span>
+    </div>
+    <div class="panel" style="min-width:240px">
+      <span class="gtag">die load</span>
+      <div id="loadbar"><div id="loadfill"></div></div>
+      <div id="status">booting…</div>
+    </div>
+  </div>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+
+  // ── the two sims: a pad of pigment, and the sheet ───────────────
+  const PAL = ["quinacridone-rose","brilliant-orange","hansa-yellow",
+               "hookers-green","french-ultramarine","ivory-black"];
+  const CH = PAL.length;
+  const OPTS = { pointer:false, gpu:false, canvasScale:1, qualityHint:"auto-mobile" };
+  const pad   = window.Washes.create($("padSim"),   Object.assign({ seed:11 }, OPTS));
+  const paper = window.Washes.create($("paperSim"), Object.assign({ seed:12 }, OPTS));
+  pad.palette(PAL.slice());
+  paper.palette(PAL.slice());
+  pad.drying(false);        // the felt never dries out
+  pad.evaporation(0.2);
+  paper.dry();              // sheets ship damp — start crisp
+
+  const HEX = PAL.map((slug) => pad.pigmentColor(slug));
+  const RGB = HEX.map((h) => [1,3,5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+
+  // ── the die: a pattern rasterized to carrier cells ──────────────
+  const DIE = 56;                 // die resolution (cells per side)
+  const P = 224;                  // pattern raster px
+  const CAP = 1.15;               // max pigment a cell of rubber holds
+  let DIE_CSS = Math.min(152, Math.round(innerWidth * 0.24)); // die footprint on screen, px
+
+  const pat = document.createElement("canvas"); pat.width = pat.height = P;
+  const pctx = pat.getContext("2d", { willReadFrequently:true });
+
+  function drawDie(name, text) {
+    pctx.clearRect(0, 0, P, P);
+    pctx.fillStyle = pctx.strokeStyle = "#000";
+    pctx.save(); pctx.translate(P / 2, P / 2);
+    if (name === "flower") {
+      for (let k = 0; k < 6; k++) {
+        pctx.save(); pctx.rotate((k / 6) * Math.PI * 2);
+        pctx.beginPath(); pctx.ellipse(0, -P * 0.27, P * 0.115, P * 0.24, 0, 0, Math.PI * 2);
+        pctx.fill(); pctx.restore();
+      }
+      pctx.globalCompositeOperation = "destination-out";
+      pctx.beginPath(); pctx.arc(0, 0, P * 0.115, 0, Math.PI * 2); pctx.fill();
+      pctx.globalCompositeOperation = "source-over";
+      pctx.beginPath(); pctx.arc(0, 0, P * 0.055, 0, Math.PI * 2); pctx.fill();
+    } else if (name === "sun") {
+      pctx.beginPath(); pctx.arc(0, 0, P * 0.19, 0, Math.PI * 2); pctx.fill();
+      for (let k = 0; k < 12; k++) {
+        pctx.save(); pctx.rotate((k / 12) * Math.PI * 2);
+        pctx.beginPath(); pctx.moveTo(-P * 0.045, -P * 0.25);
+        pctx.lineTo(P * 0.045, -P * 0.25); pctx.lineTo(0, -P * 0.46);
+        pctx.closePath(); pctx.fill(); pctx.restore();
+      }
+    } else if (name === "post") {
+      pctx.lineWidth = P * 0.045;
+      pctx.beginPath(); pctx.arc(0, 0, P * 0.44, 0, Math.PI * 2); pctx.stroke();
+      pctx.beginPath(); pctx.arc(0, 0, P * 0.33, 0, Math.PI * 2); pctx.stroke();
+      pctx.font = `900 ${P * 0.42}px Georgia, 'Times New Roman', serif`;
+      pctx.textAlign = "center"; pctx.textBaseline = "middle";
+      pctx.fillText("W", 0, P * 0.02);
+    } else { // text
+      const t = (text || "HELLO").slice(0, 12).toUpperCase() || "HELLO";
+      pctx.lineWidth = P * 0.05;
+      const w = P * 0.92, h = P * 0.46, r = P * 0.1;
+      pctx.beginPath(); pctx.roundRect(-w / 2, -h / 2, w, h, r); pctx.stroke();
+      let fs = P * 0.3;
+      pctx.font = `800 ${fs}px 'Courier New', ui-monospace, monospace`;
+      const tw = pctx.measureText(t).width;
+      if (tw > w * 0.8) fs *= (w * 0.8) / tw;
+      pctx.font = `800 ${fs}px 'Courier New', ui-monospace, monospace`;
+      pctx.textAlign = "center"; pctx.textBaseline = "middle";
+      pctx.fillText(t, 0, P * 0.015);
+    }
+    pctx.restore();
+  }
+
+  // the rubber never inks perfectly evenly — per-cell tooth, stable per die
+  let cells = [], loads = null;
+  function buildDie(name, text) {
+    drawDie(name, text);
+    const img = pctx.getImageData(0, 0, P, P).data;
+    cells = [];
+    const step = P / DIE;
+    let rs = 1234;
+    const rnd = () => ((rs = (rs * 16807) % 2147483647) / 2147483647);
+    for (let v = 0; v < DIE; v++) for (let u = 0; u < DIE; u++) {
+      const px = Math.min(P - 1, (u + 0.5) * step | 0), py = Math.min(P - 1, (v + 0.5) * step | 0);
+      const a = img[(py * P + px) * 4 + 3] / 255;
+      const tooth = 0.72 + 0.28 * rnd();
+      if (a > 0.25) cells.push({ u:(u + 0.5) / DIE, v:(v + 0.5) / DIE, w:a * tooth });
+    }
+    loads = new Float32Array(cells.length * CH);
+    drawFootprint(); updateMeter();
+  }
+
+  // ── the footprint ghost under the cursor ────────────────────────
+  const fp = $("footprint"), fctx = fp.getContext("2d");
+  function loadColor() {
+    let tot = 0; const acc = [0, 0, 0];
+    for (let i = 0; i < cells.length; i++) for (let k = 0; k < CH; k++) {
+      const L = loads[i * CH + k]; if (L <= 0) continue;
+      tot += L; acc[0] += RGB[k][0] * L; acc[1] += RGB[k][1] * L; acc[2] += RGB[k][2] * L;
+    }
+    if (tot < 1e-3) return { rgb:"150,150,150", mean:0 };
+    return { rgb: acc.map((c) => c / tot | 0).join(","), mean: tot / (cells.length * 0.9) };
+  }
+  function drawFootprint() {
+    fp.width = fp.height = DIE_CSS;
+    const { rgb, mean } = loadColor();
+    fctx.clearRect(0, 0, DIE_CSS, DIE_CSS);
+    fctx.globalAlpha = 0.14 + 0.6 * Math.min(1, mean);
+    fctx.drawImage(pat, 0, 0, DIE_CSS, DIE_CSS);
+    fctx.globalCompositeOperation = "source-in";
+    fctx.fillStyle = `rgb(${rgb})`;
+    fctx.fillRect(0, 0, DIE_CSS, DIE_CSS);
+    fctx.globalCompositeOperation = "source-over";
+    fctx.globalAlpha = 1;
+  }
+  function updateMeter() {
+    const { mean } = loadColor();
+    $("loadfill").style.width = `${Math.min(100, mean * 100) | 0}%`;
+  }
+
+  // ── geometry: die cells → a sim's grid under the cursor ─────────
+  function gridMap(wc, host) {
+    const rect = host.getBoundingClientRect();
+    const { gridWidth: GW, gridHeight: GH } = wc.grid.size();
+    return { rect, GW, GH, sx: GW / rect.width, sy: GH / rect.height, minG: Math.min(GW, GH) };
+  }
+
+  const say = (t) => { $("status").textContent = t; };
+
+  // ── pressing into the pad: the rubber drinks, the felt bruises ──
+  function inkTick(cx, cy) {
+    const m = gridMap(pad, $("padSim"));
+    // die-cell pitch in pad-grid units; discs must overlap or the bite
+    // (and the sampling) turns into a dotted screen with untouched gaps
+    const r = Math.max(1, (DIE_CSS / DIE) * m.sx * 0.85);
+    let drank = 0, touched = 0;
+    for (let i = 0; i < cells.length; i++) {
+      const px = cx + (cells[i].u - 0.5) * DIE_CSS, py = cy + (cells[i].v - 0.5) * DIE_CSS;
+      if (px < m.rect.left || px >= m.rect.right || py < m.rect.top || py >= m.rect.bottom) continue;
+      const gx = (px - m.rect.left) * m.sx, gy = (py - m.rect.top) * m.sy;
+      const s = pad.grid.sample(gx, gy);          // cell-space read
+      let any = false;
+      for (let k = 0; k < CH; k++) {
+        const avail = s.channels[k]; if (avail < 1e-4) continue;
+        const j = i * CH + k;
+        const take = Math.min(avail * 0.3 * cells[i].w, Math.max(0, CAP - loads[j]));
+        if (take > 0) { loads[j] += take; drank += take; any = true; }
+      }
+      if (any || s.wetness > 0.1) {
+        // instance verbs are normalized — lift pulls deposit back into
+        // suspension where the rubber kissed, blot carries a bite away
+        const nx = (px - m.rect.left) / m.rect.width, ny = (py - m.rect.top) / m.rect.height;
+        const nr = r / m.minG;
+        pad.lift(nx, ny, nr, 0.3);
+        pad.blot(nx, ny, nr, 0.22);
+        touched++;
+      }
+    }
+    if (touched) {
+      say(`pad.sample(g).channels → die +${drank.toFixed(1)} · pad.lift(g,r,.3) + blot(g,r,.2) × ${touched}`);
+      drawFootprint(); updateMeter();
+    }
+    return drank;
+  }
+
+  // ── pressing into the sheet: the die gives its pigment up ───────
+  function impress(cx, cy, factor, squish) {
+    const m = gridMap(paper, $("paperSim"));
+    const r = Math.max(1, (DIE_CSS / DIE) * m.sx * 0.8) * squish;
+    let dabs = 0, given = 0;
+    for (let i = 0; i < cells.length; i++) {
+      const px = cx + (cells[i].u - 0.5) * DIE_CSS, py = cy + (cells[i].v - 0.5) * DIE_CSS;
+      if (px < m.rect.left || px >= m.rect.right || py < m.rect.top || py >= m.rect.bottom) continue;
+      const gx = (px - m.rect.left) * m.sx, gy = (py - m.rect.top) * m.sy;
+      for (let k = 0; k < CH; k++) {
+        const j = i * CH + k, L = loads[j];
+        if (L < 0.1) continue; // a starved cell prints nothing — ghosts go patchy
+        // the engine's deposit saturates at mid strengths, so the ghost is
+        // carried by what it does respond to: a full-load strike lands near
+        // strength 1, and lighter loads also shrink the dab
+        paper.grid.paint(gx, gy, r * (0.65 + 0.35 * Math.min(1, L)), k,
+          Math.min(1, L * factor));
+        const gave = L * 0.7 * factor;
+        loads[j] -= gave; given += gave; dabs++;
+      }
+    }
+    if (dabs) {
+      say(`paper.grid.paint(gx,gy,${r.toFixed(1)},ch,s) × ${dabs} dabs · die −${given.toFixed(1)}`);
+      drawFootprint(); updateMeter();
+    }
+    return dabs;
+  }
+
+  // ── the stamp in the hand ────────────────────────────────────────
+  const stampEl = $("stamp");
+  let sx = innerWidth / 2, sy = innerHeight / 2, pressTimer = null, pressT0 = 0;
+  function moveStamp(x, y) {
+    sx = x; sy = y;
+    stampEl.style.transform = `translate3d(${x}px,${y}px,0)`;
+    stampEl.classList.add("seen");
+  }
+  const over = (el, x, y) => {
+    const r = el.getBoundingClientRect();
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  };
+
+  function pressDown() {
+    stampEl.classList.add("down");
+    pressT0 = performance.now();
+    if (over($("padSim"), sx, sy)) {
+      inkTick(sx, sy);
+      pressTimer = setInterval(() => inkTick(sx, sy), 110);
+    } else if (over($("paperSim"), sx, sy)) {
+      impress(sx, sy, 0.85, 1);
+      pressTimer = setInterval(() => {
+        const t = performance.now() - pressT0;
+        impress(sx, sy, 0.16, 1 + 0.38 * Math.min(1, t / 900)); // linger = heavier + squishier
+      }, 130);
+    }
+  }
+  function pressUp() {
+    stampEl.classList.remove("down");
+    if (pressTimer) { clearInterval(pressTimer); pressTimer = null; }
+  }
+
+  const desk = $("desk");
+  desk.addEventListener("pointermove", (e) => moveStamp(e.clientX, e.clientY));
+  desk.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".panel") || e.target.closest("#brand")) return;
+    moveStamp(e.clientX, e.clientY); pressDown(); e.preventDefault();
+  });
+  addEventListener("pointerup", pressUp);
+  addEventListener("pointercancel", pressUp);
+  addEventListener("resize", () => { DIE_CSS = Math.min(152, Math.round(innerWidth * 0.24)); drawFootprint(); });
+
+  // ── HUD: dies ────────────────────────────────────────────────────
+  const DIES = [["flower","flower"],["sun","sun"],["post","monogram"]];
+  let dieName = "flower", dieText = "HELLO";
+  const diesRow = $("dies");
+  for (const [name, label] of DIES) {
+    const b = document.createElement("button");
+    b.className = "pill"; b.dataset.die = name;
+    const c = document.createElement("canvas"); c.width = c.height = 52;
+    b.appendChild(c); b.appendChild(document.createTextNode(label));
+    b.addEventListener("click", () => setDie(name, dieText));
+    diesRow.appendChild(b);
+    // the rubber face in the picker reads mirrored, like a real die
+    const cx2 = c.getContext("2d");
+    drawDie(name);
+    cx2.fillStyle = "#b8463e"; cx2.fillRect(0, 0, 52, 52);
+    cx2.save(); cx2.translate(52, 0); cx2.scale(-1, 1);
+    cx2.globalAlpha = 0.8; cx2.globalCompositeOperation = "multiply";
+    cx2.drawImage(pat, 2, 2, 48, 48); cx2.restore();
+  }
+  const ti = document.createElement("input");
+  ti.id = "textDie"; ti.placeholder = "YOUR TEXT"; ti.maxLength = 12;
+  ti.addEventListener("input", () => { dieText = ti.value || "HELLO"; if (dieName === "text") setDie("text", dieText, true); });
+  ti.addEventListener("focus", () => setDie("text", dieText));
+  diesRow.appendChild(ti);
+  function setDie(name, text, keep) {
+    dieName = name;
+    for (const b of diesRow.querySelectorAll(".pill")) b.classList.toggle("on", b.dataset.die === name);
+    ti.classList.toggle("on", name === "text");
+    buildDie(name, text);
+    if (!keep) say(`die("${name}"${name === "text" ? `, "${(text || "HELLO").toUpperCase()}"` : ""}) — rubber wiped, ${cells.length} cells`);
+  }
+
+  // ── HUD: inking the pad in stripes ──────────────────────────────
+  let band = 0;
+  function inkBand(k) {
+    const { gridWidth: GW, gridHeight: GH } = pad.grid.size();
+    const b = band++ % 3;
+    const y0 = (b * GH / 3) | 0, y1 = (((b + 1) * GH / 3) | 0) - 1;
+    for (let gy = y0 + 1; gy <= y1; gy += 2)
+      for (let gx = 1; gx < GW; gx += 2)
+        pad.grid.paint(gx, gy, 2.3, k, 0.9);
+    say(`pad.grid.paint(band ${b}, ch ${k} ${PAL[k]}, .9)`);
+  }
+  const inksRow = $("inks");
+  PAL.forEach((slug, k) => {
+    const b = document.createElement("button");
+    b.className = "swatch"; b.style.background = HEX[k]; b.title = `${slug} → band`;
+    b.addEventListener("click", () => inkBand(k));
+    inksRow.appendChild(b);
+  });
+
+  $("mist").addEventListener("click", () => { paper.rewet(); say("paper.rewet() — the sheet glistens"); });
+  $("drysheet").addEventListener("click", () => { paper.dry(); say("paper.dry()"); });
+  $("clearsheet").addEventListener("click", () => { paper.clearPaint(); say("paper.clearPaint()"); });
+  $("refelt").addEventListener("click", () => { pad.clearPaint(); band = 0; say("pad.clearPaint() — fresh felt"); });
+
+  // ── boot: a classic three-stripe pad, flower die in hand ────────
+  buildDie("flower");
+  diesRow.querySelector('[data-die="flower"]').classList.add("on");
+  inkBand(0); inkBand(2); inkBand(4);   // rose / hansa yellow / french ultramarine
+  say(`palette(${CH} slugs) ×2 sims — ink the die on the pad`);
+
+  // ── test handle ──────────────────────────────────────────────────
+  const centerOf = (host, nx, ny) => {
+    const r = host.getBoundingClientRect();
+    return [r.left + nx * r.width, r.top + ny * r.height];
+  };
+  window.__STAMP = {
+    pad, paper, PAL,
+    cellCount: () => cells.length,
+    loadTotal: () => { let t = 0; for (let i = 0; i < loads.length; i++) t += loads[i]; return t; },
+    setDie, inkBand,
+    pressPad: (nx, ny, ticks) => {
+      const [x, y] = centerOf($("padSim"), nx, ny);
+      let d = 0; for (let i = 0; i < (ticks || 4); i++) d += inkTick(x, y);
+      return d;
+    },
+    pressPaper: (nx, ny, factor) => {
+      const [x, y] = centerOf($("paperSim"), nx, ny);
+      return impress(x, y, factor === undefined ? 0.85 : factor, 1);
+    },
+  };
+})();
+</script>
+</body>
+</html>

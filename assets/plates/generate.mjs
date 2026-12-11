@@ -317,6 +317,41 @@ const RECIPES = {
       D(0.68, 0.53, 0.024, 1, 0.8);
     },
   },
+  stamp: {
+    // the rubber-stamp demo distilled: a three-stripe pad with the
+    // flower bitten out of it (the die drank here), the print it paid
+    // for, and the spent ghost of the second strike
+    pigments: ["rose", "hansa", "ultra"],
+    bake: { wait: 6000 },
+    paint(wc, D, L, ar) {
+      for (const [y, ch] of [[0.3, 0], [0.5, 1], [0.7, 2]])
+        L(0.07, y, 0.4, y, ch, 0.085, 0.9); // the pad
+      wc.dry(); // set the felt, or the stripes flow back into the bite
+      const bite = (x, y, nr) => {
+        wc.lift(x, y, nr, 0.6);
+        wc.blot(x, y, nr, 0.8);
+        wc.blot(x, y, nr, 0.7);
+      };
+      const cx = 0.235, R = 0.165;
+      for (let k = 0; k < 6; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI) / 3;
+        bite(cx + Math.cos(a) * R * ar, 0.5 + Math.sin(a) * R, 0.05);
+      }
+      bite(cx, 0.5, 0.046);
+      // the print wears the stripes the die drank
+      const flower = (px, R2, nr, s) => {
+        for (let k = 0; k < 6; k++) {
+          const a = -Math.PI / 2 + (k * Math.PI) / 3;
+          const x = px + Math.cos(a) * R2 * ar, y = 0.5 + Math.sin(a) * R2;
+          const ch = y < 0.42 ? 0 : y > 0.58 ? 2 : 1;
+          D(x, y, nr, ch, s);
+        }
+        D(px, 0.5, nr * 0.85, 1, s * 0.9);
+      };
+      flower(0.62, 0.165, 0.05, 0.85);
+      flower(0.86, 0.12, 0.036, 0.3); // the ghost
+    },
+  },
   // ---- the bloom suite: three separate clickable plates ----
   // Shared vocabulary, after tmp/peony-bloom-12fps.webm: a small saturated
   // flower on a long thin kinked stem with node bumps, petals as discrete
