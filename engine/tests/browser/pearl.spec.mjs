@@ -205,13 +205,49 @@ test("the vermeer card sits with the original hand-tuned passages", async ({ pag
     const { gridWidth: W, gridHeight: H } = wc.grid.size();
     const labels = [...document.querySelectorAll("#passes li")].map((l) => l.textContent);
     const c = wc.grid.sample(0.5 * W, 0.16 * H).channels;
-    const ultramarine = 6; // the card's turban recipe leads with it
+    const ultramarine = 2; // the card's turban recipe leads with it
     const maxCh = c.indexOf(Math.max(...c));
     return { labels: labels.join("|"), turbanUltra: c[ultramarine], maxCh };
   });
   expect(report.labels, "the six named passages sit").toContain("the turban");
   expect(report.labels).toContain("the collar");
   expect(report.turbanUltra, "the turban carries ultramarine").toBeGreaterThan(0.05);
-  expect(report.maxCh, "ultramarine leads the turban").toBe(6);
+  expect(report.maxCh, "ultramarine leads the turban").toBe(2);
   expect(errors, "no errors during the card sitting").toEqual([]);
+});
+
+test("the stamp presses the model in rose, yellow and blue only", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("file://" + demoPath);
+  await page.waitForFunction(() => !!window.__PEARL, null, { timeout: 20000 });
+  await page.evaluate(() => window.__PEARL.model("study", false));
+  await page.click("#tstamp");
+  await page.waitForFunction(
+    () => {
+      const lis = document.querySelectorAll("#passes li");
+      return (
+        lis.length === 4 &&
+        document.querySelectorAll("#passes li.done").length === 4
+      );
+    },
+    null,
+    { timeout: 200000 },
+  );
+  const report = await page.evaluate(() => {
+    const wc = window.__PEARL.wc;
+    const { gridWidth: W, gridHeight: H } = wc.grid.size();
+    let pad = 0, rest = 0;
+    for (let i = 0; i < 160; i++) {
+      const c = wc.grid.sample(Math.random() * W, Math.random() * H);
+      c.channels.forEach((v, k) => {
+        if (k < 3) pad += v;
+        else rest += v;
+      });
+    }
+    return { pad, rest };
+  });
+  expect(report.pad, "the pad's three pigments carry the print").toBeGreaterThan(1);
+  expect(report.rest, "nothing but the pad touches the sheet").toBeLessThan(0.01);
+  expect(errors, "no errors during the pressing").toEqual([]);
 });

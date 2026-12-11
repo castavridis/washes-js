@@ -153,7 +153,11 @@
       shop rather than the studio: a four-plate CMYK-style separation
       with full under-colour removal, each plate a single
       pigment-channel ruled at its own halftone screen angle, the key
-      plate carrying the darks.
+      plate carrying the darks. And <em>stamp</em> dismisses the
+      painter altogether: the model is pressed straight onto wet paper
+      with the engine's own stamping verb (<code>paintImage()</code>),
+      every pixel decomposed into rose, yellow and blue — three
+      presses, coarse to fine, dried between like a hand-pulled print.
     </p>
     <p>
       Strokes follow the model's <em>edge tangent flow</em> and are
@@ -204,6 +208,7 @@
           <button id="toil">oil</button>
           <button id="ttri">trichrome</button>
           <button id="tpro">process</button>
+          <button id="tstamp">stamp</button>
         </div>
         <div class="controls" style="margin-bottom:0.45rem">
           <button id="psolved" class="on" title="passages by k-means, recipes solved from the model">solved recipes</button>
@@ -695,7 +700,11 @@
       meanL.push(cl);
       broad.push(lums.length > N * 0.24);
       names.push(passageName(cents[k]));
-      recs.push([solveRec(mh), solveRec(ml.map((v) => v * 0.82))]);
+      // the shadow solve target: dark passages earn extra bite, but a
+      // high-key passage's shadow is still LIGHT — darken by the gap
+      // the image actually shows, not by decree
+      const shBite = 1 - 0.18 * Math.min(1, (1 - cl) / 0.6);
+      recs.push([solveRec(mh), solveRec(ml.map((v) => v * shBite))]);
       dead.push(solveRec(towards(cents[k], greyAt(cl), 0.45)));
       glaze.push(solveRec(towards(cents[k], greyAt(cl), -0.3)));
     }
@@ -751,10 +760,14 @@
 
   // ---- the palette: Vermeer from the measured library ----
   // Channel order is fixed; recipes are per-stroke weights.
+  // channels 0/1/2 are rose/yellow/blue ON PURPOSE: the engine's
+  // stamp verb (paintImage) decomposes every pixel into exactly those
+  // three, by palette position — the stamp pad holds the CMY triple.
   const PIGS = [
-    "hansa-yellow", "brilliant-orange", "cadmium-red", "quinacridone-rose",
-    "burnt-umber", "indian-red", "french-ultramarine", "cerulean-blue",
-    "phthalo-green", "interference-lilac", "cadmium-yellow", "hookers-green",
+    "quinacridone-rose", "hansa-yellow", "french-ultramarine",
+    "brilliant-orange", "cadmium-red", "burnt-umber", "indian-red",
+    "cerulean-blue", "phthalo-green", "interference-lilac",
+    "cadmium-yellow", "hookers-green",
   ];
   const IX = {};
   PIGS.forEach((s, i) => { IX[s] = i; });
@@ -846,6 +859,9 @@
           if (d < bestScore) {
             bestScore = d;
             best = i === j ? [[i, 1]] : [[i, 1 - t], [j, t]];
+            // how far the winner was diluted to meet the target —
+            // the recipe is only half the answer; this is the other half
+            best.load = (lo + hi) / 2;
           }
         }
       }
@@ -863,7 +879,15 @@
     }
     return Math.max(0.12, 1 - Math.exp(lr / (tw || 1)));
   };
-  const tintBoost = (rec) => Math.min(2.6, Math.max(1, 0.5 / recDepth(rec)));
+  // a solved recipe carries its dilution: the solver matched the
+  // target by thinning the mix toward paper, so the brush must be
+  // loaded by that same fraction — dilute umber IS a flesh wash,
+  // full-strength umber is a hole in the face. Hand recipes (no
+  // .load) keep the old weak-tinter boost.
+  const tintBoost = (rec) =>
+    rec && rec.load != null
+      ? Math.min(2.4, Math.max(0.15, rec.load * 1.8))
+      : Math.min(2.6, Math.max(1, 0.5 / recDepth(rec)));
   const greyAt = (l) => [l * 255, l * 255, l * 255];
   const towards = (a, b, t) => [0, 1, 2].map((k) =>
     Math.max(0, Math.min(255, a[k] + (b[k] - a[k]) * t)));
@@ -1020,8 +1044,22 @@
 
   // ---- strokes: along the flow, clipped at edges (Litwinowicz) ----
   let curRec = null; // (i) => [channel, weight][] — set by each stage
+  // the pen's ledger: a draughtsman draws each contour ONCE. Seeds
+  // land every other cell, so an unlimited nib inks the same ridge
+  // eight times over — nothing on a sparse face, a flood of umber
+  // through an eyeglasses thicket.
+  let penSpent = null;
+  const spend = (cx, cy) => {
+    for (let oy = -1; oy <= 1; oy++)
+      for (let ox = -1; ox <= 1; ox++) {
+        const sx = cx + ox, sy = cy + oy;
+        if (sx >= 0 && sy >= 0 && sx < AW && sy < AH)
+          penSpent[sy * AW + sx] = 1;
+      }
+  };
   const stroke = (ax, ay, nr, strengthMul, maxLen, stopFn, raw, dirv, pen) => {
     const i0 = (ay | 0) * AW + (ax | 0);
+    if (pen && penSpent && penSpent[i0]) return;
     const rec = curRec(i0);
     if (!rec || !rec.length) return;
     let x = ax, y = ay;
@@ -1063,7 +1101,9 @@
         if (Math.hypot(jx, jy) > 1e-4) { dx = jx; dy = jy; }
       }
       pts.push([x / AW, y / AH]);
+      if (pen && penSpent) spend(x | 0, y | 0);
     }
+    if (pen && penSpent) spend(ax | 0, ay | 0);
     if (pts.length < 2) {
       for (const [ch, w] of rec)
         wc.paint(ax / AW, ay / AH, nr, ch, 0.5 * strengthMul * w);
@@ -1095,6 +1135,7 @@
     // o: {include, rec, nr, str (num|fn of L), stride, maxLen, stop,
     //     raw, mask (opts|false), tilt, dry}
     curRec = o.rec;
+    penSpent = o.pen ? new Uint8Array(AW * AH) : null;
     if (o.mask !== false) maskWhere(o.include, o.mask || {});
     const cells = [];
     for (let y = 2; y < AH - 2; y += o.stride)
@@ -1208,7 +1249,7 @@
         rec: (i) => A.recs[fam][A.L[i] < mid - 0.06 ? 1 : 0],
         nr: isBroad ? 0.06 : 0.048,
         nrEdge: 0.022, // the small round, only where the mass meets an edge
-        str: (L, i) => (isBroad ? 0.3 : 0.15) * (0.55 + 0.75 * (1 - L)) *
+        str: (L, i) => (isBroad ? 0.3 : 0.15) * (0.1 + 1.3 * (1 - L) ** 1.4) *
           (A.L[i] < mid - 0.06 ? bS : bL),
         stride: 5, maxLen: 14,
         stop: (j) => A.fam[j] !== fam,
@@ -1219,7 +1260,7 @@
         rec: (i) => A.recs[fam][1],
         nr: isBroad ? 0.03 : 0.02,
         nrEdge: 0.012,
-        str: (L) => 0.24 * bS * (0.5 + 0.8 * (1 - L)),
+        str: (L) => 0.24 * bS * (0.15 + 1.15 * (1 - L) ** 1.4),
         stride: 3, maxLen: 8,
         stop: (j) => A.fam[j] !== fam || A.L[j] >= mid + 0.08,
         tilt: true,
@@ -1525,6 +1566,67 @@
     status("printed in four plates — each one pigment, each on its own channel");
   }
 
+  // THE STAMP: the model pressed straight onto the sheet with the
+  // library's own rubber-stamp verb — paintImage decomposes every
+  // pixel into rose/yellow/blue and presses all three at once. Three
+  // presses, coarse to fine, dried between like a hand-pulled print.
+  async function sitStamp(my) {
+    setPassList([
+      "0 — ink the pad",
+      "I — the first press",
+      "II — the second press",
+      "III — the third press",
+    ]);
+    wc.paperColor("#fffcf4");
+    wc.edgeDarkening(true);
+    wc.evaporation(14); // a print wants its edges crisp
+    setPass(0, "doing");
+    status("inking the pad — rose, yellow and blue, nothing else");
+    await nap(600);
+    if (my !== sitting) return;
+    setPass(0, "done");
+    // balance the pad: the stamp verb reads rose as 1-G, yellow as
+    // 1-B, blue as 1-R — but quinacridone stains far harder than
+    // hansa or ultramarine deposit. Bias the model's channels so the
+    // pressed result balances (less rose asked for, more of the rest).
+    const mc = $("model");
+    const off = document.createElement("canvas");
+    off.width = mc.width; off.height = mc.height;
+    const og = off.getContext("2d");
+    og.drawImage(mc, 0, 0);
+    const im = og.getImageData(0, 0, off.width, off.height);
+    const px = im.data;
+    const BAL = { rose: 0.7, yellow: 1.15, blue: 1.55 };
+    for (let i = 0; i < px.length; i += 4) {
+      px[i + 1] = 255 - Math.min(255, (255 - px[i + 1]) * BAL.rose);
+      px[i + 2] = 255 - Math.min(255, (255 - px[i + 2]) * BAL.yellow);
+      px[i] = 255 - Math.min(255, (255 - px[i]) * BAL.blue);
+    }
+    og.putImageData(im, 0, 0);
+    const url = off.toDataURL();
+    const press = async (pi, label, brush, strength, density) => {
+      setPass(pi, "doing");
+      status(label);
+      await wc.paintImage(url, {
+        brushSize: brush, strength, density, maxStamps: 9000,
+      });
+      if (my !== sitting) return false;
+      // the pressed sheet is tipped once, then left to set
+      wc.gravityStrength(1.25);
+      await nap(600);
+      wc.gravityStrength(0);
+      await nap(700);
+      if (my !== sitting) return false;
+      wc.dry();
+      setPass(pi, "done");
+      return true;
+    };
+    if (!(await press(1, "I — the first press, a soft broad pad", 30, 0.4, 1.35))) return;
+    if (!(await press(2, "II — re-inked and pressed firmer", 16, 0.55, 1))) return;
+    if (!(await press(3, "III — the third press, the fine grain", 9, 0.7, 0.85))) return;
+    status("stamped — three presses of rose, yellow and blue; the water did the rest");
+  }
+
   async function paintPortrait() {
     const my = ++sitting;
     clearMask();
@@ -1534,6 +1636,7 @@
     if (technique === "oil") await sitOil(my);
     else if (technique === "trichrome") await sitTrichrome(my);
     else if (technique === "process") await sitProcess(my);
+    else if (technique === "stamp") await sitStamp(my);
     else await sitWatercolour(my);
   }
 
@@ -1583,12 +1686,14 @@
     $("toil").classList.toggle("on", t === "oil");
     $("ttri").classList.toggle("on", t === "trichrome");
     $("tpro").classList.toggle("on", t === "process");
+    $("tstamp").classList.toggle("on", t === "stamp");
     paintPortrait();
   };
   $("twc").addEventListener("click", () => pickTech("watercolour"));
   $("toil").addEventListener("click", () => pickTech("oil"));
   $("ttri").addEventListener("click", () => pickTech("trichrome"));
   $("tpro").addEventListener("click", () => pickTech("process"));
+  $("tstamp").addEventListener("click", () => pickTech("stamp"));
   const pickPalette = (pm) => {
     palette = pm;
     $("psolved").classList.toggle("on", pm === "solved");
