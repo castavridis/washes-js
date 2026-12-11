@@ -20,8 +20,8 @@ wc.splash([{ x: 0.5, y: 0.5, velocity: 40 }], 'deluge');  // normalized coords (
 
 - Physics-based watercolor simulation running at 60fps in the browser
 - Three pigments (quinacridone rose, hansa yellow, cerulean blue) composited via Kubelka–Munk
-- A built-in library of all 12 measured pigment formulae from the paper's Figure 5, loadable by name via `palette()`
-- N simultaneous pigment channels (v2.6): the palette's length sets the channel count — paint with 2 pigments or all 12 at once
+- A built-in library of 17 measured pigment formulae — all 12 of the paper's Figure 5 plus 5 derived from the LBNL Pigment Database (blacks, titanium white, a second cerulean and interference pigment) — loadable by name via `palette()`
+- N simultaneous pigment channels (v2.6): the palette's length sets the channel count — paint with 2 pigments or all 17 at once
 - Brushes, splashes, lifts, masks, deluges, SVG tracing, image painting, text painting
 - Configurable paper texture, edge darkening, granulation, evaporation
 - Optional open-edge boundary modes (paint can fall off the page)
@@ -40,14 +40,14 @@ wc.splash([{ x: 0.15, y: 0.15, velocity: 40 }], 'deluge');
 
 ```js
 wc.palette(['french-ultramarine', 'burnt-umber', 'hansa-yellow']);
-wc.pigmentLibrary();                 // all 12 Curtis et al. Figure 5 records
+wc.pigmentLibrary();                 // 12 Curtis Figure 5 records + the LBNL five
 wc.pigmentColor('burnt-umber');      // KM-rendered '#rrggbb' swatch color
 ```
 
 ### Paint with any number of pigments (v2.6)
 
 ```js
-wc.palette(wc.pigmentLibrary().map(p => p.slug));  // all 12 at once
+wc.palette(wc.pigmentLibrary().map(p => p.slug));  // all 17 at once
 wc.channels();                        // → 12
 wc.stroke(0.5, 0.5, { pigment: 7 }); // brush on channel 7
 wc.palette(null);                     // back to the stock 3
