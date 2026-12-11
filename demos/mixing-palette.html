@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Washes — the mixing palette</title>
+<style>
+  :root{ --bg:#0e1013; --panel:#16191e; --ink:#e7e3da; --dim:#8b8f98; --line:#262b32; --accent:#c98a5e; --chip:#1d2027; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink); color-scheme:dark;
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial; }
+  #app{ display:flex; gap:18px; padding:18px; align-items:flex-start; max-width:1320px; margin:0 auto; }
+  #side{ width:300px; flex:0 0 300px; background:var(--panel); border:1px solid var(--line);
+    border-radius:14px; padding:16px; }
+  h1{ font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  .sub{ color:var(--dim); font-size:12px; margin:0 0 14px; }
+  .grp{ border-top:1px solid var(--line); padding:12px 0 4px; }
+  .grp:first-of-type{ border-top:0; padding-top:0; }
+  .lab{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin-bottom:7px; }
+  .row{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  button.pill,.pill{ background:var(--chip); color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:7px 11px; font-size:13px; cursor:pointer; }
+  .pill.on{ border-color:var(--accent); color:#fff; box-shadow:inset 0 0 0 1px var(--accent); }
+  .pill:active{ transform:translateY(1px); }
+  a.pill{ text-decoration:none; display:inline-block; }
+  code.api{ color:var(--accent); font:12px/1.4 ui-monospace,Menlo,Consolas,monospace; }
+  .mini{ font-size:11px; color:var(--dim); margin-top:5px; }
+  input[type=range]{ width:100%; accent-color:var(--accent); }
+  #main{ flex:1; min-width:0; }
+  /* ---- the palette object: a porcelain rim of paint dabs over the dish ---- */
+  #palette{ border:1px solid var(--line); border-radius:14px; overflow:hidden; margin-bottom:14px; }
+  #rim{ display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+    background:#efe9db; padding:10px 12px; border-bottom:1px solid #ddd5c2; }
+  .dab{ width:30px; height:30px; border-radius:50%; border:2px solid rgba(0,0,0,.18);
+    cursor:pointer; padding:0; flex:0 0 auto; box-shadow:inset 0 2px 3px rgba(0,0,0,.25); }
+  .dab.on{ outline:3px solid var(--accent); outline-offset:1px; }
+  .rimtools{ margin-left:auto; display:flex; gap:6px; }
+  .rimtools .pill{ background:#e4ddcb; color:#3a342a; border-color:#cfc6ae; }
+  .rimtools .pill.on{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); color:#201a12; }
+  #dish{ height:230px; background:#f0ece1; touch-action:none; overscroll-behavior:none; }
+  .dropper #dish, .dropper #stage{ cursor:crosshair; }
+  .stage{ width:100%; aspect-ratio:2/1; background:#fdf3ee; border:1px solid var(--line);
+    border-radius:14px; overflow:hidden; touch-action:none; overscroll-behavior:none; }
+  #status{ margin-top:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim);
+    min-height:18px; word-break:break-word; }
+  /* the brush-carries readout */
+  #mixRow{ display:flex; gap:8px; align-items:center; }
+  #mixChip{ width:34px; height:34px; border-radius:8px; border:1px solid var(--line); flex:0 0 auto; }
+  #mixText{ font:11px/1.5 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); min-width:0; }
+  /* column layout: #main must take the full width EXPLICITLY — align-items:
+     flex-start stops the cross-axis stretch, and a fit-content #main would
+     resize with every status line, rebuilding both sims' grids mid-stroke */
+  @media (max-width:900px){ #app{ flex-direction:column; } #side{ width:100%; flex:none; }
+    #main{ order:-1; width:100%; } }
+  @media (pointer:coarse){
+    button.pill,.pill{ padding:11px 15px; font-size:14px; }
+    .dab{ width:38px; height:38px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1>Mixing palette — <code class="api">sample(nx, ny)</code></h1>
+    <p class="sub">A porcelain mixing dish that IS a second live sim (<code class="api">layering: 'mixed'</code>, all 12 library pigments as channels). Click a paint dab on the rim to switch pigment mode, smear pools together in the dish, then take the <em>eyedropper</em>: it reads the true per-channel mixture under the tip — <code class="api">sample(nx, ny).channels</code> — and the brush paints the sheet with that blend. Every control is labelled with the call it makes.</p>
+
+    <div class="grp">
+      <div class="lab">Brush carries — <code class="api">pigmentColor({ K, S })</code></div>
+      <div id="mixRow">
+        <div id="mixChip"></div>
+        <div id="mixText">nothing yet</div>
+      </div>
+      <div class="mini">The chip is the engine's own Kubelka-Munk render of the carried blend — the subtractive color the strokes will actually make, not an RGB average. A blend paints as one <code class="api">stroke()</code> per active channel, strength split by share.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Pigment mode — <code class="api">stroke(nx, ny, { pigment: k })</code></div>
+      <div class="row">
+        <button class="pill" id="waterPill">water</button>
+        <button class="pill" id="dropperPill">eyedropper — <code class="api">sample(nx, ny)</code></button>
+      </div>
+      <div class="mini">The rim dabs up top are the pigment modes — click one and both the dish and the sheet paint that single channel. <em>water</em> is the clean wet brush (it re-suspends and pushes what's already there — use it to swirl two pools into each other). The eyedropper arms a one-shot pick: click anywhere on the dish <em>or</em> the sheet, and whatever mixture lives in that cell becomes the brush.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Brush — <code class="api">brushSize(r) · waterLoad(w) · paintLoad(p)</code></div>
+      <input type="range" id="size" min="0.012" max="0.08" step="0.002" value="0.03">
+      <div class="mini">brushSize(<span id="sizeV">0.03</span>)</div>
+      <input type="range" id="wl" min="0.2" max="1.4" step="0.05" value="1.0">
+      <div class="mini">waterLoad(<span id="wlV">1.0</span>) — split across a blend's channels so mixed strokes don't flood</div>
+      <input type="range" id="pl" min="0.2" max="1" step="0.05" value="1">
+      <div class="mini">paintLoad(<span id="plV">1.0</span>)</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">The dish — its own instance</div>
+      <div class="row">
+        <button class="pill" id="rinse">dish.clearPaint()</button>
+        <button class="pill" id="dishDry">dish.dry()</button>
+      </div>
+      <div class="mini">The dish evaporates slowly (<code class="api">evaporation(3)</code>) so pools stay wet and genuinely mix in the fluid layer. <code class="api">dry()</code> fixes them to a glaze — the eyedropper still reads the dried mixture, and a water stroke re-wets it, paintbox-lid style.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">The sheet — <code class="api">layering: 'glaze'</code></div>
+      <div class="row">
+        <button class="pill" id="dryNow">dry()</button>
+        <button class="pill" id="clear">clearPaint()</button>
+      </div>
+      <div class="mini">Glaze layering: dried washes stay put and the next pass layers over them. The eyedropper works here too — sample a region where two glazes overlap and paint on with that exact mixture.</div>
+    </div>
+
+    <div class="grp">
+      <div class="lab">Variations</div>
+      <div class="row">
+        <a class="pill" href="paintbench.html">The 3D painting bench →</a>
+        <a class="pill" href="pigment-library.html">Pigment library →</a>
+      </div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="palette">
+      <div id="rim"></div>
+      <div id="dish"></div>
+    </div>
+    <div class="stage" id="stage"></div>
+    <div id="status">loading engine…</div>
+  </main>
+</div>
+
+<script src="../engine/dist/washes.standalone.js"></script>
+<script src="./mobile-paint.js"></script>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const status = (m) => { $('status').textContent = m; };
+  const PAPER = '#fdf3ee';
+  const PORCELAIN = '#f0ece1';
+
+  // ---- two live sims, both carrying all 12 library channels ---------------
+  // the sheet: glaze layering, normal drying
+  const wc = window.Washes.create($('stage'), { seed: 7, pointer: false, gpu: false, canvasScale: 1, layering: 'glaze', qualityHint: 'auto-mobile' });
+  // the dish: mixed layering (pools shove into each other), slow evaporation
+  const dish = window.Washes.create($('dish'), { seed: 11, pointer: false, gpu: false, canvasScale: 1, qualityHint: 'auto-mobile' });
+  const lib = wc.pigmentLibrary();
+  const slugs = lib.map((p) => p.slug);
+  wc.palette(slugs);
+  dish.palette(slugs);
+  wc.paperColor(PAPER).evaporation(12).brushSize(0.03);
+  dish.paperColor(PORCELAIN).evaporation(3).brushSize(0.03);
+  wc.dry();  // both start damp; the sheet wants a dry base for glazes
+  dish.dry();
+  const recs = wc.palette(); // full records: K/S for the mix chip
+
+  // ---- state ---------------------------------------------------------------
+  // mode: what the brush carries — one channel, clean water, or a sampled blend
+  let mode = { kind: 'pigment', i: slugs.indexOf('quinacridone-rose') };
+  let tool = 'brush'; // 'brush' | 'dropper' (one-shot)
+
+  // ---- the rim: twelve paint dabs — clicking one switches pigment mode ----
+  const dabEls = [];
+  for (let i = 0; i < lib.length; i++) {
+    const el = document.createElement('button');
+    el.className = 'dab';
+    el.title = lib[i].name + " — stroke(nx, ny, { pigment: " + i + " })";
+    el.style.background = wc.pigmentColor(slugs[i], { thickness: 1.5, background: PORCELAIN });
+    el.addEventListener('click', () => {
+      mode = { kind: 'pigment', i };
+      tool = 'brush';
+      status("pigment " + i + " ('" + lib[i].name + "') — stroke(nx, ny, { pigment: " + i + " })");
+      refresh();
+    });
+    dabEls.push(el);
+    $('rim').appendChild(el);
+  }
+  // water + eyedropper also live on the rim, where the hand already is
+  const rimTools = document.createElement('div');
+  rimTools.className = 'rimtools';
+  const rimWater = document.createElement('button');
+  rimWater.className = 'pill';
+  rimWater.textContent = 'water';
+  const rimDrop = document.createElement('button');
+  rimDrop.className = 'pill';
+  rimDrop.textContent = 'eyedropper';
+  rimTools.appendChild(rimWater);
+  rimTools.appendChild(rimDrop);
+  $('rim').appendChild(rimTools);
+
+  function setWater() {
+    mode = { kind: 'water' };
+    tool = 'brush';
+    status("pigment 'water' — a clean wet brush re-suspends and pushes; swirl two pools together with it");
+    refresh();
+  }
+  function armDropper() {
+    tool = tool === 'dropper' ? 'brush' : 'dropper';
+    status(tool === 'dropper'
+      ? '// eyedropper armed — click the dish or the sheet: sample(nx, ny).channels becomes the brush'
+      : '// eyedropper away — back to the brush');
+    refresh();
+  }
+  rimWater.addEventListener('click', setWater);
+  $('waterPill').addEventListener('click', setWater);
+  rimDrop.addEventListener('click', armDropper);
+  $('dropperPill').addEventListener('click', armDropper);
+
+  // ---- the mix chip: KM-true color of whatever the brush carries ----------
+  function mixParts(w) {
+    const parts = [];
+    for (let i = 0; i < w.length; i++) if (w[i] > 0.001) parts.push([i, w[i]]);
+    parts.sort((a, b) => b[1] - a[1]);
+    return parts;
+  }
+  function mixColor(w, bg) {
+    const K = [0, 0, 0], S = [0, 0, 0];
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] <= 0) continue;
+      for (let c = 0; c < 3; c++) { K[c] += recs[i].K[c] * w[i]; S[c] += recs[i].S[c] * w[i]; }
+    }
+    return wc.pigmentColor({ K, S }, { thickness: 1.5, background: bg || PAPER });
+  }
+  function refresh() {
+    document.body.classList.toggle('dropper', tool === 'dropper');
+    rimDrop.classList.toggle('on', tool === 'dropper');
+    $('dropperPill').classList.toggle('on', tool === 'dropper');
+    rimWater.classList.toggle('on', mode.kind === 'water');
+    $('waterPill').classList.toggle('on', mode.kind === 'water');
+    dabEls.forEach((el, i) => el.classList.toggle('on', mode.kind === 'pigment' && mode.i === i));
+    const chip = $('mixChip'), text = $('mixText');
+    if (mode.kind === 'water') {
+      chip.style.background = 'linear-gradient(135deg,#dfeef4,#b9cdd8)';
+      text.textContent = 'clean water';
+    } else if (mode.kind === 'pigment') {
+      chip.style.background = wc.pigmentColor(slugs[mode.i], { thickness: 1.5, background: PAPER });
+      text.textContent = mode.i + " · " + lib[mode.i].name;
+    } else {
+      chip.style.background = mixColor(mode.w);
+      text.textContent = 'mix: ' + mixParts(mode.w).slice(0, 4)
+        .map(([i, v]) => slugs[i] + ' ' + v.toFixed(2)).join(' · ');
+    }
+  }
+
+  // ---- the eyedropper: the sampled cell's channel mixture becomes the brush
+  function pick(target, which, nx, ny) {
+    const s = target.sample(nx, ny);
+    const w = s.channels.slice();
+    let tot = 0;
+    for (const v of w) tot += v;
+    if (tot < 0.002) {
+      status(which + ".sample(" + nx.toFixed(2) + ", " + ny.toFixed(2) + ") → Σ channels ≈ 0 — bare " + (which === 'dish' ? 'porcelain' : 'paper') + ', nothing to lift');
+      return false;
+    }
+    for (let i = 0; i < w.length; i++) w[i] /= tot;          // shares
+    for (let i = 0; i < w.length; i++) if (w[i] < 0.04) w[i] = 0; // drop traces
+    let kept = 0;
+    for (const v of w) kept += v;
+    for (let i = 0; i < w.length; i++) w[i] /= kept;          // renormalize
+    mode = { kind: 'mix', w };
+    tool = 'brush'; // one shot: picked, back to painting
+    status(which + ".sample(" + nx.toFixed(2) + ", " + ny.toFixed(2) + ").channels → mix: "
+      + mixParts(w).slice(0, 3).map(([i, v]) => slugs[i] + ' ' + v.toFixed(2)).join(' · ')
+      + ' — the brush carries the blend');
+    refresh();
+    return true;
+  }
+
+  // ---- painting: one stroke per active channel, strength split by share ----
+  let strokeEchoAt = 0;
+  function dab(target, p, announce) {
+    const m = WashesMobile.pressMod(p.press);
+    const nr = Number($('size').value) * m.radius;
+    const base = 0.6 * m.strength;
+    const wl = Number($('wl').value);
+    target.paintLoad(Number($('pl').value));
+    if (mode.kind === 'water') {
+      target.waterLoad(wl);
+      target.stroke(p.nx, p.ny, { pigment: 'water', strength: base, nradius: nr });
+      if (announce) status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: 'water' })");
+    } else if (mode.kind === 'pigment') {
+      target.waterLoad(wl);
+      target.stroke(p.nx, p.ny, { pigment: mode.i, strength: base, nradius: nr });
+      if (announce) status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", { pigment: " + mode.i + " })"
+        + (p.press !== WashesMobile.FALLBACK_PRESS ? '  // press ' + p.press.toFixed(2) : ''));
+    } else {
+      const parts = mixParts(mode.w);
+      target.waterLoad(wl / Math.max(1, parts.length)); // each stroke stamps water
+      for (const [i, share] of parts) {
+        target.stroke(p.nx, p.ny, { pigment: i, strength: base * share, nradius: nr });
+      }
+      const now = performance.now();
+      if (announce || now - strokeEchoAt > 500) {
+        strokeEchoAt = now;
+        status("stroke(" + p.nx.toFixed(2) + ", " + p.ny.toFixed(2) + ", …) ×" + parts.length
+          + ' — the blend, one stroke per channel: '
+          + parts.slice(0, 3).map(([i, v]) => i + '×' + v.toFixed(2)).join(' · '));
+      }
+    }
+  }
+
+  function wirePointer(hostId, target, which) {
+    WashesMobile.paintPointer($(hostId), {
+      down(p) {
+        if (tool === 'dropper') { pick(target, which, p.nx, p.ny); return; }
+        target.penUp();
+        dab(target, p, true);
+      },
+      move(p) { if (tool !== 'dropper') dab(target, p, false); },
+      up() { target.penUp(); },
+    });
+  }
+  wirePointer('dish', dish, 'dish');
+  wirePointer('stage', wc, 'sheet');
+
+  // ---- sliders / housekeeping ----------------------------------------------
+  $('size').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    wc.brushSize(v); dish.brushSize(v);
+    $('sizeV').textContent = v.toFixed(3);
+    status('brushSize(' + v.toFixed(3) + ') — both sims');
+  });
+  $('wl').addEventListener('input', (e) => { $('wlV').textContent = Number(e.target.value).toFixed(2); });
+  $('pl').addEventListener('input', (e) => { $('plV').textContent = Number(e.target.value).toFixed(2); });
+  $('rinse').addEventListener('click', () => { dish.clearPaint(); status('dish.clearPaint() — porcelain rinsed'); });
+  $('dishDry').addEventListener('click', () => { dish.dry(); status('dish.dry() — pools fixed to a glaze; water re-wets them'); });
+  $('dryNow').addEventListener('click', () => { wc.dry(); status('dry() — sheet'); });
+  $('clear').addEventListener('click', () => { wc.clearPaint(); status('clearPaint() — sheet'); });
+
+  // ---- a dressed table: two pools and a smear, so the eyedropper has
+  // something to find the moment the page opens ------------------------------
+  const ROSE = slugs.indexOf('quinacridone-rose');
+  const ULTRA = slugs.indexOf('french-ultramarine');
+  function pool(x, y, i) {
+    dish.paintLoad(1).waterLoad(1.1);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      dish.stroke(x + Math.cos(a) * 0.015, y + Math.sin(a) * 0.05, { pigment: i, strength: 0.8, nradius: 0.05 });
+    }
+    dish.penUp();
+  }
+  pool(0.16, 0.5, ROSE);
+  pool(0.84, 0.5, ULTRA);
+  // the middle: both pigments laid into ONE puddle — an honest violet, and a
+  // guaranteed two-channel read for the eyedropper at the dish's dead center
+  dish.paintLoad(1).waterLoad(0.55);
+  for (let k = 0; k <= 8; k++) {
+    const x = 0.38 + (k / 8) * 0.24;
+    dish.stroke(x, 0.485 + (k % 2) * 0.03, { pigment: ROSE, strength: 0.5, nradius: 0.05 });
+    dish.stroke(x, 0.515 - (k % 2) * 0.03, { pigment: ULTRA, strength: 0.5, nradius: 0.05 });
+  }
+  dish.penUp();
+
+  // test / console hook
+  window.__mixlab = { wc, dish, lib, pick, mode: () => mode, tool: () => tool };
+
+  refresh();
+  status("two sims up — palette(all 12), channels() = " + wc.channels()
+    + " · click a rim dab, smear the dish, then eyedropper the violet middle: sample().channels becomes the brush");
+})();
+</script>
+</body>
+</html>

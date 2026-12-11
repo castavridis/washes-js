@@ -1,0 +1,109 @@
+// The 2D mixing palette lab: boots two 12-channel sims without errors, a rim
+// dab switches pigment mode, strokes change the dish, the eyedropper turns a
+// sampled cell's channel mixture into the brush, and the blend paints the
+// sheet with one stroke per active channel.
+import { test, expect } from "@playwright/test";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const labPath = path.resolve(here, "../../../demos/mixing-palette.html");
+
+test("mixing palette: dabs switch mode, eyedropper lifts a blend, blend paints", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+
+  await page.goto("file://" + labPath);
+  await page.waitForFunction(() => window.__mixlab && window.__mixlab.wc, null, { timeout: 20000 });
+  await page.waitForTimeout(1200); // the dressed pools settle
+  expect(errors, "no boot errors").toEqual([]);
+
+  // both sims carry the full library as channels
+  const ch = await page.evaluate(() => ({
+    sheet: window.__mixlab.wc.channels(),
+    dish: window.__mixlab.dish.channels(),
+  }));
+  expect(ch, "12 channels on both sims").toEqual({ sheet: 12, dish: 12 });
+
+  // 1) clicking a rim dab switches pigment mode
+  await page.locator("#rim .dab").nth(2).click();
+  const m1 = await page.evaluate(() => window.__mixlab.mode());
+  expect(m1, "dab 2 → single-pigment mode").toEqual({ kind: "pigment", i: 2 });
+  await expect(page.locator("#status")).toContainText("pigment 2");
+
+  // 2) a drag in the dish lays that pigment down (pixels change)
+  const dish = page.locator("#dish canvas");
+  const db = await dish.boundingBox();
+  const dishShot = () =>
+    page.evaluate(() => document.querySelector("#dish canvas").toDataURL());
+  const before = await dishShot();
+  await page.mouse.move(db.x + db.width * 0.14, db.y + db.height * 0.22);
+  await page.mouse.down();
+  for (let k = 1; k <= 6; k++) {
+    await page.mouse.move(db.x + db.width * (0.14 + k * 0.02), db.y + db.height * (0.22 + (k % 2) * 0.06), { steps: 4 });
+    await page.waitForTimeout(40);
+  }
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  expect(await dishShot(), "dish pixels changed under the stroke").not.toEqual(before);
+
+  // 3) the eyedropper: pick the violet middle — rose AND ultramarine together.
+  // Use the rim's own eyedropper (clicking the side panel's pill can scroll
+  // the narrow layout and stale the dish's bounding box).
+  await page.locator("#rim .rimtools .pill", { hasText: "eyedropper" }).click();
+  expect(await page.evaluate(() => window.__mixlab.tool()), "dropper armed").toBe("dropper");
+  const db2 = await dish.boundingBox(); // re-measure: layout may have scrolled
+  await page.mouse.click(db2.x + db2.width * 0.5, db2.y + db2.height * 0.5);
+  const m2 = await page.evaluate(() => {
+    const lab = window.__mixlab;
+    const m = lab.mode();
+    if (m.kind !== "mix") return { kind: m.kind };
+    const rose = lab.lib.findIndex((p) => p.slug === "quinacridone-rose");
+    const ultra = lab.lib.findIndex((p) => p.slug === "french-ultramarine");
+    return { kind: m.kind, rose: m.w[rose], ultra: m.w[ultra], tool: lab.tool() };
+  });
+  expect(m2.kind, "sampled cell became a mix").toBe("mix");
+  expect(m2.rose, "the blend holds rose").toBeGreaterThan(0.1);
+  expect(m2.ultra, "the blend holds ultramarine").toBeGreaterThan(0.1);
+  expect(m2.tool, "one-shot: back to the brush after the pick").toBe("brush");
+
+  // 4) the blend paints the sheet: one stroke per channel, pixels change
+  const stage = page.locator("#stage canvas");
+  const sb = await stage.boundingBox();
+  const stageShot = () =>
+    page.evaluate(() => document.querySelector("#stage canvas").toDataURL());
+  const sheetBefore = await stageShot();
+  await page.mouse.move(sb.x + sb.width * 0.3, sb.y + sb.height * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + sb.width * 0.6, sb.y + sb.height * 0.5, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  expect(await stageShot(), "the blend landed on the sheet").not.toEqual(sheetBefore);
+  await expect(page.locator("#status"), "multi-channel stroke echoed").toContainText("×");
+  // the sheet really holds BOTH pigments where the blend landed
+  const landed = await page.evaluate(() => {
+    const lab = window.__mixlab;
+    const rose = lab.lib.findIndex((p) => p.slug === "quinacridone-rose");
+    const ultra = lab.lib.findIndex((p) => p.slug === "french-ultramarine");
+    const s = lab.wc.sample(0.45, 0.45);
+    return { rose: s.channels[rose], ultra: s.channels[ultra] };
+  });
+  expect(landed.rose, "rose channel on the sheet").toBeGreaterThan(0.001);
+  expect(landed.ultra, "ultramarine channel on the sheet").toBeGreaterThan(0.001);
+
+  // 5) rinsing the dish empties every channel
+  await page.locator("#rinse").click();
+  await page.waitForTimeout(300);
+  const tot = await page.evaluate(() => {
+    const s = window.__mixlab.dish.sample(0.5, 0.5);
+    let t = 0;
+    for (const v of s.channels) t += v;
+    return t;
+  });
+  expect(tot, "dish.clearPaint() rinsed the porcelain").toBeLessThan(0.01);
+
+  expect(errors, "no errors across the run").toEqual([]);
+});
